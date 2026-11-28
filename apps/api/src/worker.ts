@@ -7,6 +7,9 @@ import { deliverDue, enqueueEvent } from './modules/webhooks/delivery.js';
 import { DataRouter } from './modules/datastore/router.js';
 import { pollOutboxOnce } from './modules/events/outbox.js';
 import { EntitlementGate } from './modules/marketplace/entitlements.js';
+import { Marketplace } from './modules/marketplace/service.js';
+import { BillingService, billingConfig } from './modules/saas-billing/service.js';
+import { RazorpayPlatformHttp } from './modules/saas-billing/razorpay.js';
 
 /**
  * Background worker: same codebase/image as the API.
@@ -22,7 +25,13 @@ const adminPool = createPool(config.DATABASE_ADMIN_URL, 3); // cross-tenant outb
 
 const vault = new SecretVault(config.MASTER_KEY);
 const router = new DataRouter({ controlPool: appPool, adminPool, vault });
-const gate = new EntitlementGate(adminPool); // each tenant's business data: their own database, or the platform database
+// SaaS billing: time-based subscription changes (trial end, grace end, read-only period, cancel at period end)
+const bcfg = billingConfig(config);
+const rzp = config.RAZORPAY_PLATFORM_KEY_ID && config.RAZORPAY_PLATFORM_KEY_SECRET ? new RazorpayPlatformHttp(config.RAZORPAY_PLATFORM_KEY_ID, config.RAZORPAY_PLATFORM_KEY_SECRET) : undefined;
+const billingOn = !!(rzp && bcfg.keyId && bcfg.webhookSecret);
+const gate = new EntitlementGate(adminPool, { billingOn }); // each tenant's business data: their own database, or the platform database
+const marketplace = new Marketplace({ adminPool, pool: appPool, vault, gate, billing: { on: billingOn, cancelProvider: (id, atEnd) => rzp ? rzp.cancelSubscription(id, atEnd) : Promise.resolve() } });
+const billing = new BillingService({ adminPool, marketplace, gate, razorpay: rzp, config: bcfg });
 
 const boss = new PgBoss(config.DATABASE_OWNER_URL); // pg-boss manages its own `pgboss` schema
 boss.on('error', (e) => console.error('pg-boss error', e.message));
@@ -64,12 +73,15 @@ void pollOutbox();
 const sender = config.META_APP_SECRET ? new MetaGraphSender(config.META_GRAPH_VERSION) : undefined;
 const flushTimer = setInterval(() => { flushQueued({ adminPool, pool: router, vault, sender, gate }).catch((e) => console.error('whatsapp flush failed', (e as Error).message)); }, 5000);
 
+const lifecycleTimer = setInterval(() => { billing.runLifecycle().catch((e) => console.error('billing lifecycle failed', (e as Error).message)); }, 10 * 60_000);
+
 const webhookTimer = setInterval(() => { deliverDue({ adminPool, vault }).catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 5000);
 
 const shutdown = async () => {
   stopping = true;
   clearInterval(flushTimer);
   clearInterval(webhookTimer);
+  clearInterval(lifecycleTimer);
   await boss.stop({ graceful: true });
   await router.close();
   await appPool.end();

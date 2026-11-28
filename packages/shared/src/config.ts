@@ -28,6 +28,15 @@ const schema = z.object({
   APP_ENDPOINTS: z.string().default(''),   // overrides, 'slug=http://host:port,...'; default for a container app is http://app-<slug>:8080
   GATEWAY_TIMEOUT_MS: z.coerce.number().int().min(100).default(15_000),
   DEV_APPS: z.string().default(''),        // developer-only apps to offer, e.g. 'hello' (never in production)
+  // SaaS billing (P6): the PLATFORM's own Razorpay account. All three set = billing on (paid apps need checkout); unset = apps are free (dev, tests)
+  RAZORPAY_PLATFORM_KEY_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  RAZORPAY_PLATFORM_KEY_SECRET: optionalSecret,
+  RAZORPAY_PLATFORM_WEBHOOK_SECRET: optionalSecret,
+  PLATFORM_LEGAL_NAME: z.string().default('Unified CRM'),
+  PLATFORM_GSTIN: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{2}[A-Z0-9]{13}$/).optional()),
+  PLATFORM_STATE_CODE: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{2}$/).optional()), // defaults to the GSTIN's first two digits
+  BILLING_GRACE_DAYS: z.coerce.number().int().min(0).default(7),
+  BILLING_READ_ONLY_DAYS: z.coerce.number().int().min(1).default(30),
   PUBLIC_EGRESS_IP: z.preprocess((v) => (v === '' ? undefined : v), z.string().ip().optional()), // shown to customers so they can allow-list us in their database firewall
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10) // per IP per minute on signup/login/refresh (raise only in tests)
 });

@@ -9,7 +9,7 @@ export interface AppInfo {
   slug: string; name: string; tagline: string; description: string; icon: string;
   adds: string[];                       // what the person sees after adding it
   dependsOn: string[];                  // must be subscribed first (enforced on subscribe and cancel)
-  priceMonthlyInr: number | null;       // null = not decided yet (user decision, tasks.md)
+  priceMonthlyInr: number | null;       // per month, excluding GST. PLACEHOLDERS until the user decides (tasks.md); null = not for sale
   trialDays: number;
   setup: 'none' | 'connect';            // 'connect' = needs their own account/key before it does anything
   connectKind?: 'ai' | 'whatsapp' | 'payment';
@@ -20,31 +20,31 @@ export interface AppInfo {
 }
 
 export const APPS: readonly AppInfo[] = [
-  { slug: 'customers', runtime: 'core', name: 'Customers', icon: '👥', tagline: 'Everyone you sell to, in one place.', setup: 'none', dependsOn: [], priceMonthlyInr: null, trialDays: 14,
+  { slug: 'customers', runtime: 'core', name: 'Customers', icon: '👥', tagline: 'Everyone you sell to, in one place.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Customer list with groups, contacts, addresses, notes and consent records.',
     adds: ['Customers page', 'Customer groups', 'Contacts and addresses'] },
-  { slug: 'products', runtime: 'core', name: 'Products', icon: '🏷️', tagline: 'Your catalogue and your prices.', setup: 'none', dependsOn: [], priceMonthlyInr: null, trialDays: 14,
+  { slug: 'products', runtime: 'core', name: 'Products', icon: '🏷️', tagline: 'Your catalogue and your prices.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Products with tax rates, price lists and special prices per customer. Every order uses the right price automatically.',
     adds: ['Products page', 'Price lists', 'Customer-specific prices'] },
-  { slug: 'inventory', runtime: 'core', name: 'Inventory', icon: '📦', tagline: 'Know what you have in stock.', setup: 'none', dependsOn: ['products'], priceMonthlyInr: null, trialDays: 14,
+  { slug: 'inventory', runtime: 'core', name: 'Inventory', icon: '📦', tagline: 'Know what you have in stock.', setup: 'none', dependsOn: ['products'], priceMonthlyInr: 299, trialDays: 14,
     description: 'Tracks stock for every product. Orders reserve stock, and you are warned before you sell what you do not have.',
     adds: ['Inventory page to add and remove stock', 'Stock check on every order', 'Stock history for each product'] },
-  { slug: 'orders', runtime: 'core', name: 'Orders', icon: '🧾', tagline: 'Take and track every order.', setup: 'none', dependsOn: ['customers', 'products'], priceMonthlyInr: null, trialDays: 14,
+  { slug: 'orders', runtime: 'core', name: 'Orders', icon: '🧾', tagline: 'Take and track every order.', setup: 'none', dependsOn: ['customers', 'products'], priceMonthlyInr: 299, trialDays: 14,
     description: 'Create orders with the right prices, approve them, and follow each one from placed to delivered.',
     adds: ['Orders page', 'Order numbers and status history', 'Approval for orders over the credit limit'] },
-  { slug: 'invoices', runtime: 'core', name: 'Invoices & ledger', icon: '💰', tagline: 'GST invoices, payments and balances.', setup: 'none', dependsOn: ['orders'], priceMonthlyInr: null, trialDays: 14,
+  { slug: 'invoices', runtime: 'core', name: 'Invoices & ledger', icon: '💰', tagline: 'GST invoices, payments and balances.', setup: 'none', dependsOn: ['orders'], priceMonthlyInr: 399, trialDays: 14,
     description: 'Turn orders into GST invoices (PDF), record payments, and see what every customer owes.',
     adds: ['Invoices & payments page', 'GST invoice PDFs', 'Customer ledger and outstanding'] },
-  { slug: 'payments', runtime: 'core', name: 'Online payments', icon: '💳', tagline: 'Send payment links. Get paid faster.', setup: 'connect', connectKind: 'payment', dependsOn: ['invoices'], priceMonthlyInr: null, trialDays: 14,
+  { slug: 'payments', runtime: 'core', name: 'Online payments', icon: '💳', tagline: 'Send payment links. Get paid faster.', setup: 'connect', connectKind: 'payment', dependsOn: ['invoices'], priceMonthlyInr: 199, trialDays: 14,
     description: 'Connect your own Razorpay account. Send a payment link for any invoice; payments are recorded automatically once Razorpay confirms them.',
     adds: ['Payment link on invoices', 'Automatic payment recording'] },
-  { slug: 'whatsapp', runtime: 'core', name: 'WhatsApp Business', icon: '💬', tagline: 'Take orders and chat on WhatsApp.', setup: 'connect', connectKind: 'whatsapp', dependsOn: ['orders'], priceMonthlyInr: null, trialDays: 14,
+  { slug: 'whatsapp', runtime: 'core', name: 'WhatsApp Business', icon: '💬', tagline: 'Take orders and chat on WhatsApp.', setup: 'connect', connectKind: 'whatsapp', dependsOn: ['orders'], priceMonthlyInr: 499, trialDays: 14,
     description: 'Customers message your business number; known customers can place orders by chat. Uses your own WhatsApp Business number.',
     adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here'] },
-  { slug: 'ai', runtime: 'core', name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: null, trialDays: 14,
+  { slug: 'ai', runtime: 'core', name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
     description: 'Bring your own AI (OpenAI, Claude, Gemini or Azure). Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
-  { slug: 'webhooks', runtime: 'core', name: 'Connect other tools', icon: '🔌', tagline: 'Send events to Zapier, Make, n8n or your own server.', setup: 'none', dependsOn: [], priceMonthlyInr: null, trialDays: 14,
+  { slug: 'webhooks', runtime: 'core', name: 'Connect other tools', icon: '🔌', tagline: 'Send events to Zapier, Make, n8n or your own server.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Sends a signed message to any web address whenever an order, invoice or payment happens. This is how you reach Zoho, Google Sheets and more today.',
     adds: ['Webhook endpoints and delivery log'] },
   { slug: 'hello', runtime: 'container', devOnly: true, name: 'Hello', icon: '👋', tagline: 'Sample app for developers.', setup: 'none', dependsOn: [], priceMonthlyInr: 0, trialDays: 0,

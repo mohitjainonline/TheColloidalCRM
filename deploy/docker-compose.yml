@@ -29,6 +29,12 @@ x-app-env: &app-env
   CORE_SIGNING_KEY: ${CORE_SIGNING_KEY:-}            # apps gateway; generate: openssl genpkey -algorithm ed25519 | base64 -w0
   APP_ENDPOINTS: ${APP_ENDPOINTS:-}                  # default http://app-<slug>:8080 per app service
   GATEWAY_TIMEOUT_MS: ${GATEWAY_TIMEOUT_MS:-15000}
+  RAZORPAY_PLATFORM_KEY_ID: ${RAZORPAY_PLATFORM_KEY_ID:-}          # SaaS billing: the platform's own Razorpay account (all three set = billing on)
+  RAZORPAY_PLATFORM_KEY_SECRET: ${RAZORPAY_PLATFORM_KEY_SECRET:-}
+  RAZORPAY_PLATFORM_WEBHOOK_SECRET: ${RAZORPAY_PLATFORM_WEBHOOK_SECRET:-}
+  PLATFORM_LEGAL_NAME: ${PLATFORM_LEGAL_NAME:-Unified CRM}
+  PLATFORM_GSTIN: ${PLATFORM_GSTIN:-}
+  PLATFORM_STATE_CODE: ${PLATFORM_STATE_CODE:-}
 
 services:
   caddy:

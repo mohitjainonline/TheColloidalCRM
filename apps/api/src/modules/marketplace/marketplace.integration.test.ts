@@ -103,8 +103,8 @@ test('DEPENDENCIES: an app needs its dependencies first; they can come along in 
   assert.equal((await subscribe(t, 'nonsense')).statusCode, 404);
   assert.equal((await call('POST', '/v1/marketplace/apps/orders/subscribe', t.accessToken, { extra: 1 })).statusCode, 400);
 
-  assert.deepEqual((await cancel(t, 'orders')).json(), { slug: 'orders', cancelled: true });
-  assert.deepEqual((await cancel(t, 'orders')).json(), { slug: 'orders', cancelled: false });   // already off
+  assert.deepEqual((await cancel(t, 'orders')).json(), { slug: 'orders', cancelled: true, endsAt: null });
+  assert.deepEqual((await cancel(t, 'orders')).json(), { slug: 'orders', cancelled: false, endsAt: null });   // already off
   assert.equal((await cancel(t, 'customers')).statusCode, 200);
   assert.deepEqual(await mirror(t), ['products']);
   assert.equal((await call('GET', '/v1/customers', t.accessToken)).json().error.code, 'app_not_subscribed');

@@ -18,11 +18,15 @@ export default function Apps() {
   async function toggle(p: PluginRow, install: boolean) {
     setBusy(true);
     try {
-      await api(`/v1/marketplace/apps/${p.slug}/${install ? 'subscribe' : 'cancel'}`, { body: install ? { withDependencies: true } : {} });
+      const r = await api<{ endsAt?: string | null }>(`/v1/marketplace/apps/${p.slug}/${install ? 'subscribe' : 'cancel'}`, { body: install ? { withDependencies: true } : {} });
       await refresh(); setAdding(null); setRemoving(null);
       if (install && p.setup === 'connect') { toast(`${p.name} added. One more step: connect your account.`); setSetup({ ...p, installed: true }); }
+      else if (!install && r.endsAt) toast(`${p.name} is paid until ${new Date(r.endsAt).toLocaleDateString('en-IN')}. It turns off then; your data is kept.`);
       else toast(install ? `${p.name} added` : `${p.name} turned off. Your data is kept.`);
-    } catch (x) { toast(errText(x), true); } finally { setBusy(false); }
+    } catch (x) {
+      toast((x as { code?: string }).code === 'payment_required' ? `${errText(x)} Opening Billing…` : errText(x), true);
+      if ((x as { code?: string }).code === 'payment_required') window.location.href = '/app/billing';
+    } finally { setBusy(false); }
   }
   const Panel = setup ? SETUP[setup.slug] : undefined;
 
@@ -39,7 +43,7 @@ export default function Apps() {
               {p.needsSetup && <button className="primary small" onClick={() => setSetup(p)}>Finish setup</button>}
               {!p.needsSetup && OPEN[p.slug] && <Link href={OPEN[p.slug]!} className="ghost small" style={{ textDecoration: 'none', padding: '6px 12px', borderRadius: 9, border: '1px solid var(--line)' }}>Open</Link>}
               {SETUP[p.slug] && !p.needsSetup && <button className="ghost small" onClick={() => setSetup(p)}>Settings</button>}
-              <button className="ghost small right" onClick={() => setRemoving(p)}>Turn off</button></>}
+              <button className="ghost small right" onClick={() => setRemoving(p)}>{p.cancelAtPeriodEnd ? `Ends ${new Date(p.currentPeriodEnd ?? '').toLocaleDateString('en-IN')}` : 'Turn off'}</button></>}
           </div>
         </div>))}
     </div>

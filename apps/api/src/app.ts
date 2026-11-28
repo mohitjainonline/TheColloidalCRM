@@ -30,6 +30,9 @@ import { Marketplace } from './modules/marketplace/service.js';
 import { marketplaceRoutes } from './modules/marketplace/routes.js';
 import { workspaceRoutes } from './modules/workspace/routes.js';
 import { gatewayRoutes, loadSigningKey, parseEndpoints } from './modules/gateway/gateway.js';
+import { BillingService, billingConfig } from './modules/saas-billing/service.js';
+import { RazorpayPlatformHttp, type PlatformRazorpay } from './modules/saas-billing/razorpay.js';
+import { saasBillingRoutes } from './modules/saas-billing/routes.js';
 import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
 import type { FetchLike } from './modules/ai/types.js';
@@ -65,9 +68,11 @@ export interface Deps {
   storage?: StoragePort;        // file storage (default: from STORAGE_DRIVER config)
   gateways?: GatewayRegistry;   // payment gateway adapters (none registered by default)
   appFetch?: typeof fetch;      // HTTP client the apps gateway uses to reach app containers (tests only)
+  platformRazorpay?: PlatformRazorpay; // the platform's Razorpay client for SaaS billing (tests inject a fake)
+  exposeBilling?: (b: BillingService) => void; // tests only: run the billing lifecycle on this app's own instance
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, gateways, whatsappSender, razorpay, storage, aiFetch, aiSleep, webhookLookup, dataStoreHooks, appFetch }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, gateways, whatsappSender, razorpay, storage, aiFetch, aiSleep, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -124,10 +129,17 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   app.addHook('onClose', async () => { await router.close(); });
   // apps marketplace: routes of an app the workspace is not subscribed to answer 403 (read-only when lapsed); the gate must be registered before those routes
   await syncAppCatalog(adminPool);
-  const gate = new EntitlementGate(adminPool);
+  // SaaS billing: on only when the platform's Razorpay keys are configured; otherwise apps are free and nothing expires
+  const bcfg = billingConfig(config);
+  const rzp = platformRazorpay ?? (config.RAZORPAY_PLATFORM_KEY_ID && config.RAZORPAY_PLATFORM_KEY_SECRET ? new RazorpayPlatformHttp(config.RAZORPAY_PLATFORM_KEY_ID, config.RAZORPAY_PLATFORM_KEY_SECRET) : undefined);
+  const billingOn = !!(rzp && bcfg.keyId && bcfg.webhookSecret);
+  const gate = new EntitlementGate(adminPool, { billingOn });
   gate.register(app);
   const devApps = parseDevApps(config.DEV_APPS);
-  const marketplace = new Marketplace({ adminPool, pool, vault, gate, hooks: dataStoreHooks, devApps });
+  const marketplace = new Marketplace({ adminPool, pool, vault, gate, hooks: dataStoreHooks, devApps,
+    billing: { on: billingOn, cancelProvider: (id, atCycleEnd) => rzp ? rzp.cancelSubscription(id, atCycleEnd) : Promise.resolve() } });
+  const billing = new BillingService({ adminPool, marketplace, gate, razorpay: rzp, config: bcfg });
+  exposeBilling?.(billing);
   await crmRoutes(app, router, pool);
   await catalogRoutes(app, router);
   await pricingRoutes(app, router);
@@ -138,6 +150,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   await connectionRoutes(app, pool, vault, gate);
   await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks });
   await marketplaceRoutes(app, { pool, marketplace });
+  await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
   await gatewayRoutes(app, { gate, devApps, signingKey: loadSigningKey(config.CORE_SIGNING_KEY), endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS, fetch: appFetch });
   await integrationCatalogRoutes(app, pool);

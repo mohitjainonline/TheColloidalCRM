@@ -54,7 +54,7 @@ export function PageHead({ title, sub, actions }: { title: string; sub?: string;
 }
 
 // ---------------------------------------------------------------- workspace (what the person has switched on, what they have done so far)
-export interface PluginRow { slug: string; name: string; tagline: string; description: string; icon: string; adds: string[]; setup: 'none' | 'connect'; dependsOn: string[]; missingDependencies: string[]; status: string | null; access: 'full' | 'read_only' | null; trialEndsAt: string | null; installed: boolean; connected: number; needsSetup: boolean }
+export interface PluginRow { slug: string; name: string; tagline: string; description: string; icon: string; adds: string[]; setup: 'none' | 'connect'; dependsOn: string[]; missingDependencies: string[]; status: string | null; access: 'full' | 'read_only' | null; trialEndsAt: string | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; paid: boolean; installed: boolean; connected: number; needsSetup: boolean }
 export interface Workspace { name: string; apps: string[]; profileComplete: boolean; dataStore: { connected: boolean; status: string | null }; counts: { customers: number; products: number; orders: number; invoices: number } | null; dataUnavailable: boolean }
 interface Ctx { ws: Workspace | null; plugins: PluginRow[]; has: (slug: string) => boolean; refresh: () => Promise<void> }
 const WsCtx = createContext<Ctx>({ ws: null, plugins: [], has: () => false, refresh: async () => {} });

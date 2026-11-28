@@ -14,7 +14,7 @@ P="su postgres -c"
 $P "$PGBIN/psql -h /tmp -p $PORT -d crm -q -v ON_ERROR_STOP=1" <<'SQL'
 -- control plane: stays on the platform
 DROP TABLE IF EXISTS plans, users, subscriptions, saas_invoices, roles, memberships, sessions, otp_challenges, connections, ai_usage_log,
-  wa_accounts, wa_templates, plugins, plugin_installs, workflows, workflow_runs, webhook_endpoints, webhook_deliveries, data_stores, apps, app_subscriptions, tenants, schema_migrations CASCADE;
+  wa_accounts, wa_templates, plugins, plugin_installs, workflows, workflow_runs, webhook_endpoints, webhook_deliveries, data_stores, apps, app_subscriptions, saas_billing_events, saas_invoice_sequences, tenants, schema_migrations CASCADE;
 -- single-tenant database: no row-level security
 DO $$ DECLARE r record; BEGIN
   FOR r IN SELECT schemaname, tablename, policyname FROM pg_policies WHERE schemaname='public' LOOP EXECUTE format('DROP POLICY %I ON %I.%I', r.policyname, r.schemaname, r.tablename); END LOOP;

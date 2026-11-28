@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4). The rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -35,7 +35,7 @@ flowchart LR
 | Identity | users, sessions, OTP, memberships, roles | `modules/identity` |
 | Workspace | tenants, settings, audit (platform scope) | `modules/identity` |
 | Marketplace | `apps` catalog, `app_subscriptions`, entitlement gate, dependency rules | `modules/marketplace` (P4; replaced `modules/plugins`) |
-| SaaS billing | plans per app, Razorpay Subscriptions, `saas_invoices` | `003`/`001` tables, new code |
+| SaaS billing | plans per app, Razorpay Subscriptions, `saas_invoices` | `modules/saas-billing` (P6) |
 | Data stores | `data_stores` (+ `app_slug`), vault, safety checks, schema install trigger | `modules/datastore` |
 | Gateway | `/v1/apps/<slug>/*` proxy, entitlement check, internal tokens | new |
 | Event bus | receives app events, fans out to subscribed apps (pg-boss in control plane) | `events/outbox.ts` + pg-boss |
@@ -177,7 +177,7 @@ stateDiagram-v2
   [*] --> trial: Buy (if trialDays)
   [*] --> active: Buy + first payment
   trial --> active: payment captured
-  trial --> cancelled: trial ends unpaid
+  trial --> read_only: trial ends unpaid
   active --> grace: renewal payment failed
   grace --> active: payment captured
   grace --> read_only: 7 days unpaid
@@ -192,6 +192,26 @@ stateDiagram-v2
 - **Data is never deleted** by a lapse. `read_only`: GET only, banner "renew to edit". `cancelled`: app hidden, data kept in the customer's store (it is theirs); on the platform starter store, retention period is an open decision.
 - **Dependencies.** Buying Orders requires Customers and Products in `trial|active|grace`; the App Store offers them as one bundle. Cancelling Customers while Orders is active is refused with the list of dependents. A dependency falling to `read_only` makes dependents read-only too.
 - New signups get **no apps** (`DEFAULT_APPS` empty; tests use `all`). The workspace `subscriptions` table is retired in P20.
+
+**Built in P6** (`apps/api/src/modules/saas-billing`, migration `010_saas_billing.sql`):
+
+- **On/off:** billing is on only when `RAZORPAY_PLATFORM_KEY_ID`, `RAZORPAY_PLATFORM_KEY_SECRET` and `RAZORPAY_PLATFORM_WEBHOOK_SECRET` are all set. Off (today, dev, tests): apps are free and nothing expires.
+- **Prices:** registry prices exclude GST and are **placeholders** (₹199 to ₹499) until the user decides. The Razorpay plan amount is price + 18 % GST. A price change creates a new plan; running subscriptions keep their old one.
+- **Checkout** (`POST /v1/billing/apps/:slug/checkout`, permission `billing.manage`, owners only by default): creates the Razorpay subscription with notes `{tenant_id, app_slug}`. During a trial, `start_at` is the trial end, so the card is added now and the first charge comes then. Checkout grants nothing; access comes only from a verified webhook.
+- **Webhook** `POST /webhooks/razorpay/platform`: the signature is checked over the raw body, events are deduplicated by `X-Razorpay-Event-Id`.
+  - `charged`/`activated`/`resumed` → active (period end from Razorpay), plus one GST invoice per payment id.
+  - `pending`/`halted` → grace (`BILLING_GRACE_DAYS`, default 7, set once and not extended by retries).
+  - `cancelled`/`completed` → off at period end.
+- **Lifecycle job** (worker, every 10 min): unpaid trial ended → read_only; grace ended → read_only; read_only for `BILLING_READ_ONLY_DAYS` (default 30) → cancelled; cancelled at period end → cancelled. The gate applies the same time limits at once, so access is right even before the job runs.
+- **Dependencies:** an app whose dependency is not fully usable is read-only too (never more locked than that).
+- **Cancel:** a paid, current app is cancelled at cycle end in Razorpay and keeps running until the period ends. Anything else turns off at once. With billing on, subscribing again after a cancel answers `402 payment_required` (no free reactivation, no second trial).
+- **Invoices:** `SAAS/<FY>/<6 digits>`, gap-free per Indian financial year (IST). CGST + SGST when the buyer's state code (business profile) equals the platform's (`PLATFORM_STATE_CODE`, or the first two digits of `PLATFORM_GSTIN`), otherwise IGST. PDF at `GET /v1/billing/invoices/:id/pdf`.
+- **Web:** Billing page (apps, status, Pay / Add payment via Razorpay Checkout, invoices with PDF). Apps page sends `payment_required` there.
+- **Before going live:**
+  - Platform Razorpay keys and webhook secret go in `/data/crm.env`; run `deploy/backup-secrets.sh` afterwards.
+  - Point Razorpay's webhook at `https://api.<domain>/webhooks/razorpay/platform` with the `subscription.*` events.
+  - A CA confirms the SAC code, the rate and the invoice format (no SAC is printed yet).
+  - The user sets the real prices.
 
 **Built in P4** (`apps/api/src/modules/marketplace`, migration `009_app_marketplace.sql`):
 
@@ -242,6 +262,7 @@ apps/api/                         core today (P20 shrinks it to login, workspace
   src/modules/marketplace/        app registry, subscriptions, entitlement gate (P4)
   src/modules/workspace/          workspace summary and business profile
   src/modules/gateway/            /v1/apps/<slug>/* -> app container (P5)
+  src/modules/saas-billing/       Razorpay subscriptions, webhooks, GST invoices, lifecycle (P6)
 apps/web/                         web shell + marketing site
 ```
 

@@ -36,6 +36,7 @@ function Shell({ children }: { children: ReactNode }) {
         {mine.map(link)}
         <div className="group">Manage</div>
         {can('plugin.manage') && link({ href: '/app/apps', label: 'Apps', icon: '🧩' })}
+        {can('billing.manage') && link({ href: '/app/billing', label: 'Billing', icon: '🧾' })}
         {link({ href: '/app/settings', label: 'Settings', icon: '⚙️' })}
         <div className="spacer" />
         <button className="nav" onClick={logout}><span className="ico">↩︎</span>Sign out</button>
