@@ -1,12 +1,12 @@
 import { withTenant, type DataPool, type Pool } from '@crm/db';
 import { SecretVault } from '@crm/shared';
-import type { PluginGate } from '../plugins/gate.js';
+import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { PermanentSendError, TransientSendError, type WhatsAppSender } from './meta.js';
 
 const MAX_ATTEMPTS = 5;
 
 /** adminPool/control = platform DB (accounts, credentials); pool = where each tenant's messages live (their own DB or the platform DB). */
-export interface OutboundDeps { adminPool: Pool; pool: DataPool; vault: SecretVault; sender?: WhatsAppSender; gate?: PluginGate }
+export interface OutboundDeps { adminPool: Pool; pool: DataPool; vault: SecretVault; sender?: WhatsAppSender; gate?: EntitlementGate }
 
 interface Account { phone_number_id: string; connection_id: string; conn_status: string; secret_enc: Buffer | null; key_version: number }
 

@@ -22,7 +22,7 @@ const schema = z.object({
   META_APP_SECRET: optionalSecret,          // platform's Meta app secret (webhook signature). Unset = WhatsApp webhook disabled
   META_WEBHOOK_VERIFY_TOKEN: optionalSecret, // shared token for Meta's GET subscription handshake
   META_GRAPH_VERSION: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^v\d+\.\d+$/).default('v21.0')), // check Meta's current supported version before launch
-  DEFAULT_PLUGINS: z.string().default(''), // apps switched on for NEW workspaces: '' (empty CRM, the product default), 'all', or a comma list; tests use 'all'
+  DEFAULT_APPS: z.string().default(''), // apps NEW workspaces start with: '' (nothing, the product default), 'all', or a comma list; tests use 'all'
   PUBLIC_EGRESS_IP: z.preprocess((v) => (v === '' ? undefined : v), z.string().ip().optional()), // shown to customers so they can allow-list us in their database firewall
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10) // per IP per minute on signup/login/refresh (raise only in tests)
 });

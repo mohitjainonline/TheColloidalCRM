@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -34,7 +34,7 @@ flowchart LR
 | --- | --- | --- |
 | Identity | users, sessions, OTP, memberships, roles | `modules/identity` |
 | Workspace | tenants, settings, audit (platform scope) | `modules/identity` |
-| Marketplace | `apps` catalog (from manifests), `app_subscriptions`, dependency rules | replaces `modules/plugins` |
+| Marketplace | `apps` catalog, `app_subscriptions`, entitlement gate, dependency rules | `modules/marketplace` (P4; replaced `modules/plugins`) |
 | SaaS billing | plans per app, Razorpay Subscriptions, `saas_invoices` | `003`/`001` tables, new code |
 | Data stores | `data_stores` (+ `app_slug`), vault, safety checks, schema install trigger | `modules/datastore` |
 | Gateway | `/v1/apps/<slug>/*` proxy, entitlement check, internal tokens | new |
@@ -179,7 +179,16 @@ stateDiagram-v2
 - `saas_invoices` per charge with 18% GST (CGST+SGST or IGST by the tenant's state), numbered by core.
 - **Data is never deleted** by a lapse. `read_only`: GET only, banner "renew to edit". `cancelled`: app hidden, data kept in the customer's store (it is theirs); on the platform starter store, retention period is an open decision.
 - **Dependencies.** Buying Orders requires Customers and Products in `trial|active|grace`; the App Store offers them as one bundle. Cancelling Customers while Orders is active is refused with the list of dependents. A dependency falling to `read_only` makes dependents read-only too.
-- New signups get **no apps**. Old `tenants.settings.plugins` and the `subscriptions` (workspace plan) table are retired in P20; demo data is discarded (agreed earlier).
+- New signups get **no apps** (`DEFAULT_APPS` empty; tests use `all`). The workspace `subscriptions` table is retired in P20.
+
+**Built in P4** (`apps/api/src/modules/marketplace`, migration `009_app_marketplace.sql`):
+
+- `registry.ts`: the 9 apps (name, dependencies, trial days, price `null` until decided), upserted into `apps` at boot.
+- `entitlements.ts`: `EntitlementGate` maps every old route to its app (Customers, Products, Orders and Invoices included) and answers `403 app_not_subscribed`, or `403 app_read_only` for writes when lapsed.
+- `service.ts`: subscribe (`409 app_dependency_missing`, or `withDependencies: true` adds them in order) and cancel (`409 app_has_dependents`). A first subscribe starts a 14-day trial. Subscribing again after a cancel is `active` with no second trial. Until P6, nothing is charged and trial end is not enforced.
+- `tenants.settings.plugins` is now a **mirror** of the visible apps, written in the same transaction and pushed to a BYODB tenant's database before commit. Business rules still running in core read it there (for example, orders reserve stock only with Inventory).
+- Backfill: existing workspaces got `active`/`legacy` rows for the 4 former core modules plus their former plugins (all of them if they had no list). Checked on a restored copy of live data on 2026-11-28: 3 workspaces, 1 got all 9 apps, 2 got the 4 core apps.
+- API: `GET /v1/apps`, `POST /v1/apps/:slug/subscribe`, `POST /v1/apps/:slug/cancel` (permission `plugin.manage`). The web Apps page uses them; the menu shows only subscribed apps.
 
 ## 8. Folder layout
 
@@ -218,6 +227,8 @@ apps/<slug>/                      one folder per app = one container
   Dockerfile                      FROM crm-app-base (P10)
 
 apps/api/                         core today (P20 shrinks it to login, workspace, billing, marketplace, data stores)
+  src/modules/marketplace/        app registry, subscriptions, entitlement gate (P4)
+  src/modules/workspace/          workspace summary and business profile
 apps/web/                         web shell + marketing site
 ```
 

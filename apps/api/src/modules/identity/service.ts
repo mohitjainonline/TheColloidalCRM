@@ -4,6 +4,7 @@ import { withTx, type Pool } from '@crm/db';
 import { AppError, DEFAULT_ROLES, badRequest, unauthorized } from '@crm/shared';
 import { hashPassword, verifyPassword } from './password.js';
 import { generateOtp, hashOtp, otpMatches, type OtpSender } from './otp.js';
+import { grantDefaultApps } from '../marketplace/service.js';
 
 export interface RequestCtx { ip?: string; userAgent?: string }
 export interface Tokens { accessToken: string; refreshToken: string; expiresIn: number; tenantId: string }
@@ -27,7 +28,7 @@ export class IdentityService {
     private readonly sign: Sign,
     private readonly otp: OtpSender,
     private readonly secret: string,
-    private readonly defaultPlugins: string[] = []
+    private readonly defaultApps: string[] = []
   ) {}
 
   // ---------------------------------------------------------------- signup
@@ -63,8 +64,9 @@ export class IdentityService {
       if (n > 5) throw new AppError(500, 'slug_failed', 'Could not allocate workspace');
     }
     const tenantId = (await c.query<{ id: string }>(
-      'INSERT INTO tenants (slug, legal_name, display_name, settings) VALUES ($1,$2,$2,$3) RETURNING id', [slug, name, JSON.stringify({ plugins: this.defaultPlugins })]
+      'INSERT INTO tenants (slug, legal_name, display_name, settings) VALUES ($1,$2,$2,$3) RETURNING id', [slug, name, JSON.stringify({ plugins: this.defaultApps })]
     )).rows[0]!.id;
+    await grantDefaultApps(c, tenantId, this.defaultApps); // product default: none (a new workspace is empty)
 
     // The admin role bypasses RLS, but we still set the context so WITH CHECK-style bugs show up in tests.
     for (const [role, perms] of Object.entries(DEFAULT_ROLES)) {

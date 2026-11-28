@@ -24,9 +24,11 @@ import { aiRoutes, assistantRoutes } from './modules/ai/routes.js';
 import { webhookRoutes } from './modules/webhooks/routes.js';
 import { dataStoreRoutes } from './modules/datastore/routes.js';
 import { DataRouter } from './modules/datastore/router.js';
-import { PluginGate } from './modules/plugins/gate.js';
-import { parseDefaultPlugins } from './modules/plugins/catalog.js';
-import { workspaceRoutes } from './modules/plugins/routes.js';
+import { EntitlementGate } from './modules/marketplace/entitlements.js';
+import { parseDefaultApps, syncAppCatalog } from './modules/marketplace/registry.js';
+import { Marketplace } from './modules/marketplace/service.js';
+import { marketplaceRoutes } from './modules/marketplace/routes.js';
+import { workspaceRoutes } from './modules/workspace/routes.js';
 import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
 import type { FetchLike } from './modules/ai/types.js';
@@ -109,7 +111,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
     (claims) => app.jwt.sign(claims, { expiresIn: '15m' }),
     otpSender ?? new ConsoleOtpSender(),
     config.JWT_SECRET,
-    parseDefaultPlugins(config.DEFAULT_PLUGINS)
+    parseDefaultApps(config.DEFAULT_APPS)
   );
   await identityRoutes(app, identity, config.AUTH_RATE_LIMIT_MAX);
 
@@ -118,9 +120,11 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   // BYODB: business data goes to each tenant's own database (router), platform data (users, connections, billing) stays in `pool`.
   const router = new DataRouter({ controlPool: pool, adminPool, vault, hooks: dataStoreHooks });
   app.addHook('onClose', async () => { await router.close(); });
-  // apps (plugins): routes of an app that a workspace has not added answer 403; the gate must be registered before those routes
-  const gate = new PluginGate(adminPool);
+  // apps marketplace: routes of an app the workspace is not subscribed to answer 403 (read-only when lapsed); the gate must be registered before those routes
+  await syncAppCatalog(adminPool);
+  const gate = new EntitlementGate(adminPool);
   gate.register(app);
+  const marketplace = new Marketplace({ adminPool, pool, vault, gate, hooks: dataStoreHooks });
   await crmRoutes(app, router, pool);
   await catalogRoutes(app, router);
   await pricingRoutes(app, router);
@@ -130,6 +134,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   await paymentLinkRoutes(app, { pool: router, control: pool, vault, razorpay: razorpay ?? new RazorpayHttpApi() });
   await connectionRoutes(app, pool, vault, gate);
   await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks });
+  await marketplaceRoutes(app, { pool, marketplace });
   await integrationCatalogRoutes(app, pool);
   await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks });
   await webhookRoutes(app, { pool, vault, lookup: webhookLookup });

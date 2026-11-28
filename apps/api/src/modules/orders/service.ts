@@ -6,7 +6,7 @@ import type { PriceQuote } from '../pricing/engine.js';
 import { formatScaled, parseScaled } from '../pricing/money.js';
 import { audit, nextNumber } from '../common/helpers.js';
 import { consumeOrderStock, releaseOrderStock, reserveStock } from '../inventory/service.js';
-import { pluginOn } from '../plugins/catalog.js';
+import { appOn } from '../marketplace/registry.js';
 
 export interface Actor { tenantId: string; userId: string | null; perms: string[] } // userId null = the customer/system acting through a channel
 export interface CreateOrderInput {
@@ -123,7 +123,7 @@ export async function createOrder(c: PoolClient, a: Actor, input: CreateOrderInp
 
   // ---- reserve stock (sorted => consistent lock order => no deadlocks between concurrent orders)
   const allowBackorder = settings.allowBackorder === true;
-  const stockOn = await pluginOn(c, a.tenantId, 'inventory'); // without the Inventory app, orders never touch stock
+  const stockOn = await appOn(c, a.tenantId, 'inventory'); // without the Inventory app, orders never touch stock
   if (stockOn) for (const q of [...quotes].sort((x, y) => x.productId.localeCompare(y.productId))) {
     if (prods.get(q.productId)!.track_stock) await reserveStock(c, a.tenantId, q.productId, q.qty, allowBackorder, { type: 'order', id: o.id }, q.sku);
   }
@@ -172,11 +172,11 @@ export async function changeStatus(c: PoolClient, a: Actor, id: string, to: stri
   }
   if (to === 'cancelled') {
     if (!opts.reason) throw badRequest('A cancellation reason is required');
-    if (await pluginOn(c, a.tenantId, 'inventory')) await releaseOrderStock(c, a.tenantId, id);
+    if (await appOn(c, a.tenantId, 'inventory')) await releaseOrderStock(c, a.tenantId, id);
     await c.query(`UPDATE orders SET cancel_reason=$2, approval_status=CASE WHEN approval_status='pending' THEN 'rejected' ELSE approval_status END WHERE id=$1`, [id, opts.reason]);
   }
   if (to === 'dispatched') {
-    if (await pluginOn(c, a.tenantId, 'inventory')) await consumeOrderStock(c, a.tenantId, id);
+    if (await appOn(c, a.tenantId, 'inventory')) await consumeOrderStock(c, a.tenantId, id);
     await c.query(`UPDATE order_lines SET shipped_qty=qty WHERE order_id=$1`, [id]);
     await c.query(`UPDATE orders SET fulfilment_status='full' WHERE id=$1`, [id]);
   }

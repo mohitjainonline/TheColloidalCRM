@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { PluginGate } from '../plugins/gate.js';
+import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { withTenant, type DataPool, type Pool } from '@crm/db';
 import { AppError, SecretVault } from '@crm/shared';
 import { recordPayment } from '../billing/payments.js';
@@ -31,7 +31,7 @@ export type GatewayRegistry = Record<string, PaymentGatewayAdapter>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function gatewayWebhookRoutes(app: FastifyInstance, deps: { pool: DataPool; adminPool: Pool; gate?: PluginGate; vault: SecretVault; gateways: GatewayRegistry }): Promise<void> {
+export async function gatewayWebhookRoutes(app: FastifyInstance, deps: { pool: DataPool; adminPool: Pool; gate?: EntitlementGate; vault: SecretVault; gateways: GatewayRegistry }): Promise<void> {
   // Encapsulated scope: keep the body as the exact raw string (signatures are computed over raw bytes).
   await app.register(async (scope) => {
     scope.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => done(null, body));

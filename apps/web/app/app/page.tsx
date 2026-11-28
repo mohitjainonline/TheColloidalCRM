@@ -4,15 +4,15 @@ import { can } from '../../lib/api';
 import { PageHead, useWorkspace } from '../ui';
 
 export default function Home() {
-  const { ws, plugins } = useWorkspace();
+  const { ws, plugins, has } = useWorkspace();
   if (!ws) return <p className="muted">Loading…</p>;
   const c = ws.counts;
   const steps = [
     { done: ws.profileComplete, title: 'Add your business details', text: 'Your name and GST number appear on every invoice.', href: '/app/settings', cta: 'Add details', show: can('settings.manage') },
-    { done: (c?.products ?? 0) > 0, title: 'Add your first product', text: 'What you sell, with its price and GST rate.', href: '/app/products', cta: 'Add a product', show: can('product.write') },
-    { done: (c?.customers ?? 0) > 0, title: 'Add your first customer', text: 'The businesses you sell to.', href: '/app/customers', cta: 'Add a customer', show: can('customer.write') },
-    { done: (c?.orders ?? 0) > 0, title: 'Create your first order', text: 'Pick a customer and the products they want. Prices are worked out for you.', href: '/app/orders', cta: 'Create an order', show: can('order.create') },
-    { done: (c?.invoices ?? 0) > 0, title: 'Send your first invoice', text: 'Turn an order into a GST invoice and record the payment when it arrives.', href: '/app/orders', cta: 'Open orders', show: can('invoice.write') }
+    { done: (c?.products ?? 0) > 0, title: 'Add your first product', text: 'What you sell, with its price and GST rate.', href: '/app/products', cta: 'Add a product', show: has('products') && can('product.write') },
+    { done: (c?.customers ?? 0) > 0, title: 'Add your first customer', text: 'The businesses you sell to.', href: '/app/customers', cta: 'Add a customer', show: has('customers') && can('customer.write') },
+    { done: (c?.orders ?? 0) > 0, title: 'Create your first order', text: 'Pick a customer and the products they want. Prices are worked out for you.', href: '/app/orders', cta: 'Create an order', show: has('orders') && can('order.create') },
+    { done: (c?.invoices ?? 0) > 0, title: 'Send your first invoice', text: 'Turn an order into a GST invoice and record the payment when it arrives.', href: '/app/orders', cta: 'Open orders', show: has('invoices') && can('invoice.write') }
   ].filter((s) => s.show);
   const doneN = steps.filter((s) => s.done).length;
   const next = steps.findIndex((s) => !s.done);
@@ -20,7 +20,7 @@ export default function Home() {
 
   return (<>
     <PageHead title={`Welcome${ws.name ? `, ${ws.name}` : ''}`} sub={doneN === steps.length ? 'Everything is set up. Here is where things stand.' : 'Let us get you set up. Each step takes about a minute.'} />
-    {c && doneN < steps.length && <div className="card">
+    {c && steps.length > 0 && doneN < steps.length && <div className="card">
       <div className="row"><b>Getting started</b><span className="muted right">{doneN} of {steps.length} done</span></div>
       <div className="progress"><i style={{ width: `${(doneN / steps.length) * 100}%` }} /></div>
       <ul className="steps">
@@ -31,7 +31,9 @@ export default function Home() {
         </li>)}
       </ul>
     </div>}
-    {c && doneN === steps.length && <div className="grid" style={{ marginBottom: 16 }}>
+    {ws.apps.length === 0 && <div className="card"><b>Your workspace is empty.</b> <span className="muted">Add the apps your business needs, starting with Customers and Products.</span>
+      {can('plugin.manage') && <div style={{ marginTop: 12 }}><Link href="/app/apps" className="primary" style={{ textDecoration: 'none', padding: '9px 16px', borderRadius: 9 }}>Browse apps</Link></div>}</div>}
+    {c && ws.apps.length > 0 && doneN === steps.length && <div className="grid" style={{ marginBottom: 16 }}>
       <Link href="/app/customers" className="card stat"><div className="n">{c.customers}</div><div className="l">Customers</div></Link>
       <Link href="/app/products" className="card stat"><div className="n">{c.products}</div><div className="l">Products</div></Link>
       <Link href="/app/orders" className="card stat"><div className="n">{c.orders}</div><div className="l">Orders</div></Link>

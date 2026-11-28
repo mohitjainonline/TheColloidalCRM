@@ -6,7 +6,7 @@ import { MetaGraphSender } from './modules/whatsapp/meta.js';
 import { deliverDue, enqueueEvent } from './modules/webhooks/delivery.js';
 import { DataRouter } from './modules/datastore/router.js';
 import { pollOutboxOnce } from './modules/events/outbox.js';
-import { PluginGate } from './modules/plugins/gate.js';
+import { EntitlementGate } from './modules/marketplace/entitlements.js';
 
 /**
  * Background worker: same codebase/image as the API.
@@ -22,7 +22,7 @@ const adminPool = createPool(config.DATABASE_ADMIN_URL, 3); // cross-tenant outb
 
 const vault = new SecretVault(config.MASTER_KEY);
 const router = new DataRouter({ controlPool: appPool, adminPool, vault });
-const gate = new PluginGate(adminPool); // each tenant's business data: their own database, or the platform database
+const gate = new EntitlementGate(adminPool); // each tenant's business data: their own database, or the platform database
 
 const boss = new PgBoss(config.DATABASE_OWNER_URL); // pg-boss manages its own `pgboss` schema
 boss.on('error', (e) => console.error('pg-boss error', e.message));

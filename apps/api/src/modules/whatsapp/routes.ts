@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type DataPool, type Pool } from '@crm/db';
-import type { PluginGate } from '../plugins/gate.js';
+import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { AppError, SecretVault, hasPermission, notFound } from '@crm/shared';
 import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
@@ -11,7 +11,7 @@ import { applyStatus, ingestInbound } from './service.js';
 import { flushQueued } from './outbound.js';
 
 export interface WhatsappDeps {
-  pool: Pool; data: DataPool; adminPool: Pool; vault: SecretVault; gate?: PluginGate;
+  pool: Pool; data: DataPool; adminPool: Pool; vault: SecretVault; gate?: EntitlementGate;
   sender?: WhatsAppSender;
   appSecret?: string;        // META_APP_SECRET (signature check)
   verifyToken?: string;      // META_WEBHOOK_VERIFY_TOKEN (subscription handshake)

@@ -54,8 +54,8 @@ export function PageHead({ title, sub, actions }: { title: string; sub?: string;
 }
 
 // ---------------------------------------------------------------- workspace (what the person has switched on, what they have done so far)
-export interface PluginRow { slug: string; name: string; tagline: string; description: string; icon: string; adds: string[]; setup: 'none' | 'connect'; installed: boolean; connected: number; needsSetup: boolean }
-export interface Workspace { name: string; plugins: string[]; profileComplete: boolean; dataStore: { connected: boolean; status: string | null }; counts: { customers: number; products: number; orders: number; invoices: number } | null; dataUnavailable: boolean }
+export interface PluginRow { slug: string; name: string; tagline: string; description: string; icon: string; adds: string[]; setup: 'none' | 'connect'; dependsOn: string[]; missingDependencies: string[]; status: string | null; access: 'full' | 'read_only' | null; trialEndsAt: string | null; installed: boolean; connected: number; needsSetup: boolean }
+export interface Workspace { name: string; apps: string[]; profileComplete: boolean; dataStore: { connected: boolean; status: string | null }; counts: { customers: number; products: number; orders: number; invoices: number } | null; dataUnavailable: boolean }
 interface Ctx { ws: Workspace | null; plugins: PluginRow[]; has: (slug: string) => boolean; refresh: () => Promise<void> }
 const WsCtx = createContext<Ctx>({ ws: null, plugins: [], has: () => false, refresh: async () => {} });
 export const useWorkspace = () => useContext(WsCtx);
@@ -63,12 +63,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [ws, setWs] = useState<Workspace | null>(null);
   const [plugins, setPlugins] = useState<PluginRow[]>([]);
   const refresh = useCallback(async () => {
-    const [w, p] = await Promise.all([api('/v1/workspace').catch(() => null), api('/v1/plugins').catch(() => ({ data: [] }))]);
+    const [w, p] = await Promise.all([api('/v1/workspace').catch(() => null), api('/v1/apps').catch(() => ({ data: [] }))]);
     if (w) setWs(w);
     setPlugins(p.data);
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
-  return <WsCtx.Provider value={{ ws, plugins, has: (s) => !!ws?.plugins.includes(s), refresh }}>{children}</WsCtx.Provider>;
+  return <WsCtx.Provider value={{ ws, plugins, has: (s) => !!ws?.apps.includes(s), refresh }}>{children}</WsCtx.Provider>;
 }
 
 /** A page that belongs to an app: friendly nudge instead of an error when the app is off. */

@@ -25,7 +25,7 @@ SQL
 export DATABASE_OWNER_URL=postgres://crm_owner:o@127.0.0.1:$PORT/crm
 export DATABASE_URL=postgres://crm_app:a@127.0.0.1:$PORT/crm
 export DATABASE_ADMIN_URL=postgres://crm_admin:m@127.0.0.1:$PORT/crm
-export DEFAULT_PLUGINS=all           # existing tests exercise every app; plugin.integration.test.ts builds an app with the real default (none)
+export DEFAULT_APPS=all              # existing tests exercise every app; marketplace.integration.test.ts builds an app with the real default (none)
 export AUTH_RATE_LIMIT_MAX=100000   # tests create many accounts from one IP
 export META_APP_SECRET=test-meta-app-secret META_WEBHOOK_VERIFY_TOKEN=test-verify-token
 export STORAGE_LOCAL_PATH="$D/files"

@@ -6,7 +6,7 @@ import { Modal, PageHead, useToast, useWorkspace, type PluginRow } from '../../u
 import { AiPanel, RazorpayPanel, WebhooksPanel, WhatsAppPanel } from '../integrations/panels';
 
 const SETUP: Record<string, (p: { onChange: () => void }) => JSX.Element> = { ai: AiPanel, whatsapp: WhatsAppPanel, payments: RazorpayPanel, webhooks: WebhooksPanel };
-const OPEN: Record<string, string> = { inventory: '/app/inventory', whatsapp: '/app/chats', ai: '/app/assistant', webhooks: '/app/tools' };
+const OPEN: Record<string, string> = { customers: '/app/customers', products: '/app/products', orders: '/app/orders', invoices: '/app/invoices', inventory: '/app/inventory', whatsapp: '/app/chats', ai: '/app/assistant', webhooks: '/app/tools' };
 
 export default function Apps() {
   const toast = useToast(); const { plugins, refresh } = useWorkspace();
@@ -18,7 +18,7 @@ export default function Apps() {
   async function toggle(p: PluginRow, install: boolean) {
     setBusy(true);
     try {
-      await api(`/v1/plugins/${p.slug}/${install ? 'install' : 'uninstall'}`, { body: {} });
+      await api(`/v1/apps/${p.slug}/${install ? 'subscribe' : 'cancel'}`, { body: install ? { withDependencies: true } : {} });
       await refresh(); setAdding(null); setRemoving(null);
       if (install && p.setup === 'connect') { toast(`${p.name} added. One more step: connect your account.`); setSetup({ ...p, installed: true }); }
       else toast(install ? `${p.name} added` : `${p.name} turned off. Your data is kept.`);
@@ -27,7 +27,7 @@ export default function Apps() {
   const Panel = setup ? SETUP[setup.slug] : undefined;
 
   return (<>
-    <PageHead title="Apps" sub="Your CRM starts simple. Add only the apps your business needs; remove them any time without losing data." />
+    <PageHead title="Apps" sub="Your workspace starts empty. Add only the apps your business needs; turn them off any time without losing data." />
     <div className="grid">
       {plugins.map((p) => (
         <div key={p.slug} className="card app">
@@ -35,7 +35,7 @@ export default function Apps() {
           <ul>{p.adds.map((a) => <li key={a}>{a}</li>)}</ul>
           <div className="foot">
             {!p.installed ? <button className="primary" onClick={() => setAdding(p)}>Add app</button> : <>
-              <span className={`badge ${p.needsSetup ? 'warn' : 'ok'}`}>{p.needsSetup ? 'Needs setup' : 'On'}</span>
+              <span className={`badge ${p.needsSetup || p.access === 'read_only' ? 'warn' : 'ok'}`}>{p.access === 'read_only' ? 'Read-only' : p.needsSetup ? 'Needs setup' : p.status === 'trial' ? 'Trial' : 'On'}</span>
               {p.needsSetup && <button className="primary small" onClick={() => setSetup(p)}>Finish setup</button>}
               {!p.needsSetup && OPEN[p.slug] && <Link href={OPEN[p.slug]!} className="ghost small" style={{ textDecoration: 'none', padding: '6px 12px', borderRadius: 9, border: '1px solid var(--line)' }}>Open</Link>}
               {SETUP[p.slug] && !p.needsSetup && <button className="ghost small" onClick={() => setSetup(p)}>Settings</button>}
@@ -47,6 +47,7 @@ export default function Apps() {
     {adding && <Modal title={`Add ${adding.name}`} onClose={() => setAdding(null)} footer={<><button className="ghost" onClick={() => setAdding(null)}>Not now</button><button className="primary" disabled={busy} onClick={() => toggle(adding, true)}>{busy ? 'Adding…' : 'Add app'}</button></>}>
       <p style={{ marginTop: 0 }}>{adding.description}</p>
       <b>What you will get</b><ul>{adding.adds.map((a) => <li key={a}>{a}</li>)}</ul>
+      {adding.missingDependencies.length > 0 && <div className="notice">{adding.name} works with {adding.missingDependencies.map((d) => plugins.find((x) => x.slug === d)?.name ?? d).join(', ')}. {adding.missingDependencies.length > 1 ? 'They' : 'It'} will be added too.</div>}
       {adding.setup === 'connect' && <div className="notice">Next you will connect <b>your own account</b> for this. We never use a shared one, so you stay in control and the cost is billed to you by that provider.</div>}
     </Modal>}
     {removing && <Modal title={`Turn off ${removing.name}?`} onClose={() => setRemoving(null)} footer={<><button className="ghost" onClick={() => setRemoving(null)}>Keep it</button><button className="danger" disabled={busy} onClick={() => toggle(removing, false)}>{busy ? 'Turning off…' : 'Turn off'}</button></>}>

@@ -2,9 +2,9 @@ import type { PoolClient } from 'pg';
 import { withTenant, type DataPool, type Pool } from '@crm/db';
 import { emptyState, runBot, type BotState } from './bot.js';
 import type { InboundMessage, StatusUpdate } from './meta.js';
-import type { PluginGate } from '../plugins/gate.js';
+import type { EntitlementGate } from '../marketplace/entitlements.js';
 
-export interface IngestDeps { pool: DataPool; adminPool: Pool; gate?: PluginGate }
+export interface IngestDeps { pool: DataPool; adminPool: Pool; gate?: EntitlementGate }
 
 const PROVIDER = 'meta_whatsapp';
 

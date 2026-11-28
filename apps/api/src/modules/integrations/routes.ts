@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type Pool } from '@crm/db';
 import { AppError, SecretVault, badRequest, notFound } from '@crm/shared';
-import type { PluginGate } from '../plugins/gate.js';
+import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
 import { isAllowedAzureEndpoint } from '../ai/providers.js';
@@ -26,12 +26,12 @@ const body = z.object({
 const PUBLIC = 'id, kind, provider, label, status, config, external_account_id, last_checked_at, last_error, created_at, disconnected_at';
 
 /** Credential vault endpoints. Secrets go in (encrypted, bound to tenant+connection) and NEVER come back out. */
-export async function connectionRoutes(app: FastifyInstance, pool: Pool, vault: SecretVault, gate: PluginGate): Promise<void> {
+export async function connectionRoutes(app: FastifyInstance, pool: Pool, vault: SecretVault, gate: EntitlementGate): Promise<void> {
   app.post('/v1/connections', { preHandler: requirePerm('integration.manage') }, async (req, reply) => {
     const b = body.parse(req.body);
     if (!(PROVIDERS[b.kind] as readonly string[]).includes(b.provider)) throw badRequest(`Unsupported provider '${b.provider}' for ${b.kind}`);
     const app_ = ({ ai: 'ai', payment: 'payments', whatsapp: 'whatsapp' } as const)[b.kind];
-    if (!(await gate.has(req.user.tid, app_))) throw new AppError(403, 'plugin_not_installed', 'Add this app first (Apps page).');
+    if (!(await gate.has(req.user.tid, app_))) throw new AppError(403, 'app_not_subscribed', 'Add this app first (Apps page).');
     const id = randomUUID();
     const row = await withTenant(pool, req.user.tid, async (c) => {
       if (b.kind === 'ai') {

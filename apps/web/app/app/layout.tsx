@@ -8,9 +8,9 @@ import '../crm.css';
 
 type Item = { href: string; label: string; icon: string; perm?: string; app?: string };
 const SELL: Item[] = [
-  { href: '/app', label: 'Home', icon: '🏠' }, { href: '/app/customers', label: 'Customers', icon: '👥', perm: 'customer.read' },
-  { href: '/app/products', label: 'Products', icon: '🏷️', perm: 'product.read' }, { href: '/app/orders', label: 'Orders', icon: '🧾', perm: 'order.read' },
-  { href: '/app/invoices', label: 'Invoices & payments', icon: '💰', perm: 'invoice.read' }
+  { href: '/app', label: 'Home', icon: '🏠' }, { href: '/app/customers', label: 'Customers', icon: '👥', perm: 'customer.read', app: 'customers' },
+  { href: '/app/products', label: 'Products', icon: '🏷️', perm: 'product.read', app: 'products' }, { href: '/app/orders', label: 'Orders', icon: '🧾', perm: 'order.read', app: 'orders' },
+  { href: '/app/invoices', label: 'Invoices & payments', icon: '💰', perm: 'invoice.read', app: 'invoices' }
 ];
 const APPS: Item[] = [
   { href: '/app/inventory', label: 'Inventory', icon: '📦', perm: 'inventory.read', app: 'inventory' },
@@ -31,7 +31,7 @@ function Shell({ children }: { children: ReactNode }) {
     <div className="shell">
       <nav className={`side ${open ? 'open' : ''}`}>
         <div className="brand"><span className="logo">U</span>Unified CRM</div>
-        {SELL.filter((i) => !i.perm || can(i.perm)).map(link)}
+        {SELL.filter((i) => (!i.app || has(i.app)) && (!i.perm || can(i.perm))).map(link)}
         {mine.length > 0 && <div className="group">Your apps</div>}
         {mine.map(link)}
         <div className="group">Manage</div>

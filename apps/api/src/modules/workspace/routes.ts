@@ -1,13 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type DataPool, type Pool } from '@crm/db';
-import { SecretVault, notFound } from '@crm/shared';
+import { SecretVault } from '@crm/shared';
 import { requirePerm, authenticate } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
 import { syncMirror } from '../datastore/sync.js';
 import type { TestHooks } from '../datastore/postgres.js';
-import { PLUGINS, enabledPlugins, pluginBySlug } from './catalog.js';
-import type { PluginGate } from './gate.js';
+import { APPS } from '../marketplace/registry.js';
+import type { EntitlementGate } from '../marketplace/entitlements.js';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const profileBody = z.object({
@@ -22,7 +22,7 @@ const profileBody = z.object({
   }).strict().nullable().optional()
 }).strict().refine((v) => Object.keys(v).length > 0, 'Nothing to update');
 
-export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adminPool: Pool; data: DataPool; vault: SecretVault; gate: PluginGate; hooks?: TestHooks }): Promise<void> {
+export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adminPool: Pool; data: DataPool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks }): Promise<void> {
   const sync = (tid: string) => syncMirror({ adminPool: d.adminPool, vault: d.vault, hooks: d.hooks }, tid);
   const COLS = 'legal_name, display_name, gstin, state, address, settings';
   const snapshot = async (tid: string) => (await d.adminPool.query(`SELECT ${COLS} FROM tenants WHERE id=$1`, [tid])).rows[0]!;
@@ -36,36 +36,6 @@ export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adm
     d.gate.invalidate(tid);
     try { await sync(tid); } catch (e) { await restore(tid, before); d.gate.invalidate(tid); throw e; }
   };
-
-  // ------------------------------------------------------------------ apps
-  app.get('/v1/plugins', { preHandler: authenticate }, async (req) => {
-    const on = await d.gate.enabled(req.user.tid);
-    const conns = await withTenant(d.pool, req.user.tid, async (c) => (await c.query<{ kind: string; n: number }>(
-      `SELECT kind, count(*)::int AS n FROM connections WHERE status = 'connected' GROUP BY kind`)).rows);
-    const hooks = await withTenant(d.pool, req.user.tid, async (c) => Number((await c.query(`SELECT count(*) FROM webhook_endpoints WHERE active`)).rows[0].count));
-    return { data: PLUGINS.map((p) => {
-      const connected = p.connectKind ? (conns.find((x) => x.kind === p.connectKind)?.n ?? 0) : p.slug === 'webhooks' ? hooks : 0;
-      const installed = on.has(p.slug);
-      return { ...p, installed, connected, needsSetup: installed && p.setup === 'connect' && connected === 0 };
-    }) };
-  });
-
-  const toggle = (install: boolean) => async (req: { user: { tid: string; sub: string }; params: unknown }) => {
-    const { slug } = z.object({ slug: z.string() }).parse(req.params);
-    if (!pluginBySlug(slug)) throw notFound('App not found');
-    const tid = req.user.tid;
-    const cur = (await d.adminPool.query<{ settings: unknown }>('SELECT settings FROM tenants WHERE id=$1', [tid])).rows[0]!;
-    const set = enabledPlugins(cur.settings);
-    if (install) set.add(slug); else set.delete(slug);
-    const list = PLUGINS.map((x) => x.slug).filter((s) => set.has(s));
-    // business rules read the app list from the copy in the customer's own database, so both copies change together
-    await changeAndSync(tid, async () => { await d.adminPool.query(`UPDATE tenants SET settings = jsonb_set(COALESCE(settings,'{}'::jsonb), '{plugins}', $2::jsonb), updated_at = now() WHERE id=$1`, [tid, JSON.stringify(list)]); });
-    await withTenant(d.pool, tid, (c) => audit(c, tid, req.user.sub, install ? 'plugin.install' : 'plugin.uninstall', 'plugin', null, { slug }));
-    return { slug, installed: install, plugins: list };
-  };
-  app.post('/v1/plugins/:slug/install', { preHandler: requirePerm('plugin.manage') }, toggle(true));
-  // turning an app off hides it and stops it; nothing is deleted, so turning it on again brings everything back
-  app.post('/v1/plugins/:slug/uninstall', { preHandler: requirePerm('plugin.manage') }, toggle(false));
 
   // ------------------------------------------------------------------ business profile
   const readProfile = async (tid: string) => {
@@ -96,8 +66,8 @@ export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adm
   // ------------------------------------------------------------------ what the app shell needs in one call
   app.get('/v1/workspace', { preHandler: authenticate }, async (req) => {
     const tid = req.user.tid;
-    const [t, plugins, store] = await Promise.all([
-      readProfile(tid), d.gate.enabled(tid),
+    const [t, visible, store] = await Promise.all([
+      readProfile(tid), d.gate.visible(tid),
       d.adminPool.query<{ status: string }>(`SELECT status FROM data_stores WHERE tenant_id=$1 AND status <> 'disconnected'`, [tid])
     ]);
     let counts: { customers: number; products: number; orders: number; invoices: number } | null = null;
@@ -109,7 +79,7 @@ export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adm
                 (SELECT count(*)::int FROM (SELECT 1 FROM invoices LIMIT 1000) d) AS invoices`)).rows[0]);
     } catch { counts = null; }
     return {
-      name: t.displayName ?? t.legalName, plugins: PLUGINS.filter((p) => plugins.has(p.slug)).map((p) => p.slug),
+      name: t.displayName ?? t.legalName, apps: APPS.filter((p) => visible.has(p.slug)).map((p) => p.slug),
       profileComplete: !!(t.legalName && (t.gstin || t.stateCode)),
       dataStore: { connected: store.rows.length > 0, status: store.rows[0]?.status ?? null },
       counts, dataUnavailable: counts === null

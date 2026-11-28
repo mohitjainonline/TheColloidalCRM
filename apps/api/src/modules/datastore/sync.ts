@@ -9,7 +9,7 @@ import { unavailable } from './router.js';
  * Call after any change to the profile or to the apps. Returns false when the tenant has no database of their own (nothing to mirror).
  * Throws (503) when the database cannot be reached, so a change never silently leaves the two copies different.
  */
-export async function syncMirror(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks }, tenantId: string): Promise<boolean> {
+export async function syncMirror(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks }, tenantId: string, override?: { settings: unknown }): Promise<boolean> {
   const s = (await d.adminPool.query(
     `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE tenant_id=$1 AND status <> 'disconnected' AND secret_enc IS NOT NULL`, [tenantId])).rows[0];
   if (!s) return false;
@@ -18,6 +18,7 @@ export async function syncMirror(d: { adminPool: Pool; vault: SecretVault; hooks
   if (typeof cfg === 'string') throw unavailable();
   const profile = (await d.adminPool.query<TenantProfile>(
     `SELECT id, legal_name, display_name, state, address, timezone, currency, gstin, tax_details, settings FROM tenants WHERE id=$1`, [tenantId])).rows[0]!;
-  try { await provisionStore(cfg, profile); } catch (e) { if ((e as { status?: number }).status === 409) throw e; throw unavailable(); }
+  // override: the caller is inside a not-yet-committed platform transaction and mirrors the settings it is about to commit
+  try { await provisionStore(cfg, override ? { ...profile, settings: override.settings } : profile); } catch (e) { if ((e as { status?: number }).status === 409) throw e; throw unavailable(); }
   return true;
 }
