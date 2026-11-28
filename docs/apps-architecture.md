@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6); the App Store and app UIs in the shell (P9, section 8). The rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6); the App Store and app UIs in the shell (P9, section 8); the Docker layout for apps (P10, section 9). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -293,7 +293,12 @@ apps/<slug>/                      one folder per app = one container
     <feature>.ts                  business logic as the app grows (service.ts, pricing.ts, ...)
     *.integration.test.ts         tests run against scratch databases through createAppServer
   ui/                             UI bundle served to the shell (P9): plain ES module using window.crm
-  Dockerfile                      FROM crm-app-base (P10)
+  Dockerfile                      compile on crm-app-base-build, copy dist/ migrations/ ui/ onto crm-app-base (P10)
+
+deploy/apps/base.Dockerfile       shared app base images (P10)
+deploy/apps.compose.yml           one app-<slug> service per app (P10)
+deploy/gen-app-keys.mjs           core + app keys into /data/crm.env (P10)
+scripts/build-apps.sh             build base + app images (P10)
 
 apps/api/                         core today (P20 shrinks it to login, workspace, billing, marketplace, data stores)
   src/modules/marketplace/        app registry, subscriptions, entitlement gate (P4)
@@ -325,6 +330,21 @@ images:
   crm-app-<slug>            FROM crm-app-base, copies apps/<slug>/dist only  (~5-15 MB layer)
 ```
 
+**Built in P10:**
+- **Base image:** `deploy/apps/base.Dockerfile` builds `crm-app-base-build` (Node + SDK compiled + TypeScript) and `crm-app-base` (Node + SDK + runtime deps: fastify, pg, zod). `crm-app-base` is about 24 MB on top of node:22-alpine.
+- **Per app:** each `apps/<slug>/Dockerfile` compiles on the build image and copies only `dist/`, `migrations/` and `ui/` onto the base. Hello's own layers are about 60 KB. An app that needs another package installs it in its own Dockerfile.
+- **Build:** `scripts/build-apps.sh [slug...]` builds the base, then the apps. It starts nothing.
+- **Compose:** `deploy/apps.compose.yml` is included by `docker-compose.yml`. One `app-<slug>` service per app, on the internal network only, with no published ports.
+  - Hardening: read-only root filesystem, `/tmp` on tmpfs, all capabilities dropped, `no-new-privileges`, runs as user `node`.
+  - Limits: `mem_limit 160m`, `--max-old-space-size=112`. Health check: `GET /_health`.
+  - Sample apps run only with the `dev` profile.
+- **Keys:** `node deploy/gen-app-keys.mjs <slug>...` writes `CORE_SIGNING_KEY`/`CORE_PUBLIC_KEY` (once), `APP_KEY_<SLUG>` and `APP_PUBLIC_KEYS` into `/data/crm.env`. It is idempotent and never prints values; run `deploy/backup-secrets.sh` afterwards. Apps read keys with the SDK's `keyFromEnv` (PEM or base64).
+- **Dev:** `APPS="hello" ./scripts/dev-stack.sh start` runs core, web and only the named apps natively, with one scratch database per app. Everything listens on 127.0.0.1 unless `HOST=0.0.0.0`.
+- **Checked on the server, 2026-11-28:**
+  - The hello image ran with the compose hardening: healthy, user `node`, writes refused, **20.6 MB RAM idle**.
+  - The dev stack with `APPS=hello`: signup → subscribe → bundle and API through the web's `/api` → the app's database.
+  - The compose config resolves: default services unchanged, `app-hello` only with `--profile dev`, only Caddy publishes ports.
+
 Per app service: `mem_limit: 160m`, `NODE_OPTIONS=--max-old-space-size=112`, internal network only (no published port), healthcheck `GET /_health`, `restart: unless-stopped`, env `CORE_URL`, `APP_SLUG`, `CORE_PUBLIC_KEY`, `APP_SERVICE_KEY`.
 `scripts/dev-apps.sh customers products orders` starts core + only the named apps (P10).
 Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
@@ -342,7 +362,7 @@ Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 M
 | 9 apps × 160 MB | 1.44 GB |
 | **Sum of limits** | **~3.6 GB** |
 
-Limits are caps, not usage; idle Node apps sit near 40 MB. On 4 GB with no swap a traffic spike on several apps at once can still trigger the OOM killer. Plan:
+Limits are caps, not usage. Idle Node apps sit near 40 MB; an SDK app container measured 20.6 MB idle (P10). On 4 GB with no swap a traffic spike on several apps at once can still trigger the OOM killer. Plan:
 
 1. **Done 2026-11-28:** 2 GB swap file on the live server (OOM safety net, low swappiness).
 2. Dev/test until the 8 GB server: run only the apps being worked on.

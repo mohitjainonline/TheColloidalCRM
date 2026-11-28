@@ -3,6 +3,10 @@
 
 name: crm
 
+# app containers (one per app, internal network only): see apps.compose.yml
+include:
+  - apps.compose.yml
+
 x-api-build: &api-build
   context: ..
   dockerfile: apps/api/Dockerfile
@@ -28,7 +32,8 @@ x-app-env: &app-env
   META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v21.0}
   CORE_SIGNING_KEY: ${CORE_SIGNING_KEY:-}            # apps gateway; generate: openssl genpkey -algorithm ed25519 | base64 -w0
   APP_ENDPOINTS: ${APP_ENDPOINTS:-}
-  APP_PUBLIC_KEYS: ${APP_PUBLIC_KEYS:-}              # slug=<base64 public key PEM>,... (app -> core calls)                  # default http://app-<slug>:8080 per app service
+  APP_PUBLIC_KEYS: ${APP_PUBLIC_KEYS:-}              # slug=<base64 public key PEM>,... (app -> core calls); deploy/gen-app-keys.mjs writes it
+  DEV_APPS: ${DEV_APPS:-}                            # developer-only sample apps to offer (never in production)                  # default http://app-<slug>:8080 per app service
   GATEWAY_TIMEOUT_MS: ${GATEWAY_TIMEOUT_MS:-15000}
   RAZORPAY_PLATFORM_KEY_ID: ${RAZORPAY_PLATFORM_KEY_ID:-}          # SaaS billing: the platform's own Razorpay account (all three set = billing on)
   RAZORPAY_PLATFORM_KEY_SECRET: ${RAZORPAY_PLATFORM_KEY_SECRET:-}

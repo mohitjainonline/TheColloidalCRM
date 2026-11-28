@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPair, signToken, verifyToken, TokenError } from './tokens.js';
+import { generateKeyPair, keyFromEnv, signToken, verifyToken, TokenError } from './tokens.js';
 import { contextFromClaims } from './context.js';
 
 const core = generateKeyPair();
@@ -32,4 +32,9 @@ test('tokens: wrong audience, wrong issuer, wrong key, expired, tampered and alg
 test('tokens: issuer can be checked with a predicate (app callers)', () => {
   const t = signToken(core.privateKey, { iss: 'app:orders', aud: 'core', sub: 'app:orders', tid: 't1' });
   assert.equal(verifyToken(core.publicKey, t, { aud: 'core', iss: (i) => i.startsWith('app:') }).sub, 'app:orders');
+});
+
+test('keyFromEnv: PEM, PEM with literal \\n, and base64 of the PEM all give the same key', () => {
+  const k = generateKeyPair();
+  for (const v of [k.publicKey, k.publicKey.replace(/\n/g, '\\n'), Buffer.from(k.publicKey).toString('base64')]) assert.equal(keyFromEnv(v).trim(), k.publicKey.trim());
 });

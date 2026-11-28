@@ -1,0 +1,38 @@
+# App containers (P10), included by docker-compose.yml. One service per app, named app-<slug>: core's gateway, internal
+# API and event bus reach it at http://app-<slug>:8080 (APP_ENDPOINTS only overrides that). No ports are published.
+# Images come from scripts/build-apps.sh (pull_policy: never). Keys: node deploy/gen-app-keys.mjs <slug> (then backup-secrets.sh).
+# Memory: the limit is a cap; an idle app uses about 20 MB (hello, measured 2026-11-28).
+
+x-app: &app
+  restart: unless-stopped
+  pull_policy: never
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 160m
+  depends_on: [api]
+
+x-app-env: &app-env
+  NODE_ENV: production
+  NODE_OPTIONS: --max-old-space-size=112
+  CORE_URL: http://api:4000
+  CORE_PUBLIC_KEY: ${CORE_PUBLIC_KEY:-}
+
+services:
+  # sample app, only with:  docker compose --profile dev up -d app-hello   (and DEV_APPS=hello for core)
+  app-hello:
+    <<: *app
+    profiles: ["dev"]
+    image: crm-app-hello
+    environment:
+      <<: *app-env
+      APP_PRIVATE_KEY: ${APP_KEY_HELLO:-}
+
+  # each extracted app (P11-P19) adds a service like this, without a profile:
+  # app-customers:
+  #   <<: *app
+  #   image: crm-app-customers
+  #   environment:
+  #     <<: *app-env
+  #     APP_PRIVATE_KEY: ${APP_KEY_CUSTOMERS:-}

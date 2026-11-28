@@ -24,6 +24,12 @@ const HEADER = Buffer.from(JSON.stringify({ alg: 'EdDSA', typ: 'JWT' })).toStrin
 const privKey = (k: KeyInput) => (typeof k === 'string' ? createPrivateKey(k) : k);
 const pubKey = (k: KeyInput) => (typeof k === 'string' ? createPublicKey(k) : k);
 
+/** A key from an environment variable: PEM text (literal "\n" allowed) or base64 of the PEM (what deploy/gen-app-keys.mjs writes). */
+export function keyFromEnv(v: string): string {
+  const t = v.trim();
+  return t.includes('BEGIN') ? t.replace(/\\n/g, '\n') : Buffer.from(t, 'base64').toString('utf8');
+}
+
 export function generateKeyPair(): { privateKey: string; publicKey: string } {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   return { privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), publicKey: publicKey.export({ type: 'spki', format: 'pem' }).toString() };

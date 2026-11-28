@@ -2,7 +2,7 @@ export { HttpError, datastoreUnavailable } from './errors.js';
 export { uuidv7 } from './ids.js';
 export { defineManifest, manifestSchema, type AppManifest, type AppManifestInput } from './manifest.js';
 
-export { signToken, verifyToken, generateKeyPair, TokenError, type InternalClaims, type ClaimsInput, type KeyInput, type VerifyExpect } from './auth/tokens.js';
+export { signToken, verifyToken, generateKeyPair, keyFromEnv, TokenError, type InternalClaims, type ClaimsInput, type KeyInput, type VerifyExpect } from './auth/tokens.js';
 export { contextFromClaims, requirePerm, type TenantContext } from './auth/context.js';
 
 export type { Engine, StoreConfig, Db, EngineAdapter, StoreResolver } from './store/types.js';

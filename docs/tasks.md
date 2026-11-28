@@ -39,7 +39,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - ✅ **P7 (done 2026-11-28; container apps only; starter store P31 needed before P11): Per-app database choice.** `data_stores` me `app_slug` (NULL = workspace default). App install karte waqt: "workspace DB use karo" ya "is app ke liye alag DB/Sheet". `DataRouter` → per (tenant, app). UI.
 - ✅ **P8 (done 2026-11-28): Apps ke beech communication.** Internal API service tokens, events (outbox → pg-boss → subscribing apps), saga helper (reserve/confirm/compensate) for cross-DB operations. Tests: same-DB aur alag-DB dono.
 - ✅ **P9 (done 2026-11-28; iframe bridge not yet tried in a browser): UI shell + App Store.** Nav sirf installed apps dikhaye. Empty workspace pe "App Store se app add karo". App Store page: price, kya milega, dependencies, guide, Buy/Cancel. Har app container apna UI bundle serve kare, shell use load kare.
-- **P10: Docker/deploy layout.** Har app ka Dockerfile (common base image, chhota), compose me per-app service + memory limit, dev script jo chune hue apps hi chalaye.
+- ✅ **P10 (done 2026-11-28): Docker/deploy layout.** Har app ka Dockerfile (common base image, chhota), compose me per-app service + memory limit, dev script jo chune hue apps hi chalaye.
 
 > **Kram badla (2026-11-28):** P31 (platform starter / hosted Postgres) P11 se pehle banega, kyunki container app ko har workspace ke liye ek database chahiye (P7).
 
