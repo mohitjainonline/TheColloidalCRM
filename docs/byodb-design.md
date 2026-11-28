@@ -2,6 +2,8 @@
 
 Status: proposal (nothing here is built yet). Written against the code as of migration 007.
 
+> **Update 2026-11-28:** the product is now a free core plus paid apps, one container per app. See [`apps-architecture.md`](apps-architecture.md). What changes here: the data store is chosen **per (tenant, app)**, not only per tenant (§5 there); the single `UnitOfWork` spanning all modules (§3 below) becomes one `TenantStore` per app, each app migrating only its own prefixed tables; cross-app writes use a saga instead of one transaction (§6 there). Engines, safety rules, portability rules, Sheets mode and the hosted add-on below still apply.
+
 ## 1. Principle
 
 The platform runs the **application** and holds the **control plane** only. All business records (customers, products, stock, orders, invoices, payments, ledger, conversations) live in a database the **customer** owns and connects. Customers who do not have one can buy a **hosted database** from us as a paid add-on.

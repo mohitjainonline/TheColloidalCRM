@@ -1,5 +1,7 @@
 # Unified Business CRM — Architecture (single-server, portable)
 
+> Apps model (free core + paid apps, ek container per app): [`apps-architecture.md`](apps-architecture.md). Data kahan rehta hai: [`byodb-design.md`](byodb-design.md).
+
 Target: **1 server, 2 vCPU / 4 GB RAM**. Website + CRM app + API + worker + DB + file storage, all on one box.
 Goal: **sab kuch Docker + ek data folder me**, taaki kisi bhi server/cloud pe `restore` karke chal jaye.
 

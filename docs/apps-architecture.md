@@ -1,0 +1,232 @@
+# Apps architecture: free core + paid apps, one container per app
+
+Status: design (P2 of `docs/tasks.md`). Nothing below is built yet unless marked. Written 2026-11-28 against migration 008.
+Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
+
+## 1. The model in one paragraph
+
+Login and a workspace are free and contain nothing. Every feature is an **app** the workspace subscribes to monthly:
+Customers, Products, Inventory, Orders, Invoices & Ledger, Online Payments, WhatsApp, AI Assistant, Webhooks.
+Each app runs in **its own Docker container** shared by all tenants. Each app keeps its data in a **data store the customer picks**:
+one store for the whole workspace, or a separate store (database or Google Sheet) for a given app.
+Apps never read each other's tables: they talk through the **internal API** and **events**, both brokered by core.
+
+```mermaid
+flowchart LR
+  B[Browser: web shell] --> C[Caddy]
+  C --> CORE[core API\nauth, workspace, billing,\nmarketplace, gateway, data stores]
+  CORE -- signed internal call --> A1[app-customers]
+  CORE -- signed internal call --> A2[app-orders]
+  CORE -- signed internal call --> A3[app-inventory]
+  A2 -- internal API via core --> A1
+  A2 -- internal API via core --> A3
+  CORE --- CP[(control plane\nPostgres)]
+  A1 --- S1[(workspace store)]
+  A2 --- S1
+  A3 --- S2[(separate store\nfor Inventory)]
+```
+
+## 2. Core vs apps
+
+**Core (free, always on, one container `core` + `worker`):**
+
+| Area | Owns | Today's code |
+| --- | --- | --- |
+| Identity | users, sessions, OTP, memberships, roles | `modules/identity` |
+| Workspace | tenants, settings, audit (platform scope) | `modules/identity` |
+| Marketplace | `apps` catalog (from manifests), `app_subscriptions`, dependency rules | replaces `modules/plugins` |
+| SaaS billing | plans per app, Razorpay Subscriptions, `saas_invoices` | `003`/`001` tables, new code |
+| Data stores | `data_stores` (+ `app_slug`), vault, safety checks, schema install trigger | `modules/datastore` |
+| Gateway | `/v1/apps/<slug>/*` proxy, entitlement check, internal tokens | new |
+| Event bus | receives app events, fans out to subscribed apps (pg-boss in control plane) | `events/outbox.ts` + pg-boss |
+| Connections vault | AI keys, Razorpay keys, Meta tokens (apps fetch them through core) | `connections` table |
+
+**Apps (paid, each its own container):**
+
+| App (slug) | Owns (table prefix) | Depends on | Emits | Consumes |
+| --- | --- | --- | --- | --- |
+| Customers (`customers`) | groups, customers, contacts, addresses, consents, notes (`cus_`) | none | `customer.created/updated` | none |
+| Products (`products`) | products, files, price lists, customer prices, pricing engine (`prd_`) | none | `product.created/updated`, `price.changed` | none |
+| Inventory (`inventory`) | stock levels, movements, reservations (`stk_`) | Products | `stock.reserved/released/low` | `order.cancelled`, `order.confirmed` |
+| Orders (`orders`) | orders, lines, status history, number sequences (`ord_`) | Customers, Products | `order.created/confirmed/cancelled/status_changed` | `stock.*` |
+| Invoices & Ledger (`invoices`) | invoices, lines, payments, allocations, ledger (`bil_`) | Orders | `invoice.issued`, `payment.recorded` | `order.confirmed` (optional auto-invoice) |
+| Online Payments (`payments`) | payment requests/links (`pay_`) | Invoices | `payment_link.paid` | `invoice.issued` |
+| WhatsApp (`whatsapp`) | conversations, messages, bot state (`wa_`) | Orders | `message.received` | `order.status_changed` |
+| AI Assistant (`ai`) | proposals, usage log (`ai_`) | none (reads via other apps' APIs, only those installed) | `proposal.created` | none |
+| Webhooks (`webhooks`) | endpoints, deliveries (`hook_`) | none | none | every event the tenant selects |
+
+The dependency graph is enforced at purchase and cancellation (section 7).
+
+## 3. App manifest
+
+Every app ships `app.manifest.ts`, typed by `packages/app-sdk` (P3). Core reads all manifests at boot to fill the `apps` catalog.
+
+```ts
+export interface AppManifest {
+  slug: string;                       // 'orders'; also the URL segment and the container name app-<slug>
+  name: string; tagline: string; icon: string;
+  version: string;                    // semver of the app; schema version is separate (migrations)
+  priceMonthlyInr: number;            // list price; actual plan lives in billing (P6)
+  trialDays?: number;
+  dependsOn: string[];                // ['customers', 'products']
+  tablePrefix: string;                // 'ord_' — every table, incl. bookkeeping tables, carries it
+  engines: ('postgres' | 'mysql' | 'sheets')[];   // stores this app supports
+  permissions: string[];              // internal APIs it may call: 'customers:read', 'inventory:reserve'
+  provides: { name: string; scope: string }[];    // internal APIs it serves, e.g. { name: 'reserve', scope: 'inventory:reserve' }
+  events: { emits: string[]; consumes: string[] };
+  routes: { public: string; webhooks?: string };  // '/v1/apps/orders', '/hooks/orders'
+  ui: { bundle: string; nav: { label: string; path: string; icon: string }[] };
+  guide: { setupSteps: string[]; docsUrl?: string };
+  needsConnection?: 'ai' | 'whatsapp' | 'razorpay';  // must connect an account before it does anything
+}
+```
+
+## 4. Request paths and trust
+
+**Browser → app.** `GET https://api.<domain>/v1/apps/orders/orders?status=open`
+
+1. Caddy → core.
+2. Core verifies the user JWT, resolves `tid`, checks role permission and **entitlement** (`app_subscriptions` row for `(tid, 'orders')` in `trial|active|grace`; `read_only` allows only GET/HEAD).
+3. Core forwards to `http://app-orders:8080/orders?status=open` with header `X-Crm-Internal: <JWT>` signed by core (EdDSA; claims `iss=core`, `aud=orders`, `tid`, `uid`, `roles`, `mode=full|read_only`, `exp=60s`). The user's original token is **not** forwarded.
+4. App verifies the signature with core's public key (SDK). It never trusts a tenant id from the client.
+5. Timeouts: 15 s default, 60 s for PDF/import routes. App unreachable → core answers `503 app_unavailable` ("Orders is restarting, try again in a minute"). Data store unreachable → app answers `503 datastore_unavailable` (unchanged from today).
+
+**App → app (internal API).** Orders needs a customer and a quote:
+`POST http://core:4000/internal/apps/products/quote` with a **service token** (the app's own key pair, registered at deploy).
+Core checks the caller's manifest `permissions`, that the tenant is entitled to the **target** app, then forwards like step 3 with `sub=app:orders`.
+Routing through core keeps one place for auth, entitlement and audit; the extra hop is on the internal network (~1 ms).
+
+**Inbound webhooks (Meta, Razorpay).** `/hooks/<slug>/*` goes through core **without** user auth, straight to the app. The app verifies the provider signature. Tenant resolution that needs platform tables (WhatsApp phone-number-id → tenant, `wa_accounts`) is an internal API call to core.
+
+**Secrets.** Apps hold no long-lived secrets except their own service key. A store's credentials and connection keys (Razorpay, Meta, AI) are fetched from core's internal API per tenant, kept in memory with a short TTL, and never logged. `MASTER_KEY` stays in core only.
+
+## 5. Data: one store per app or per workspace
+
+**Resolution** for `(tenant, app)`:
+
+1. `data_stores` row with `app_slug = <app>` (a store chosen just for this app), else
+2. the workspace default (`app_slug IS NULL`), else
+3. the platform starter store (today's platform Postgres; becomes the Hosted Postgres add-on in P31).
+
+`data_stores` gets `app_slug text NULL`; the unique index becomes `(tenant_id, coalesce(app_slug, ''))` for live rows (P7).
+
+**Several apps in one store** must not collide:
+
+- Every table of an app carries its `tablePrefix` (`ord_orders`, `ord_order_lines`). Sheets: tab names carry it.
+- Bookkeeping is per app too: `ord_schema_version`, `ord_outbox`, `ord_processed_events`, `ord_idempotency_keys`.
+- Each app migrates only its own tables (SDK migration runner, one folder per engine: `apps/<slug>/migrations/<engine>/NNN_*.sql`).
+- **No foreign keys across apps.** A reference to another app's record is a UUID plus a snapshot of what the business rule needs (order lines already snapshot price, tax and name). Deleting a customer never cascades into orders.
+- Portable SQL rules from `byodb-design.md` §4 apply to every app (app-side UUID v7, no `RETURNING`, no `similarity()`, JSON read whole).
+
+**Changing the store later** (e.g. Inventory from the workspace DB to its own): the data move tool (P30) copies, verifies counts and checksums, then flips the `data_stores` row.
+
+## 6. Events and the saga
+
+**Events.** An app writes its event to its own `<prefix>outbox` **in the same transaction** as the business change. The SDK's outbox poller (inside the app container) posts batches to `core /internal/events`. Core stores them in pg-boss and pushes each one to every app that (a) declares it in `events.consumes` and (b) the tenant is entitled to: `POST app-<slug>:8080/_events`. Delivery is at least once. Consumers dedupe on `event_id` in their own `<prefix>processed_events`. Retries back off up to 24 h, then the event is parked and shown on an admin page.
+
+**Cross-app writes: Orders + Inventory.** The two apps are separate processes, often on separate stores, so there is no shared transaction. Flow:
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant O as Orders
+  participant I as Inventory
+  U->>O: create order (Idempotency-Key)
+  O->>O: tx: order status=pending_stock, outbox order.created
+  O->>I: reserve(order_id, lines) [sync, idempotent by order_id]
+  alt enough stock
+    I->>I: tx: reservation (expires 15 min), stock.reserved
+    I-->>O: ok
+    O->>O: tx: status=confirmed, order.confirmed
+    O-->>U: 201 confirmed
+  else not enough stock
+    I-->>O: 409 insufficient (which lines)
+    O->>O: tx: status=rejected
+    O-->>U: 409 with the short lines
+  else timeout / Inventory down
+    O-->>U: 202 pending_stock (retried by the worker)
+  end
+  Note over I: order.confirmed turns the reservation into a stock movement;<br/>order.cancelled or expiry releases it
+```
+
+- Reservations **expire** (15 min) unless confirmed, so a crash between steps never locks stock forever.
+- Cancelling a confirmed order emits `order.cancelled`; Inventory releases or reverses (the compensation).
+- Without the Inventory app the order skips reservation and is confirmed directly.
+- The same pattern serves Online Payments → Invoices: a Razorpay payment calls `invoices:record_payment` keyed by the provider payment id; Invoices applies allocation + ledger in **one** local transaction (both are inside the Invoices app).
+
+**Change from the task list (decision 3, "same DB → normal transaction").** Two containers cannot share one database transaction even when they point at the same database, unless one app writes the other's tables (breaks rule 1) or we add two-phase commit (not available on Sheets, fragile elsewhere). Recommendation: **always use the saga**, one code path, tested once. The cost is a `pending_stock` state that lasts milliseconds in the normal case. Needs the user's OK before P8.
+
+## 7. Billing and entitlement flow
+
+```mermaid
+stateDiagram-v2
+  [*] --> trial: Buy (if trialDays)
+  [*] --> active: Buy + first payment
+  trial --> active: payment captured
+  trial --> cancelled: trial ends unpaid
+  active --> grace: renewal payment failed
+  grace --> active: payment captured
+  grace --> read_only: 7 days unpaid
+  read_only --> active: payment captured
+  active --> cancelled: user cancels (at period end)
+  read_only --> cancelled: 30 days unpaid
+  cancelled --> active: re-subscribe (data still there)
+```
+
+- One Razorpay Subscription per `(tenant, app)` on the **platform's** Razorpay account; webhook events (`subscription.charged`, `.halted`, `.cancelled`) drive `app_subscriptions.status`. Status changes only from verified webhooks, never from the browser.
+- `saas_invoices` per charge with 18% GST (CGST+SGST or IGST by the tenant's state), numbered by core.
+- **Data is never deleted** by a lapse. `read_only`: GET only, banner "renew to edit". `cancelled`: app hidden, data kept in the customer's store (it is theirs); on the platform starter store, retention period is an open decision.
+- **Dependencies.** Buying Orders requires Customers and Products in `trial|active|grace`; the App Store offers them as one bundle. Cancelling Customers while Orders is active is refused with the list of dependents. A dependency falling to `read_only` makes dependents read-only too.
+- New signups get **no apps**. Old `tenants.settings.plugins` and the `subscriptions` (workspace plan) table are retired in P20; demo data is discarded (agreed earlier).
+
+## 8. Docker layout
+
+```
+deploy/
+  docker-compose.yml        core, worker, web, caddy, postgres  (+ one service per app)
+  apps.compose.yml          app-customers, app-products, ... (included; each can be left out)
+images:
+  crm-app-base              node:22-alpine + app-sdk + pg/mysql/googleapis drivers  (built once)
+  crm-app-<slug>            FROM crm-app-base, copies apps/<slug>/dist only  (~5-15 MB layer)
+```
+
+Per app service: `mem_limit: 160m`, `NODE_OPTIONS=--max-old-space-size=112`, internal network only (no published port), healthcheck `GET /_health`, `restart: unless-stopped`, env `CORE_URL`, `APP_SLUG`, `CORE_PUBLIC_KEY`, `APP_SERVICE_KEY`.
+`scripts/dev-apps.sh customers products orders` starts core + only the named apps (P10).
+Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
+
+## 9. RAM plan
+
+Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 MB, worker 26 MB, web 39 MB, postgres 70 MB, caddy 14 MB; 2.1 GB available. **Swap: 0** (architecture.md asks for a 2 GB swap file, it is not there).
+
+| Component | Limit (worst case) |
+| --- | --- |
+| core + worker | 2 × 384 MB |
+| web | 384 MB |
+| postgres | 1 GB |
+| caddy | 64 MB |
+| 9 apps × 160 MB | 1.44 GB |
+| **Sum of limits** | **~3.6 GB** |
+
+Limits are caps, not usage; idle Node apps sit near 40 MB. On 4 GB with no swap a traffic spike on several apps at once can still trigger the OOM killer. Plan:
+
+1. **Now:** add the 2 GB swap file (one-time, needs the user's go-ahead on the live server).
+2. Dev/test until the 8 GB server: run only the apps being worked on.
+3. **Before all 9 apps go live:** 8 GB server (user decision, listed in tasks.md).
+
+## 10. Migration order (strangler, live site stays up)
+
+| Step | Prompts | Live site |
+| --- | --- | --- |
+| Foundation | P3–P10: SDK, registry, gateway, billing, per-app store, events, App Store, Docker | old routes serve everything; new pieces dark |
+| Extract apps, one at a time | P11 Customers → P12 Products → P13 Inventory → P14 Orders → P15 Invoices → P16 Payments → P17 WhatsApp → P18 AI → P19 Webhooks | per app: container live behind `/v1/apps/<slug>`, web switches to it, old route for that module answers `410` once nothing calls it |
+| Remove old code | P20 | core = login, workspace, billing, marketplace, data stores |
+
+Each extraction moves that module's tests into `apps/<slug>` and adds an end-to-end test through the gateway with the app in its own container. No data migration: new app stores start empty (demo data discarded).
+
+## 11. Open decisions
+
+- Same-DB transaction vs always-saga (section 6). Recommendation: always saga.
+- Trial length per app, and prices (tasks.md "Baad me").
+- Retention of a cancelled app's data on the platform starter store (suggest 90 days, then export link + delete).
+- Must a workspace pick a store before its first app, or start on the platform starter store? Suggest: start on the starter store, offer "connect your own" during install.
+- Swap file on the live server (section 9).

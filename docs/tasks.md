@@ -31,7 +31,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - ✅ **P1 (done 2026-11-28): DB backup theek karo.** `deploy/backup.sh`: `/data/crm.env` padho, `docker exec crm-postgres pg_dump -Fc`, files tar, SHA256, 14 din retention, systemd timer. `pg_restore --list` se verify. `restore.sh` check.
 
 ## B. Foundation (free core + marketplace)
-- **P2: Architecture doc.** `docs/apps-architecture.md`: core vs apps, app manifest, internal API/events, DB choice per app, saga, billing flow, Docker layout, RAM plan, migration order. `docs/byodb-design.md` ko isse link karo.
+- ✅ **P2 (done 2026-11-28, `docs/apps-architecture.md`; open: always-saga vs same-DB tx, swap file): Architecture doc.** `docs/apps-architecture.md`: core vs apps, app manifest, internal API/events, DB choice per app, saga, billing flow, Docker layout, RAM plan, migration order. `docs/byodb-design.md` ko isse link karo.
 - **P3: App SDK (`packages/app-sdk`).** Manifest type (slug, naam, price, dependencies, permissions, routes, events, UI, guide), core se aaye JWT/service token verify, tenant context, `TenantStore` (DB access, engine adapter se), migrations runner per engine, event publish/subscribe, internal API client. Ek "hello" sample app + tests.
 - **P4: App registry + entitlements.** Core me `apps` catalog (manifest se) + `app_subscriptions` (tenant, app, status: trial/active/grace/cancelled, period_end). `PluginGate` ko entitlement gate se badlo. Nayi signup pe koi app nahi. Dependency check.
 - **P5: Gateway / routing.** Core API `/v1/apps/<slug>/*` ko app container pe proxy kare (auth + entitlement check core me, phir signed internal header). Caddy config. Timeout, app down ho to clear 503.
