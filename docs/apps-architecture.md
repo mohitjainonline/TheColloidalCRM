@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6); the App Store and app UIs in the shell (P9, section 8); the Docker layout for apps (P10, section 9); hosted starter databases (P31, section 5); Customers as core master data with an API for apps (P11, section 2). The rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6); the App Store and app UIs in the shell (P9, section 8); the Docker layout for apps (P10, section 9); hosted starter databases (P31, section 5); Customers and Products as core master data with APIs for apps (P11, P12, section 2). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -46,7 +46,7 @@ flowchart LR
 | App (slug) | Owns (table prefix) | Depends on | Emits | Consumes |
 | --- | --- | --- | --- | --- |
 | Customers (`customers`) | **stays in core** (decided 2026-11-28): groups, customers, contacts, addresses, consents, notes | none | `customer.created/updated/deleted` | none |
-| Products (`products`) | products, files, price lists, customer prices, pricing engine (`prd_`) | none | `product.created/updated`, `price.changed` | none |
+| Products (`products`) | **stays in core** (decided 2026-11-28): products, files, price lists, customer prices, pricing engine | none | `product.created/updated/deleted` | none |
 | Inventory (`inventory`) | stock levels, movements, reservations (`stk_`) | Products | `stock.reserved/released/low` | `order.cancelled`, `order.confirmed` |
 | Orders (`orders`) | orders, lines, status history, number sequences (`ord_`) | Customers, Products | `order.created/confirmed/cancelled/status_changed` | `stock.*` |
 | Invoices & Ledger (`invoices`) | invoices, lines, payments, allocations, ledger (`bil_`) | Orders | `invoice.issued`, `payment.recorded` | `order.confirmed` (optional auto-invoice) |
@@ -64,6 +64,11 @@ The dependency graph is enforced at purchase and cancellation (section 7).
   - The workspace needs the Customers app; writes are refused while it is read-only.
   - The audit names the app. Apps cannot delete customers.
   - Data comes from the workspace's own database or the platform database, like core's own routes.
+- **Products stays in core too (P12, same decision).** The rules are in `modules/catalog/service.ts`. Every change writes `product.created`, `product.updated` (with the changed fields and the previous price, tax rate and active flag) or `product.deleted`.
+  - `GET/POST /internal/core/products` and `GET/PATCH /internal/core/products/:id`, with scopes `core:products_read` / `core:products_write` and the workspace's Products entitlement.
+  - **Stock columns are left out for apps:** stock belongs to Inventory.
+  - `POST /internal/core/pricing/quote` `{ customerId, lines: [{ productId, qty }] }`, with scope `core:pricing_read`, returns each line priced by core's engine (customer price, customer list, group list, base) or rejected with the reason. Apps must price order lines with it and never trust a price sent by a browser or a message.
+  - SDK: `client.products`, `client.pricing.quote`.
 - **For apps that need customer data often** (Orders, WhatsApp): keep a small local copy updated from `customer.*` events, and store the customer id plus a snapshot of what the business rule needs (no foreign key across apps).
 
 ## 3. App manifest

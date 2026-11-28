@@ -45,7 +45,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 
 ## C. Apps nikalna (har app ek prompt; har ek me: code `apps/<slug>` me, apna container, apni migrations, SDK se DB access, portable SQL (app-side UUID, `RETURNING`/`similarity()` nahi), events, UI bundle, guide, price, tests)
 - ✅ **P11 (done 2026-11-28, badla hua): Customers core me hi rahega** (user ka faisla: shared master data, sab jagah accessible). Container me nahi nikala; iski jagah apps ke liye `/internal/core/customers` API (SDK `client.customers`, scopes `core:customers_read/_write`) aur `customer.created/updated/deleted` events. Customers ka App Store subscription waisa hi.
-- **P12: Products** (catalog, files, price lists + pricing engine)
+- ✅ **P12 (done 2026-11-28, badla hua): Products bhi core me hi** (user: Customers jaisa). Catalog, price lists aur pricing engine core me; apps ke liye `/internal/core/products` (scopes `core:products_read/_write`, stock columns nahi) aur `/internal/core/pricing/quote` (`core:pricing_read`; customer ki asli price, engine se), `product.created/updated/deleted` events (price change me purani price bhi). SDK: `client.products`, `client.pricing.quote`.
 - **P13: Inventory** (stock levels/movements; Orders ke saath saga)
 - **P14: Orders** (number sequences, status history, idempotency)
 - **P15: Invoices & Ledger** (GST, PDF, payments record, ledger)
@@ -53,7 +53,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - **P17: WhatsApp Business** (Meta webhook, bot, chats) + setup guide
 - **P18: AI Assistant** (BYOAI gateway, proposals) + key setup guide
 - **P19: Webhooks / Connect other tools** + Zapier/Make/n8n guide
-- **P20: Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores aur Customers (master data) bache.
+- **P20: Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores aur master data (Customers, Products + pricing) bache.
 
 ## D. Database adapters (SDK me, har app ko milenge)
 - **P21: Postgres adapter final** (abhi ka routing SDK me) + migrator/runtime alag users + health monitor + circuit breaker.

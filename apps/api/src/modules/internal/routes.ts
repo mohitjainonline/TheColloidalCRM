@@ -13,6 +13,7 @@ import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { appBySlug, isOffered } from '../marketplace/registry.js';
 import { appCaller } from './auth.js';
 import { coreCustomerRoutes } from './core-customers.js';
+import { coreProductRoutes } from './core-products.js';
 
 export interface InternalDeps extends AppTarget {
   keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; hosted?: HostedStores;
@@ -40,6 +41,8 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
 
   // P11: customers (master data in core) for apps
   await coreCustomerRoutes(app, { data: d.data, control: d.control, gate: d.gate, caller: callerFor });
+  // P12: products and prices (master data in core) for apps
+  await coreProductRoutes(app, { data: d.data, gate: d.gate, caller: callerFor });
 
   // P7: where THIS workspace keeps the calling app's data
   app.get('/internal/datastores/:app', async (req) => {

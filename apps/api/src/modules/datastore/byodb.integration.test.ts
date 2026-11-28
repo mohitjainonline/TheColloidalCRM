@@ -130,9 +130,9 @@ test('OUTBOX: events are read from each tenant database and published once', { s
     await pollOutboxOnce({ adminPool: admin, pool: router, limit: 100000, publish: async (e) => { published.push(e); } });
     const mine = () => published.filter((e) => [a.tenantId, legacy.tenantId].includes(e.tenantId));
     const of = (tid: string) => mine().filter((e) => e.tenantId === tid).map((e) => [e.eventType, e.entityId]);
-    // seeding creates a customer (customer.created, P11) and an order (order.created) in each workspace
-    assert.deepEqual(of(a.tenantId), [['customer.created', sa.cust.id], ['order.created', sa.order.id]]);
-    assert.deepEqual(of(legacy.tenantId), [['customer.created', sl.cust.id], ['order.created', sl.order.id]]);
+    // seeding creates a product (product.created, P12), a customer (customer.created, P11) and an order in each workspace
+    assert.deepEqual(of(a.tenantId), [['product.created', sa.prod.id], ['customer.created', sa.cust.id], ['order.created', sa.order.id]]);
+    assert.deepEqual(of(legacy.tenantId), [['product.created', sl.prod.id], ['customer.created', sl.cust.id], ['order.created', sl.order.id]]);
     const before = mine().length;
     await pollOutboxOnce({ adminPool: admin, pool: router, limit: 100000, publish: async (e) => { published.push(e); } });
     assert.equal(mine().length, before); // nothing published twice

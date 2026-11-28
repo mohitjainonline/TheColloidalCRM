@@ -27,6 +27,8 @@ Rules the SDK enforces:
 
 SQL uses `$1, $2` placeholders on every engine. Keep it portable: generate IDs in the app with `uuidv7()`, no `RETURNING`, no `similarity()`, read and write JSON whole.
 
+Products and prices (P12) also stay in core: `client.products.list/get/create/update` (`core:products_read` / `core:products_write`; no stock columns) and `client.pricing.quote(tenantId, customerId, lines)` (`core:pricing_read`), which is the only trusted way to price an order line.
+
 Customers (P11) stay in core: `client.customers.list(tenantId, { q, ids, whatsapp })`, `.get`, `.create`, `.update` with `core:customers_read` / `core:customers_write` in `permissions`. Listen to `customer.created/updated/deleted` to keep a local copy.
 
 Talking to other apps (P8):

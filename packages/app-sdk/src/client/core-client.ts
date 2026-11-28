@@ -19,6 +19,23 @@ export interface CoreCustomer {
   whatsapp_number: string | null; email: string | null; gstin: string | null; credit_limit: string | null; credit_policy: string | null;
   payment_terms_days: number | null; status: string; created_at: string; updated_at: string;
 }
+/** A product as core returns it to apps (no stock columns: stock belongs to Inventory; no customer prices: use pricing.quote). */
+export interface CoreProduct {
+  id: string; sku: string; name: string; description: string | null; category: string | null; brand: string | null; barcode: string | null;
+  uom: string; hsn_sac: string | null; tax_rate: string; mrp: string | null; base_price: string; price_includes_tax: boolean;
+  min_order_qty: string; qty_multiple: string | null; track_stock: boolean; is_active: boolean;
+}
+export interface ProductInput {
+  sku: string; name: string; basePrice: number; description?: string | null; category?: string | null; brand?: string | null; barcode?: string | null;
+  uom?: string; hsnSac?: string | null; taxRate?: number; mrp?: number | null; priceIncludesTax?: boolean; minOrderQty?: number;
+  qtyMultiple?: number | null; trackStock?: boolean; isActive?: boolean;
+}
+/** One priced line from core's pricing engine, or the reason it cannot be sold (ok: false). */
+export type QuoteLine = { productId: string; qty: string | number } & (
+  | { ok: true; sku: string; name: string; listPrice: string; unitPrice: string; discountAmt: string; taxableValue: string; taxRate: string; taxAmt: string;
+      lineTotal: string; priceIncludesTax: boolean; priceSource: 'customer_product' | 'customer_list' | 'group_list' | 'base'; priceRuleId: string | null; [k: string]: unknown }
+  | { ok: false; code: 'product_inactive' | 'excluded' | 'invalid_qty' | 'below_min_qty' | 'qty_multiple'; message: string });
+
 export interface CustomerInput {
   businessName: string; code?: string; groupId?: string | null; priceListId?: string | null; assignedUserId?: string | null; whatsappNumber?: string | null;
   email?: string | null; gstin?: string | null; creditLimit?: number | null; creditPolicy?: 'block' | 'approval' | 'flag' | null; paymentTermsDays?: number | null;
@@ -44,6 +61,24 @@ export class CoreClient {
     get: (tenantId: string, id: string) => this.request<CoreCustomer>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'GET'),
     create: (tenantId: string, input: CustomerInput, userId?: string) => this.request<CoreCustomer>('/internal/core/customers', tenantId, 'POST', input, userId),
     update: (tenantId: string, id: string, patch: Partial<CustomerInput>, userId?: string) => this.request<CoreCustomer>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'PATCH', patch, userId)
+  };
+
+  /** Products, from core. Permissions: core:products_read for list/get, core:products_write for create/update. Events: product.*. */
+  readonly products = {
+    list: (tenantId: string, q: { q?: string; active?: boolean; ids?: string[]; skus?: string[]; limit?: number; offset?: number } = {}) => {
+      const p = new URLSearchParams();
+      for (const [k, v] of Object.entries(q)) if (v !== undefined) p.set(k, Array.isArray(v) ? v.join(',') : String(v));
+      return this.request<{ data: CoreProduct[] }>(`/internal/core/products${p.size ? `?${p}` : ''}`, tenantId, 'GET').then((r) => r.data);
+    },
+    get: (tenantId: string, id: string) => this.request<CoreProduct>(`/internal/core/products/${encodeURIComponent(id)}`, tenantId, 'GET'),
+    create: (tenantId: string, input: ProductInput, userId?: string) => this.request<CoreProduct>('/internal/core/products', tenantId, 'POST', input, userId),
+    update: (tenantId: string, id: string, patch: Partial<Omit<ProductInput, 'sku'>>, userId?: string) => this.request<CoreProduct>(`/internal/core/products/${encodeURIComponent(id)}`, tenantId, 'PATCH', patch, userId)
+  };
+
+  /** Prices for a customer from core's engine (permission core:pricing_read). Always price order lines with this. */
+  readonly pricing = {
+    quote: (tenantId: string, customerId: string, lines: { productId: string; qty: number }[]) =>
+      this.request<{ lines: QuoteLine[] }>('/internal/core/pricing/quote', tenantId, 'POST', { customerId, lines }).then((r) => r.lines)
   };
 
   /** Calls another app's internal API, e.g. call('inventory', '/reserve', { tenantId, method: 'POST', body }). */
