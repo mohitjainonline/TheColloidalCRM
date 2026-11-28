@@ -5,7 +5,7 @@
 export const SITE = {
   product: 'One',
   byline: 'by The Colloidal',
-  company: 'The Colloidal',                        // the business behind the product; use the registered name as on GST if it differs
+  company: 'The Colloidal',                        // registered business name (confirmed by the owner, 2026-11-28)
   address: '[Registered address, city, state, PIN]',
   email: '[support email]',
   phone: '[support phone, +91 ...]',
