@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6). The rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6); the App Store and app UIs in the shell (P9, section 8). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -292,7 +292,7 @@ apps/<slug>/                      one folder per app = one container
     main.ts                       container entry: env, CoreClient, StoreManager, OutboxPoller, listen
     <feature>.ts                  business logic as the app grows (service.ts, pricing.ts, ...)
     *.integration.test.ts         tests run against scratch databases through createAppServer
-  ui/                             UI bundle served to the shell (P9)
+  ui/                             UI bundle served to the shell (P9): plain ES module using window.crm
   Dockerfile                      FROM crm-app-base (P10)
 
 apps/api/                         core today (P20 shrinks it to login, workspace, billing, marketplace, data stores)
@@ -304,6 +304,13 @@ apps/api/                         core today (P20 shrinks it to login, workspace
   src/modules/bus/                event bus: fan-out, delivery with retry, legacy bridge (P8)
 apps/web/                         web shell + marketing site
 ```
+
+**App UIs in the shell (P9).** An app in its own container serves its UI bundle with the SDK's `uiDir` (`GET /ui/*`, through the gateway like any route). Its menu entries come from the registry (`ui.nav`). The shell shows the app at `/app/x/<slug>/<path>`.
+- **Isolation:** the bundle runs in a sandboxed iframe (`allow-scripts`, no same-origin). Its CSP forbids any network access (`connect-src 'none'`).
+- **Bridge:** everything goes through `window.crm` (contract in `apps/web/lib/appFrame.ts`): `ready`, `api(path, {method, body})`, `navigate`, `onPath`, `toast`. The shell checks every request (relative path, no dot or `_` segments, allowed method) and calls only `/api/v1/apps/<slug>/...` for that app. The app never sees the login token.
+- **Sample:** `apps/hello/ui/app.js` (plain ES module, no build step).
+- **App Store page** (`/app/apps`): "Your apps" and "More apps", price (excl. GST, placeholders), trial length, dependencies, a Details modal with what you get, a setup guide (`GUIDES` in the registry), the database choice for container apps, Add / Renew / Turn off.
+- **Checked:** the HTTP chain end to end on a throw-away local stack (signup → subscribe → gateway → hello app → its database, and its event reaching core's bus). The iframe bridge has not been run in a browser yet: there is no browser on the server, and installing Chromium needs system packages.
 
 Rules: an app imports `@crm/app-sdk` and its own files only, never `apps/api` or another app. Shared types between apps go in the providing app's API contract (P8), not in a shared folder.
 

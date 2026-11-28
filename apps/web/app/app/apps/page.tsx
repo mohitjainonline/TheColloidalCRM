@@ -1,68 +1,104 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
-import { api, errText } from '../../../lib/api';
+import { api, can, errText } from '../../../lib/api';
 import { Modal, PageHead, useToast, useWorkspace, type PluginRow } from '../../ui';
 import { AiPanel, AppDatabasePanel, RazorpayPanel, WebhooksPanel, WhatsAppPanel } from '../integrations/panels';
 
 const SETUP: Record<string, (p: { onChange: () => void }) => JSX.Element> = { ai: AiPanel, whatsapp: WhatsAppPanel, payments: RazorpayPanel, webhooks: WebhooksPanel };
 const OPEN: Record<string, string> = { customers: '/app/customers', products: '/app/products', orders: '/app/orders', invoices: '/app/invoices', inventory: '/app/inventory', whatsapp: '/app/chats', ai: '/app/assistant', webhooks: '/app/tools' };
+const openHref = (p: PluginRow) => OPEN[p.slug] ?? (p.ui ? `/app/x/${p.slug}` : null);
+const date = (v: string | null) => (v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
+const linkBtn = { textDecoration: 'none', padding: '6px 12px', borderRadius: 9, border: '1px solid var(--line)' } as const;
 
+/** Price line: list prices exclude GST (shown on the Billing page with GST). */
+const price = (p: PluginRow) => (p.priceMonthlyInr === null ? 'Price coming soon' : p.priceMonthlyInr === 0 ? 'Free' : `₹${p.priceMonthlyInr}/month + GST`);
+
+function statusBadge(p: PluginRow): [string, string] {
+  if (p.access === 'read_only') return ['Read-only: renew', 'warn'];
+  if (p.cancelAtPeriodEnd) return [`Ends ${date(p.currentPeriodEnd)}`, 'warn'];
+  if (p.needsSetup) return ['Needs setup', 'warn'];
+  if (p.status === 'trial') return [`Trial until ${date(p.trialEndsAt)}`, 'info'];
+  if (p.status === 'grace') return ['Payment failed', 'warn'];
+  return ['On', 'ok'];
+}
+
+/** App Store: what each app costs and gives, what it needs, how to set it up; add, pay, turn off. */
 export default function Apps() {
   const toast = useToast(); const { plugins, refresh } = useWorkspace();
-  const [adding, setAdding] = useState<PluginRow | null>(null);
+  const [detail, setDetail] = useState<PluginRow | null>(null);
   const [removing, setRemoving] = useState<PluginRow | null>(null);
   const [setup, setSetup] = useState<PluginRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [ownDb, setOwnDb] = useState(false);              // at Add: give this app a separate database
   const [dbFor, setDbFor] = useState<PluginRow | null>(null);
+  const nameOf = (slug: string) => plugins.find((x) => x.slug === slug)?.name ?? slug;
+  const names = (l: string[]) => l.map(nameOf).join(', ');
 
   async function toggle(p: PluginRow, install: boolean) {
     setBusy(true);
     try {
       const r = await api<{ endsAt?: string | null }>(`/v1/marketplace/apps/${p.slug}/${install ? 'subscribe' : 'cancel'}`, { body: install ? { withDependencies: true } : {} });
-      await refresh(); setAdding(null); setRemoving(null);
+      await refresh(); setDetail(null); setRemoving(null);
       if (install && p.runtime === 'container' && ownDb) { toast(`${p.name} added. Now choose its database.`); setDbFor({ ...p, installed: true }); setOwnDb(false); }
       else if (install && p.setup === 'connect') { toast(`${p.name} added. One more step: connect your account.`); setSetup({ ...p, installed: true }); }
       else if (!install && r.endsAt) toast(`${p.name} is paid until ${new Date(r.endsAt).toLocaleDateString('en-IN')}. It turns off then; your data is kept.`);
       else toast(install ? `${p.name} added` : `${p.name} turned off. Your data is kept.`);
     } catch (x) {
-      toast((x as { code?: string }).code === 'payment_required' ? `${errText(x)} Opening Billing…` : errText(x), true);
-      if ((x as { code?: string }).code === 'payment_required') window.location.href = '/app/billing';
+      const code = (x as { code?: string }).code;
+      toast(code === 'payment_required' ? `${errText(x)} Opening Billing…` : errText(x), true);
+      if (code === 'payment_required') window.location.href = '/app/billing';
     } finally { setBusy(false); }
   }
   const Panel = setup ? SETUP[setup.slug] : undefined;
+  const mine = plugins.filter((p) => p.installed);
+  const store = plugins.filter((p) => !p.installed);
+
+  const card = (p: PluginRow) => {
+    const href = openHref(p); const [label, tone] = statusBadge(p);
+    return (
+      <div key={p.slug} className="card app">
+        <div className="head"><span className="emoji">{p.icon}</span><div><b>{p.name}</b><div className="muted" style={{ fontSize: '.9rem' }}>{p.tagline}</div></div></div>
+        <div className="muted" style={{ fontSize: '.85rem', margin: '6px 0' }}>{price(p)}{!p.installed && p.trialDays > 0 && p.status === null ? ` · ${p.trialDays}-day free trial` : ''}
+          {p.dependsOn.length > 0 && <> · needs {names(p.dependsOn)}</>}</div>
+        <div className="foot">
+          {!p.installed ? <>
+            <button className="primary" onClick={() => setDetail(p)}>{p.status === null ? 'Add app' : 'Add again'}</button>
+            <button className="ghost small" onClick={() => setDetail(p)}>Details</button></> : <>
+            <span className={`badge ${tone}`}>{label}</span>
+            {p.access === 'read_only' && can('billing.manage') && <Link href="/app/billing" className="primary small" style={linkBtn}>Renew</Link>}
+            {p.needsSetup && <button className="primary small" onClick={() => setSetup(p)}>Finish setup</button>}
+            {!p.needsSetup && href && <Link href={href} className="ghost small" style={linkBtn}>Open</Link>}
+            {SETUP[p.slug] && !p.needsSetup && <button className="ghost small" onClick={() => setSetup(p)}>Settings</button>}
+            {p.runtime === 'container' && <button className="ghost small" onClick={() => setDbFor(p)}>Database</button>}
+            <button className="ghost small" onClick={() => setDetail(p)}>Guide</button>
+            {!p.cancelAtPeriodEnd && <button className="ghost small right" onClick={() => setRemoving(p)}>Turn off</button>}</>}
+        </div>
+      </div>);
+  };
 
   return (<>
-    <PageHead title="Apps" sub="Your workspace starts empty. Add only the apps your business needs; turn them off any time without losing data." />
-    <div className="grid">
-      {plugins.map((p) => (
-        <div key={p.slug} className="card app">
-          <div className="head"><span className="emoji">{p.icon}</span><div><b>{p.name}</b><div className="muted" style={{ fontSize: '.9rem' }}>{p.tagline}</div></div></div>
-          <ul>{p.adds.map((a) => <li key={a}>{a}</li>)}</ul>
-          <div className="foot">
-            {!p.installed ? <button className="primary" onClick={() => setAdding(p)}>Add app</button> : <>
-              <span className={`badge ${p.needsSetup || p.access === 'read_only' ? 'warn' : 'ok'}`}>{p.access === 'read_only' ? 'Read-only' : p.needsSetup ? 'Needs setup' : p.status === 'trial' ? 'Trial' : 'On'}</span>
-              {p.needsSetup && <button className="primary small" onClick={() => setSetup(p)}>Finish setup</button>}
-              {!p.needsSetup && OPEN[p.slug] && <Link href={OPEN[p.slug]!} className="ghost small" style={{ textDecoration: 'none', padding: '6px 12px', borderRadius: 9, border: '1px solid var(--line)' }}>Open</Link>}
-              {SETUP[p.slug] && !p.needsSetup && <button className="ghost small" onClick={() => setSetup(p)}>Settings</button>}
-              {p.runtime === 'container' && <button className="ghost small" onClick={() => setDbFor(p)}>Database</button>}
-              <button className="ghost small right" onClick={() => setRemoving(p)}>{p.cancelAtPeriodEnd ? `Ends ${new Date(p.currentPeriodEnd ?? '').toLocaleDateString('en-IN')}` : 'Turn off'}</button></>}
-          </div>
-        </div>))}
-    </div>
+    <PageHead title="App Store" sub="Your workspace starts empty. Add only the apps your business needs; turn them off any time without losing data." />
+    {mine.length > 0 && <><h2>Your apps</h2><div className="grid" style={{ marginBottom: 24 }}>{mine.map(card)}</div></>}
+    {store.length > 0 && <><h2>{mine.length ? 'More apps' : 'Start here'}</h2>
+      {!mine.length && <p className="muted" style={{ marginTop: 0 }}>Most businesses start with Customers and Products, then add Orders and Invoices.</p>}
+      <div className="grid">{store.map(card)}</div></>}
 
-    {adding && <Modal title={`Add ${adding.name}`} onClose={() => setAdding(null)} footer={<><button className="ghost" onClick={() => setAdding(null)}>Not now</button><button className="primary" disabled={busy} onClick={() => toggle(adding, true)}>{busy ? 'Adding…' : 'Add app'}</button></>}>
-      <p style={{ marginTop: 0 }}>{adding.description}</p>
-      <b>What you will get</b><ul>{adding.adds.map((a) => <li key={a}>{a}</li>)}</ul>
-      {adding.missingDependencies.length > 0 && <div className="notice">{adding.name} works with {adding.missingDependencies.map((d) => plugins.find((x) => x.slug === d)?.name ?? d).join(', ')}. {adding.missingDependencies.length > 1 ? 'They' : 'It'} will be added too.</div>}
-      {adding.runtime === 'container' && <div className="notice"><b>Where should {adding.name} keep its data?</b>
+    {detail && <Modal title={detail.name} wide onClose={() => setDetail(null)} footer={detail.installed ? <button className="ghost" onClick={() => setDetail(null)}>Close</button> :
+      <><button className="ghost" onClick={() => setDetail(null)}>Not now</button><button className="primary" disabled={busy || !can('plugin.manage')} onClick={() => toggle(detail, true)}>{busy ? 'Adding…' : detail.status === null && detail.trialDays > 0 ? `Start ${detail.trialDays}-day free trial` : 'Add app'}</button></>}>
+      <p style={{ marginTop: 0 }}>{detail.description}</p>
+      <p className="muted">{price(detail)}{detail.trialDays > 0 && detail.status === null ? `. Free for ${detail.trialDays} days, then billed monthly; no card needed to start.` : '.'}</p>
+      {detail.adds.length > 0 && <><b>What you get</b><ul>{detail.adds.map((a) => <li key={a}>{a}</li>)}</ul></>}
+      {detail.guide.length > 0 && <><b>How to set it up</b><ol>{detail.guide.map((g) => <li key={g}>{g}</li>)}</ol></>}
+      {detail.dependsOn.length > 0 && <p><b>Works with:</b> {names(detail.dependsOn)}.</p>}
+      {!detail.installed && detail.missingDependencies.length > 0 && <div className="notice">{names(detail.missingDependencies)} will be added too ({detail.missingDependencies.length > 1 ? 'they are' : 'it is'} needed).</div>}
+      {!detail.installed && detail.runtime === 'container' && <div className="notice"><b>Where should {detail.name} keep its data?</b>
         <label style={{ display: 'block', marginTop: 6 }}><input type="radio" checked={!ownDb} onChange={() => setOwnDb(false)} /> In my workspace database (simplest)</label>
         <label style={{ display: 'block' }}><input type="radio" checked={ownDb} onChange={() => setOwnDb(true)} /> In a separate database just for this app</label></div>}
-      {adding.setup === 'connect' && <div className="notice">Next you will connect <b>your own account</b> for this. We never use a shared one, so you stay in control and the cost is billed to you by that provider.</div>}
+      {!detail.installed && detail.setup === 'connect' && <div className="notice">Next you connect <b>your own account</b> for this. We never use a shared one, so you stay in control and the provider bills you directly.</div>}
     </Modal>}
     {removing && <Modal title={`Turn off ${removing.name}?`} onClose={() => setRemoving(null)} footer={<><button className="ghost" onClick={() => setRemoving(null)}>Keep it</button><button className="danger" disabled={busy} onClick={() => toggle(removing, false)}>{busy ? 'Turning off…' : 'Turn off'}</button></>}>
-      <p style={{ marginTop: 0 }}>It will disappear from your menu and stop working.</p>
+      <p style={{ marginTop: 0 }}>{removing.paid && removing.status === 'active' ? 'It keeps working until the end of the period you paid for, then disappears from your menu.' : 'It will disappear from your menu and stop working.'}</p>
       <p><b>Nothing is deleted.</b> Your data and connections stay saved, and everything comes back when you add the app again.</p>
     </Modal>}
     {dbFor && <Modal title={`${dbFor.name}: database`} wide onClose={() => setDbFor(null)}><AppDatabasePanel slug={dbFor.slug} name={dbFor.name} onChange={refresh} /></Modal>}

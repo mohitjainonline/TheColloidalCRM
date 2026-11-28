@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { extname, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
 import { HttpError } from '../errors.js';
@@ -34,6 +36,8 @@ export interface AppServerOptions {
   events?: Record<string, EventHandler>;
   /** Internal operations listed in manifest.provides, called by other apps through core: POST /_api/<name>. */
   api?: Record<string, (req: FastifyRequest) => Promise<unknown>>;
+  /** Folder with the app's UI bundle (manifest ui.bundle, e.g. /ui/app.js), served at GET /ui/*. The shell shows it in a sandboxed frame. */
+  uiDir?: string;
   logger?: boolean;
 }
 
@@ -85,6 +89,18 @@ export async function createAppServer(o: AppServerOptions): Promise<FastifyInsta
     if (req.ctx.mode === 'read_only' && op.write) throw new HttpError(403, 'app_read_only', `${manifest.name} is read-only until the subscription is renewed.`);
     return handler(req);
   });
+
+  if (o.uiDir) {
+    const root = resolve(o.uiDir);
+    const TYPES: Record<string, string> = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+    app.get('/ui/*', async (req, reply) => {
+      const file = resolve(root, (req.params as { '*': string })['*']);
+      const type = TYPES[extname(file)];
+      if (!type || !file.startsWith(root + sep)) throw new HttpError(404, 'not_found', 'Not found');
+      const body = await readFile(file).catch(() => { throw new HttpError(404, 'not_found', 'Not found'); });
+      return reply.type(type).header('cache-control', 'no-cache').send(body);
+    });
+  }
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof HttpError) return reply.code(err.status).send({ error: { code: err.code, message: err.message, details: err.details } });

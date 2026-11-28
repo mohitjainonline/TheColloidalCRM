@@ -35,4 +35,6 @@ Talking to other apps (P8):
 - Events: `t.publish(type, payload)` inside the transaction. Run an `OutboxPoller` with `send: (ev) => client.publishEvents(ev)`. Handle incoming events with `events: { 'order.cancelled': async (t, e) => ... }`.
 - Sagas: `startSaga(t, 'place-order', orderId, data)` in the business transaction, `runner.run(store, orderId)` right after commit, and `runner.start()` for retries. See `src/saga/saga.ts`.
 
+UI (P9): pass `uiDir` to `createAppServer` and list `ui: { bundle: '/ui/app.js', nav: [...] }` in the manifest. The bundle runs in the shell's sandboxed frame and talks only through `window.crm` (see `apps/web/lib/appFrame.ts`).
+
 Engines: Postgres today. MySQL (P26) and Google Sheets (P23) adapters implement the same `EngineAdapter`.

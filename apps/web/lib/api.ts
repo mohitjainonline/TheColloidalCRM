@@ -28,6 +28,23 @@ async function refresh(): Promise<boolean> {
   return refreshing;
 }
 
+/** Like api(), but never throws for an HTTP error: returns the status and the body (JSON when it is JSON, else text). */
+export async function apiRaw(path: string, opts: { method?: string; body?: unknown } = {}): Promise<{ status: number; data: unknown; type: string }> {
+  const go = () => {
+    const s = getSession();
+    return fetch(`/api${path}`, {
+      method: opts.method ?? 'GET',
+      headers: { ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}), ...(s ? { authorization: `Bearer ${s.accessToken}` } : {}) },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
+    });
+  };
+  let r = await go();
+  if (r.status === 401 && (await refresh())) r = await go();
+  const type = r.headers.get('content-type') ?? '';
+  const data = r.status === 204 ? null : type.includes('json') ? await r.json().catch(() => null) : await r.text();
+  return { status: r.status, data, type };
+}
+
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
   const go = () => {
     const s = getSession();

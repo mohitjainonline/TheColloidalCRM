@@ -12,6 +12,6 @@ export const manifest = defineManifest({
   engines: ['postgres'],
   provides: [{ name: 'greet', scope: 'hello:greet' }],
   events: { emits: ['greeting.created'], consumes: ['greeting.created'] },
-  ui: { bundle: '/ui/hello.js', nav: [{ label: 'Hello', path: '/hello', icon: '👋' }] },
+  ui: { bundle: '/ui/app.js', nav: [{ label: 'Hello', path: '/', icon: '👋' }] },
   guide: { setupSteps: ['Nothing to set up. Open Hello and say hi.'] }
 });

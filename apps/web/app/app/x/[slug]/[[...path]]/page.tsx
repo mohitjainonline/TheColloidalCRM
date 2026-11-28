@@ -1,0 +1,70 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { apiRaw, perms } from '../../../../../lib/api';
+import { FRAME_METHODS, FRAME_PROTOCOL, buildSrcdoc, safeAppPath } from '../../../../../lib/appFrame';
+import { Empty, NeedsApp, useToast, useWorkspace } from '../../../../ui';
+
+/** /app/x/<slug>/<path...>: an app's own UI (container apps), in a sandboxed frame with the crm bridge (lib/appFrame.ts). */
+export default function AppPage() {
+  const { slug, path } = useParams<{ slug: string; path?: string[] }>();
+  return <NeedsApp slug={slug}><AppFrame slug={slug} path={`/${(path ?? []).map(encodeURIComponent).join('/')}`} /></NeedsApp>;
+}
+
+function AppFrame({ slug, path }: { slug: string; path: string }) {
+  const { plugins, ws } = useWorkspace();
+  const toast = useToast();
+  const router = useRouter();
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [doc, setDoc] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const app = plugins.find((p) => p.slug === slug);
+  const pathRef = useRef(path);
+
+  // load the bundle once per app (through the gateway, with the login token), then build the frame document
+  useEffect(() => {
+    if (!app?.ui) return;
+    let gone = false;
+    apiRaw(`/v1/apps/${slug}${app.ui.bundle}`).then((r) => {
+      if (gone) return;
+      if (r.status !== 200 || typeof r.data !== 'string') { setError(r.status === 503 ? `${app.name} is not available right now. Try again in a minute.` : `Could not load ${app.name}.`); return; }
+      setDoc(buildSrcdoc(r.data, app.name));
+    });
+    return () => { gone = true; };
+  }, [slug, app?.ui, app?.name]);
+
+  // back / forward in the shell: tell the app
+  useEffect(() => {
+    if (pathRef.current === path) return;
+    pathRef.current = path;
+    frame.current?.contentWindow?.postMessage({ crm: FRAME_PROTOCOL, type: 'path', path }, '*');
+  }, [path]);
+
+  // the bridge: every request from the frame is checked here and only ever reaches this app's own routes
+  useEffect(() => {
+    const onMessage = async (e: MessageEvent) => {
+      const win = frame.current?.contentWindow;
+      if (!win || e.source !== win || !e.data || e.data.crm !== FRAME_PROTOCOL) return;
+      const m = e.data as { type: string; id?: number; path?: unknown; method?: string; body?: unknown; text?: string; bad?: boolean };
+      const reply = (msg: Record<string, unknown>) => win.postMessage({ crm: FRAME_PROTOCOL, ...msg }, '*');
+      if (m.type === 'hello') reply({ type: 'init', ctx: { app: { slug, name: app?.name ?? slug }, path: pathRef.current, perms: perms(), workspace: ws?.name ?? '' } });
+      else if (m.type === 'api') {
+        const p = safeAppPath(m.path); const method = String(m.method ?? 'GET').toUpperCase();
+        if (!p || !FRAME_METHODS.has(method)) return reply({ type: 'api:result', id: m.id, status: 400, data: { error: { code: 'bad_request', message: 'Not allowed' } } });
+        const r = await apiRaw(`/v1/apps/${slug}${p}`, { method, body: method === 'GET' ? undefined : m.body ?? {} });
+        reply({ type: 'api:result', id: m.id, status: r.status, data: r.data });
+      } else if (m.type === 'navigate') {
+        const p = safeAppPath(m.path);
+        if (p) { pathRef.current = p; router.push(`/app/x/${slug}${p === '/' ? '' : p}`); }
+      } else if (m.type === 'toast' && typeof m.text === 'string') toast(m.text, !!m.bad);
+    };
+    addEventListener('message', onMessage);
+    return () => removeEventListener('message', onMessage);
+  }, [slug, app?.name, ws?.name, router, toast]);
+
+  if (!app?.ui) return <Empty icon="🧩" title="Nothing to show" text="This app has no screen of its own." />;
+  if (error) return <Empty icon={app.icon} title={app.name} text={error} />;
+  if (!doc) return <p className="muted">Loading {app.name}…</p>;
+  return <iframe ref={frame} title={app.name} srcDoc={doc} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer"
+    style={{ width: '100%', minHeight: 'calc(100vh - 120px)', border: 0, background: 'transparent' }} />;
+}

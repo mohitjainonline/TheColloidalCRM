@@ -21,12 +21,14 @@ const APPS: Item[] = [
 
 function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
-  const { ws, has } = useWorkspace();
+  const { ws, has, plugins } = useWorkspace();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
   const logout = async () => { const s = getSession(); try { if (s) await api('/v1/auth/logout', { body: { refreshToken: s.refreshToken } }); } catch { /* ignore */ } clearSession(); window.location.href = '/login'; };
   const link = (i: Item) => <Link key={i.href} href={i.href} className={path === i.href ? 'on' : ''}><span className="ico">{i.icon}</span>{i.label}</Link>;
-  const mine = APPS.filter((i) => has(i.app!) && (!i.perm || can(i.perm)));
+  // apps in their own containers bring their own menu entries (shown in a sandboxed frame at /app/x/<slug>/...)
+  const framed: Item[] = plugins.filter((p) => p.ui && has(p.slug)).flatMap((p) => p.ui!.nav.map((n) => ({ href: `/app/x/${p.slug}${n.path === '/' ? '' : n.path}`, label: n.label, icon: n.icon, app: p.slug })));
+  const mine = [...APPS.filter((i) => has(i.app!) && (!i.perm || can(i.perm))), ...framed];
   return (
     <div className="shell">
       <nav className={`side ${open ? 'open' : ''}`}>
@@ -35,7 +37,7 @@ function Shell({ children }: { children: ReactNode }) {
         {mine.length > 0 && <div className="group">Your apps</div>}
         {mine.map(link)}
         <div className="group">Manage</div>
-        {can('plugin.manage') && link({ href: '/app/apps', label: 'Apps', icon: '🧩' })}
+        {can('plugin.manage') && link({ href: '/app/apps', label: 'App Store', icon: '🧩' })}
         {can('billing.manage') && link({ href: '/app/billing', label: 'Billing', icon: '🧾' })}
         {link({ href: '/app/settings', label: 'Settings', icon: '⚙️' })}
         <div className="spacer" />

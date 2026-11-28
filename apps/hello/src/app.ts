@@ -4,6 +4,7 @@ import { createAppServer, StoreManager, uuidv7, type EventHandler, type KeyInput
 import { manifest } from './manifest.js';
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url));
+export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
 
 const newGreeting = z.object({ name: z.string().trim().min(1).max(80) });
 
@@ -20,7 +21,7 @@ export function buildStores(resolver: StoreResolver, maxStores?: number): StoreM
 
 export function buildHelloApp(o: { corePublicKey: KeyInput; stores: StoreManager; logger?: boolean }) {
   return createAppServer({
-    manifest, corePublicKey: o.corePublicKey, stores: o.stores, logger: o.logger,
+    manifest, corePublicKey: o.corePublicKey, stores: o.stores, logger: o.logger, uiDir: UI_DIR,
     events: { 'greeting.created': countGreeting },
     routes: (app) => {
       app.post('/greetings', async (req, reply) => {

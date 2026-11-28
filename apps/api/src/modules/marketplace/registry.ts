@@ -22,9 +22,13 @@ export interface AppInfo {
   permissions?: string[];
   emits?: string[];
   consumes?: string[];
+  /** Container apps: the UI bundle the app serves (GET /v1/apps/<slug><bundle>) and its menu entries, shown in a sandboxed frame. */
+  ui?: { bundle: string; nav: { label: string; path: string; icon: string }[] };
+  /** Short setup guide shown in the App Store (filled from GUIDES below; the full guides come in P32). */
+  guide: string[];
 }
 
-export const APPS: readonly AppInfo[] = [
+const LIST: Omit<AppInfo, 'guide'>[] = [
   { slug: 'customers', runtime: 'core', name: 'Customers', icon: '👥', tagline: 'Everyone you sell to, in one place.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Customer list with groups, contacts, addresses, notes and consent records.',
     adds: ['Customers page', 'Customer groups', 'Contacts and addresses'] },
@@ -54,7 +58,8 @@ export const APPS: readonly AppInfo[] = [
     adds: ['Webhook endpoints and delivery log'] },
   { slug: 'hello', runtime: 'container', devOnly: true, name: 'Hello', icon: '👋', tagline: 'Sample app for developers.', setup: 'none', dependsOn: [], priceMonthlyInr: 0, trialDays: 0,
     description: 'The sample app from apps/hello: shows the gateway, the app SDK and events end to end.', adds: ['Greetings'],
-    provides: [{ name: 'greet', scope: 'hello:greet', write: true }], emits: ['greeting.created'], consumes: ['greeting.created'] },
+    provides: [{ name: 'greet', scope: 'hello:greet', write: true }], emits: ['greeting.created'], consumes: ['greeting.created'],
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'Hello', path: '/', icon: '👋' }] } },
   // two small apps used by the tests of app-to-app calls, events and the saga (P8)
   { slug: 'demo-stock', runtime: 'container', devOnly: true, name: 'Demo stock', icon: '📦', tagline: 'Test app.', setup: 'none', dependsOn: [], priceMonthlyInr: 0, trialDays: 0,
     description: 'Reserves stock for demo orders.', adds: [],
@@ -64,6 +69,20 @@ export const APPS: readonly AppInfo[] = [
     description: 'Places demo orders with a stock reservation saga.', adds: [],
     permissions: ['demo-stock:reserve', 'demo-stock:release', 'demo-stock:read'], emits: ['order.cancelled'], consumes: ['stock.reserved'] }
 ];
+
+const GUIDES: Record<string, string[]> = {
+  customers: ['Add your customers one by one, or import a CSV from the Customers page.', 'Put them in groups (for example Retail, Wholesale) to give each group its own prices later.'],
+  products: ['Add each product with its price and GST rate.', 'Optional: create price lists for groups of customers, or a special price for one customer.'],
+  inventory: ['Enter the opening stock of each product on the Inventory page.', 'From then on every order reserves stock, and you are warned before overselling.'],
+  orders: ['Make sure Customers and Products have at least one entry each.', 'Create an order: pick a customer and products; prices are worked out for you.'],
+  invoices: ['Fill in your business details and GST number (Settings).', 'Open a confirmed order and create its invoice; record payments as they arrive.'],
+  payments: ['Create a Razorpay account (or use your existing one) and get your API keys.', 'Paste the key id, key secret and a webhook secret here, then send payment links from any invoice.'],
+  whatsapp: ['You need a WhatsApp Business number in Meta Business Manager.', 'Connect it here with the phone number id and access token; customers can then message you and order.'],
+  ai: ['Get an API key from OpenAI, Anthropic, Google or Azure.', 'Paste it here. The provider bills you for AI use directly; we add nothing.'],
+  webhooks: ['Add the web address of your Zapier, Make or n8n hook, or your own server.', 'Choose the events to send. Every message is signed so the receiver can check it came from us.'],
+  hello: ['Nothing to set up. Open Hello from the menu and say hi.']
+};
+export const APPS: readonly AppInfo[] = LIST.map((a) => ({ ...a, guide: GUIDES[a.slug] ?? [] }));
 
 export const APP_SLUGS = APPS.map((a) => a.slug);
 export const appBySlug = (slug: string) => APPS.find((a) => a.slug === slug);

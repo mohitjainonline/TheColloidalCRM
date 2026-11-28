@@ -73,3 +73,12 @@ test('hello: event round trip (outbox -> core -> /_events) is applied once and o
   const unknown = await app.inject({ method: 'POST', url: '/_events', headers: coreHdr, payload: { eventId: 'z', tenantId: 'TA', type: 'order.created', source: 'orders', payload: {} } });
   assert.equal(unknown.statusCode, 202);
 });
+
+test('hello: the UI bundle is served to the shell (through the gateway, with a token), nothing outside the ui folder', { skip: !hasDatabase }, async () => {
+  const { app } = await setup();
+  const r = await app.inject({ url: '/ui/app.js', headers: as('TA') });
+  assert.deepEqual([r.statusCode, r.headers['content-type']], [200, 'text/javascript; charset=utf-8']);
+  assert.match(r.body, /crm\.ready/);
+  assert.equal((await app.inject({ url: '/ui/app.js' })).statusCode, 401);
+  for (const p of ['/ui/../package.json', '/ui/%2e%2e/package.json', '/ui/missing.js', '/ui/app.ts']) assert.equal((await app.inject({ url: p, headers: as('TA') })).statusCode, 404, p);
+});
