@@ -17,7 +17,7 @@ User ne product ka model badla hai (2026-11-28):
 **Zaroori design faisle (plan me shamil):**
 1. Apps ek dusre ki tables kabhi nahi padhte. Baat sirf **internal API** (service token) aur **events** se hoti hai.
 2. App dependencies: Orders → Customers + Products; Invoices → Orders; Inventory → Products; WhatsApp ordering → Orders; Online payments → Invoices. Marketplace pehle dependency kharidne ko bolega.
-3. Jab apps alag-alag DB me hon to order + stock ek transaction me nahi ho sakte → **saga** (stock reserve event, fail ho to order cancel). Same DB ho to normal transaction.
+3. Order + stock ek transaction me nahi ho sakte (alag containers) → **hamesha saga** (stock reserve, fail ho to order cancel). Tay 2026-11-28: same DB me bhi saga, kyunki do containers ek transaction share nahi kar sakte.
 4. RAM: ~9 app containers × ~150 MB + core/web/postgres ≈ 3.5 GB. 4 GB server pe bahut tight hai → saare apps live hone se pehle **8 GB server** chahiye. Tab tak dev/test me kuch apps hi chalayenge.
 5. Migration "strangler" tareeke se: purane routes tab tak chalte rahenge jab tak us app ka container ready na ho. Live site beech me nahi tootegi. Purana demo data discard (pehle se tay).
 
@@ -31,7 +31,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - ✅ **P1 (done 2026-11-28): DB backup theek karo.** `deploy/backup.sh`: `/data/crm.env` padho, `docker exec crm-postgres pg_dump -Fc`, files tar, SHA256, 14 din retention, systemd timer. `pg_restore --list` se verify. `restore.sh` check.
 
 ## B. Foundation (free core + marketplace)
-- ✅ **P2 (done 2026-11-28, `docs/apps-architecture.md`; open: always-saga vs same-DB tx, swap file): Architecture doc.** `docs/apps-architecture.md`: core vs apps, app manifest, internal API/events, DB choice per app, saga, billing flow, Docker layout, RAM plan, migration order. `docs/byodb-design.md` ko isse link karo.
+- ✅ **P2 (done 2026-11-28, `docs/apps-architecture.md`): Architecture doc.** `docs/apps-architecture.md`: core vs apps, app manifest, internal API/events, DB choice per app, saga, billing flow, Docker layout, RAM plan, migration order. `docs/byodb-design.md` ko isse link karo.
 - **P3: App SDK (`packages/app-sdk`).** Manifest type (slug, naam, price, dependencies, permissions, routes, events, UI, guide), core se aaye JWT/service token verify, tenant context, `TenantStore` (DB access, engine adapter se), migrations runner per engine, event publish/subscribe, internal API client. Ek "hello" sample app + tests.
 - **P4: App registry + entitlements.** Core me `apps` catalog (manifest se) + `app_subscriptions` (tenant, app, status: trial/active/grace/cancelled, period_end). `PluginGate` ko entitlement gate se badlo. Nayi signup pe koi app nahi. Dependency check.
 - **P5: Gateway / routing.** Core API `/v1/apps/<slug>/*` ko app container pe proxy kare (auth + entitlement check core me, phir signed internal header). Caddy config. Timeout, app down ho to clear 503.

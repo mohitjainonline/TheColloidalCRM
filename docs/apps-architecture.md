@@ -154,7 +154,7 @@ sequenceDiagram
 - Without the Inventory app the order skips reservation and is confirmed directly.
 - The same pattern serves Online Payments → Invoices: a Razorpay payment calls `invoices:record_payment` keyed by the provider payment id; Invoices applies allocation + ledger in **one** local transaction (both are inside the Invoices app).
 
-**Change from the task list (decision 3, "same DB → normal transaction").** Two containers cannot share one database transaction even when they point at the same database, unless one app writes the other's tables (breaks rule 1) or we add two-phase commit (not available on Sheets, fragile elsewhere). Recommendation: **always use the saga**, one code path, tested once. The cost is a `pending_stock` state that lasts milliseconds in the normal case. Needs the user's OK before P8.
+**Decided 2026-11-28: always the saga** (replaces task-list decision 3, "same DB → normal transaction"). Two containers cannot share one database transaction even when they point at the same database, unless one app writes the other's tables (breaks rule 1) or we add two-phase commit (not available on Sheets, fragile elsewhere). So there is one code path, tested once, whatever the stores. The cost is a `pending_stock` state that lasts milliseconds in the normal case.
 
 ## 7. Billing and entitlement flow
 
@@ -196,7 +196,7 @@ Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
 
 ## 9. RAM plan
 
-Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 MB, worker 26 MB, web 39 MB, postgres 70 MB, caddy 14 MB; 2.1 GB available. **Swap: 0** (architecture.md asks for a 2 GB swap file, it is not there).
+Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 MB, worker 26 MB, web 39 MB, postgres 70 MB, caddy 14 MB; 2.1 GB available. Swap was 0; a 2 GB `/swapfile` was added the same day (`/etc/fstab`, `vm.swappiness=10` in `/etc/sysctl.d/99-crm-swap.conf`).
 
 | Component | Limit (worst case) |
 | --- | --- |
@@ -209,7 +209,7 @@ Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 M
 
 Limits are caps, not usage; idle Node apps sit near 40 MB. On 4 GB with no swap a traffic spike on several apps at once can still trigger the OOM killer. Plan:
 
-1. **Now:** add the 2 GB swap file (one-time, needs the user's go-ahead on the live server).
+1. **Done 2026-11-28:** 2 GB swap file on the live server (OOM safety net, low swappiness).
 2. Dev/test until the 8 GB server: run only the apps being worked on.
 3. **Before all 9 apps go live:** 8 GB server (user decision, listed in tasks.md).
 
@@ -225,8 +225,8 @@ Each extraction moves that module's tests into `apps/<slug>` and adds an end-to-
 
 ## 11. Open decisions
 
-- Same-DB transaction vs always-saga (section 6). Recommendation: always saga.
 - Trial length per app, and prices (tasks.md "Baad me").
 - Retention of a cancelled app's data on the platform starter store (suggest 90 days, then export link + delete).
 - Must a workspace pick a store before its first app, or start on the platform starter store? Suggest: start on the starter store, offer "connect your own" during install.
-- Swap file on the live server (section 9).
+
+Decided: always the saga for cross-app writes (section 6); swap file added (section 9).

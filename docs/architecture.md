@@ -44,7 +44,7 @@ Approx RAM budget (4 GB):
 | **Total** | **~2.4 GB** (headroom ~1.5 GB) |
 
 Rules for this box:
-- **2 GB swap file** rakho (OOM safety).
+- **2 GB swap file** rakho (OOM safety). Live server pe `/swapfile` 2026-11-28 ko laga, `vm.swappiness=10`.
 - **Redis nahi**, **RabbitMQ/Kafka nahi** (v1). Queue = Postgres. Cache = in-process LRU. Jab load badhe tab add karo — code queue adapter ke peeche hai.
 - Next.js ko `output: 'standalone'` me build karo (kam RAM).
 - Heavy jobs (PDF, import, AI) worker me, concurrency 2.
