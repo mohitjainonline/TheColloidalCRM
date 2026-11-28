@@ -4,7 +4,7 @@ import { withTx, type Pool } from '@crm/db';
 import type { SecretVault } from '@crm/shared';
 import { httpsSend, type Send } from './safety.js';
 
-export const EVENT_TYPES = ['order.created', 'order.status_changed', 'invoice.created', 'payment.received', 'whatsapp.unknown_contact'] as const;
+export const EVENT_TYPES = ['order.created', 'order.status_changed', 'invoice.created', 'payment.received', 'whatsapp.unknown_contact', 'customer.created', 'customer.updated', 'customer.deleted'] as const;
 export const BACKOFF_SECONDS = [60, 300, 1800, 7200, 43200]; // after attempt 1..5; a 6th failure gives up
 export const MAX_ATTEMPTS = BACKOFF_SECONDS.length + 1;
 export const AUTO_DISABLE_AFTER = 30; // consecutive failed deliveries

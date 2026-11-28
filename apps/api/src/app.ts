@@ -164,7 +164,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   await gatewayRoutes(app, { gate, devApps, signingKey, ...appTarget });
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
-  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, bus, signingKey, devApps, ...appTarget });
+  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, bus, signingKey, devApps, data: router, control: pool, ...appTarget });
   await integrationCatalogRoutes(app, pool);
   await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks, devApps, hosted });
   await webhookRoutes(app, { pool, vault, lookup: webhookLookup });

@@ -67,7 +67,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     emits: ['stock.reserved', 'stock.released'], consumes: ['order.cancelled', 'order.created'] },
   { slug: 'demo-orders', runtime: 'container', devOnly: true, name: 'Demo orders', icon: '🧾', tagline: 'Test app.', setup: 'none', dependsOn: ['demo-stock'], priceMonthlyInr: 0, trialDays: 0,
     description: 'Places demo orders with a stock reservation saga.', adds: [],
-    permissions: ['demo-stock:reserve', 'demo-stock:release', 'demo-stock:read'], emits: ['order.cancelled'], consumes: ['stock.reserved'] }
+    permissions: ['demo-stock:reserve', 'demo-stock:release', 'demo-stock:read', 'core:customers_read', 'core:customers_write'], emits: ['order.cancelled'], consumes: ['stock.reserved', 'customer.created', 'customer.updated'] }
 ];
 
 const GUIDES: Record<string, string[]> = {

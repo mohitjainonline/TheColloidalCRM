@@ -2,7 +2,7 @@ import type { KeyObject } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { INTERNAL_HEADER, signToken } from '@crm/app-sdk';
-import type { Pool } from '@crm/db';
+import type { DataPool, Pool } from '@crm/db';
 import { AppError, SecretVault } from '@crm/shared';
 import type { EventBus } from '../bus/bus.js';
 import { resolveForApp } from '../datastore/app-stores.js';
@@ -12,10 +12,13 @@ import { callApp, type AppTarget } from '../gateway/gateway.js';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { appBySlug, isOffered } from '../marketplace/registry.js';
 import { appCaller } from './auth.js';
+import { coreCustomerRoutes } from './core-customers.js';
 
 export interface InternalDeps extends AppTarget {
   keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; hosted?: HostedStores;
   bus: EventBus; signingKey?: KeyObject; devApps: readonly string[];
+  /** business data (customers): each workspace's own database or the platform database; users live in the control pool */
+  data: DataPool; control: Pool;
 }
 
 const eventsBody = z.object({
@@ -34,6 +37,9 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
     if (!(await d.gate.access(caller.tenantId, caller.slug))) throw new AppError(403, 'app_not_subscribed', 'This workspace does not have the calling app');
     return caller;
   };
+
+  // P11: customers (master data in core) for apps
+  await coreCustomerRoutes(app, { data: d.data, control: d.control, gate: d.gate, caller: callerFor });
 
   // P7: where THIS workspace keeps the calling app's data
   app.get('/internal/datastores/:app', async (req) => {

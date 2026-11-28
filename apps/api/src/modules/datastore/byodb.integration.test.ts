@@ -128,13 +128,14 @@ test('OUTBOX: events are read from each tenant database and published once', { s
   const published: OutboxEvent[] = [];
   try {
     await pollOutboxOnce({ adminPool: admin, pool: router, limit: 100000, publish: async (e) => { published.push(e); } });
-    const mine = published.filter((e) => [a.tenantId, legacy.tenantId].includes(e.tenantId));
-    assert.deepEqual(mine.filter((e) => e.tenantId === a.tenantId).map((e) => [e.eventType, e.entityId]), [['order.created', sa.order.id]]);
-    assert.deepEqual(mine.filter((e) => e.tenantId === legacy.tenantId).map((e) => [e.eventType, e.entityId]), [['order.created', sl.order.id]]);
-    const before = published.length;
+    const mine = () => published.filter((e) => [a.tenantId, legacy.tenantId].includes(e.tenantId));
+    const of = (tid: string) => mine().filter((e) => e.tenantId === tid).map((e) => [e.eventType, e.entityId]);
+    // seeding creates a customer (customer.created, P11) and an order (order.created) in each workspace
+    assert.deepEqual(of(a.tenantId), [['customer.created', sa.cust.id], ['order.created', sa.order.id]]);
+    assert.deepEqual(of(legacy.tenantId), [['customer.created', sl.cust.id], ['order.created', sl.order.id]]);
+    const before = mine().length;
     await pollOutboxOnce({ adminPool: admin, pool: router, limit: 100000, publish: async (e) => { published.push(e); } });
-    assert.equal(published.filter((e) => [a.tenantId, legacy.tenantId].includes(e.tenantId)).length, 2); // nothing published twice
-    void before;
+    assert.equal(mine().length, before); // nothing published twice
   } finally { await router.close(); }
 });
 

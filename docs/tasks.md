@@ -44,7 +44,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 > **Kram badla (2026-11-28):** P31 (platform starter / hosted Postgres) P11 se pehle banega, kyunki container app ko har workspace ke liye ek database chahiye (P7).
 
 ## C. Apps nikalna (har app ek prompt; har ek me: code `apps/<slug>` me, apna container, apni migrations, SDK se DB access, portable SQL (app-side UUID, `RETURNING`/`similarity()` nahi), events, UI bundle, guide, price, tests)
-- **P11: Customers** (groups, contacts, addresses, consents, notes)
+- ✅ **P11 (done 2026-11-28, badla hua): Customers core me hi rahega** (user ka faisla: shared master data, sab jagah accessible). Container me nahi nikala; iski jagah apps ke liye `/internal/core/customers` API (SDK `client.customers`, scopes `core:customers_read/_write`) aur `customer.created/updated/deleted` events. Customers ka App Store subscription waisa hi.
 - **P12: Products** (catalog, files, price lists + pricing engine)
 - **P13: Inventory** (stock levels/movements; Orders ke saath saga)
 - **P14: Orders** (number sequences, status history, idempotency)
@@ -53,7 +53,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - **P17: WhatsApp Business** (Meta webhook, bot, chats) + setup guide
 - **P18: AI Assistant** (BYOAI gateway, proposals) + key setup guide
 - **P19: Webhooks / Connect other tools** + Zapier/Make/n8n guide
-- **P20: Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores bache.
+- **P20: Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores aur Customers (master data) bache.
 
 ## D. Database adapters (SDK me, har app ko milenge)
 - **P21: Postgres adapter final** (abhi ka routing SDK me) + migrator/runtime alag users + health monitor + circuit breaker.

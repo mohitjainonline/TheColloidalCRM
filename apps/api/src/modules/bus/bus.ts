@@ -79,3 +79,9 @@ export class EventBus {
     return due.length;
   }
 }
+
+/** The modules still inside core publish through the legacy outbox; the worker hands each event to the bus with this. */
+export function bridgeLegacyEvent(bus: EventBus, e: { eventId: string; tenantId: string; eventType: string; entityId: string | null; payload: unknown }) {
+  return bus.publish('core', [{ eventId: e.eventId, tenantId: e.tenantId, type: e.eventType,
+    payload: { entityId: e.entityId, ...(e.payload && typeof e.payload === 'object' ? e.payload : { value: e.payload }) } }]);
+}

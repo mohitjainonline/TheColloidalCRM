@@ -27,6 +27,8 @@ Rules the SDK enforces:
 
 SQL uses `$1, $2` placeholders on every engine. Keep it portable: generate IDs in the app with `uuidv7()`, no `RETURNING`, no `similarity()`, read and write JSON whole.
 
+Customers (P11) stay in core: `client.customers.list(tenantId, { q, ids, whatsapp })`, `.get`, `.create`, `.update` with `core:customers_read` / `core:customers_write` in `permissions`. Listen to `customer.created/updated/deleted` to keep a local copy.
+
 Talking to other apps (P8):
 
 - Calling: `client.call('inventory', '/reserve', { tenantId, method: 'POST', body })`. Core checks that your `permissions` include the target's scope for that operation.

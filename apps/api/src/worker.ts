@@ -10,7 +10,7 @@ import { EntitlementGate } from './modules/marketplace/entitlements.js';
 import { Marketplace } from './modules/marketplace/service.js';
 import { BillingService, billingConfig } from './modules/saas-billing/service.js';
 import { RazorpayPlatformHttp } from './modules/saas-billing/razorpay.js';
-import { EventBus } from './modules/bus/bus.js';
+import { EventBus, bridgeLegacyEvent } from './modules/bus/bus.js';
 import { loadSigningKey, parseEndpoints } from './modules/gateway/gateway.js';
 import { parseDevApps } from './modules/marketplace/registry.js';
 
@@ -56,7 +56,7 @@ await boss.work<{ eventId: string; tenantId: string; eventType: string; entityId
         // fan out to the tenant's webhook endpoints (delivery itself happens in the timer below, with retries)
         if (await gate.has(tenantId, 'webhooks')) await enqueueEvent(c, tenantId, { id: eventId, type: eventType, entityId, payload });
         // apps in their own containers that consume this event get it through the bus (strangler bridge)
-        await bus.publish('core', [{ eventId, tenantId, type: eventType, payload: { entityId, ...(payload && typeof payload === 'object' ? payload : { value: payload }) } }]);
+        await bridgeLegacyEvent(bus, { eventId, tenantId, eventType, entityId, payload });
         // TODO: other module handlers (workflows, notifications, ...)
       });
     }

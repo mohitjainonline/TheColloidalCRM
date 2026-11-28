@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6); the App Store and app UIs in the shell (P9, section 8); the Docker layout for apps (P10, section 9); hosted starter databases (P31, section 5). The rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6); the App Store and app UIs in the shell (P9, section 8); the Docker layout for apps (P10, section 9); hosted starter databases (P31, section 5); Customers as core master data with an API for apps (P11, section 2). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -45,7 +45,7 @@ flowchart LR
 
 | App (slug) | Owns (table prefix) | Depends on | Emits | Consumes |
 | --- | --- | --- | --- | --- |
-| Customers (`customers`) | groups, customers, contacts, addresses, consents, notes (`cus_`) | none | `customer.created/updated` | none |
+| Customers (`customers`) | **stays in core** (decided 2026-11-28): groups, customers, contacts, addresses, consents, notes | none | `customer.created/updated/deleted` | none |
 | Products (`products`) | products, files, price lists, customer prices, pricing engine (`prd_`) | none | `product.created/updated`, `price.changed` | none |
 | Inventory (`inventory`) | stock levels, movements, reservations (`stk_`) | Products | `stock.reserved/released/low` | `order.cancelled`, `order.confirmed` |
 | Orders (`orders`) | orders, lines, status history, number sequences (`ord_`) | Customers, Products | `order.created/confirmed/cancelled/status_changed` | `stock.*` |
@@ -56,6 +56,15 @@ flowchart LR
 | Webhooks (`webhooks`) | endpoints, deliveries (`hook_`) | none | none | every event the tenant selects |
 
 The dependency graph is enforced at purchase and cancellation (section 7).
+
+**Customers stays in core (decided by the user, P11, 2026-11-28).** Customers is master data that nearly everything uses. Before P11, 12 core files read the table and 12 foreign keys pointed at it. It is still a paid app (the UI routes are entitlement-gated), but its code and data stay in core and are never extracted into a container.
+- **The rules in one place:** `modules/crm/service.ts` (list, get, create, update, delete), used by the user API, by modules still in core and by apps. Every change writes an event in the same transaction: `customer.created`, `customer.updated` (with the changed fields) or `customer.deleted`. Events go to webhooks and, through the worker's bridge, to the app bus.
+- **For container apps:** `GET/POST /internal/core/customers` and `GET/PATCH /internal/core/customers/:id` (SDK: `client.customers.list/get/create/update`).
+  - The calling app needs `core:customers_read` or `core:customers_write` in its manifest permissions.
+  - The workspace needs the Customers app; writes are refused while it is read-only.
+  - The audit names the app. Apps cannot delete customers.
+  - Data comes from the workspace's own database or the platform database, like core's own routes.
+- **For apps that need customer data often** (Orders, WhatsApp): keep a small local copy updated from `customer.*` events, and store the customer id plus a snapshot of what the business rule needs (no foreign key across apps).
 
 ## 3. App manifest
 

@@ -13,12 +13,38 @@ export interface CoreClientOptions {
 
 export interface CallOptions { tenantId: string; method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; userId?: string }
 
+/** A customer as core returns it (customers stay in core as shared master data). */
+export interface CoreCustomer {
+  id: string; code: string; business_name: string; group_id: string | null; price_list_id: string | null; assigned_user_id: string | null;
+  whatsapp_number: string | null; email: string | null; gstin: string | null; credit_limit: string | null; credit_policy: string | null;
+  payment_terms_days: number | null; status: string; created_at: string; updated_at: string;
+}
+export interface CustomerInput {
+  businessName: string; code?: string; groupId?: string | null; priceListId?: string | null; assignedUserId?: string | null; whatsappNumber?: string | null;
+  email?: string | null; gstin?: string | null; creditLimit?: number | null; creditPolicy?: 'block' | 'approval' | 'flag' | null; paymentTermsDays?: number | null;
+}
+
 /**
  * Everything an app asks of core: other apps' internal APIs (always routed through core, which checks permissions and
  * the tenant's entitlement), event publishing, and its store configuration.
  */
 export class CoreClient {
   constructor(private readonly o: CoreClientOptions) {}
+
+  /**
+   * Customers, from core. Manifest permissions: core:customers_read for list/get, core:customers_write for create/update.
+   * Changes are announced as customer.created / customer.updated events (consume them to keep a local copy current).
+   */
+  readonly customers = {
+    list: (tenantId: string, q: { q?: string; groupId?: string; ids?: string[]; whatsapp?: string; limit?: number; offset?: number } = {}) => {
+      const p = new URLSearchParams();
+      for (const [k, v] of Object.entries(q)) if (v !== undefined) p.set(k, Array.isArray(v) ? v.join(',') : String(v));
+      return this.request<{ data: CoreCustomer[] }>(`/internal/core/customers${p.size ? `?${p}` : ''}`, tenantId, 'GET').then((r) => r.data);
+    },
+    get: (tenantId: string, id: string) => this.request<CoreCustomer>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'GET'),
+    create: (tenantId: string, input: CustomerInput, userId?: string) => this.request<CoreCustomer>('/internal/core/customers', tenantId, 'POST', input, userId),
+    update: (tenantId: string, id: string, patch: Partial<CustomerInput>, userId?: string) => this.request<CoreCustomer>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'PATCH', patch, userId)
+  };
 
   /** Calls another app's internal API, e.g. call('inventory', '/reserve', { tenantId, method: 'POST', body }). */
   call<T = unknown>(targetApp: string, path: string, c: CallOptions): Promise<T> {
