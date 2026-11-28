@@ -36,18 +36,33 @@ export function parseEndpoints(v: string): Map<string, string> {
 }
 export const endpointFor = (slug: string, overrides: Map<string, string>) => overrides.get(slug) ?? `http://app-${slug}:8080`;
 
+/** How core reaches app containers (gateway, internal API, event delivery). */
+export interface AppTarget { endpoints: Map<string, string>; timeoutMs: number; fetch?: typeof fetch }
+
+/** One HTTP call to an app container; unreachable -> 503 app_unavailable, too slow -> 504 app_timeout. */
+export async function callApp(t: AppTarget, slug: string, path: string, init: { method: string; headers: Record<string, string>; body?: Uint8Array<ArrayBuffer>; timeoutMs?: number }): Promise<Response> {
+  const name = appBySlug(slug)?.name ?? slug;
+  try {
+    return await (t.fetch ?? fetch)(`${endpointFor(slug, t.endpoints)}${path}`, {
+      method: init.method, headers: init.headers, body: init.body?.length ? init.body : undefined, redirect: 'manual',
+      signal: AbortSignal.timeout(init.timeoutMs ?? t.timeoutMs)
+    });
+  } catch (e) {
+    const n = (e as Error).name;
+    if (n === 'TimeoutError' || n === 'AbortError') throw new AppError(504, 'app_timeout', `${name} took too long to answer. Try again.`);
+    throw new AppError(503, 'app_unavailable', `${name} is not available right now (it may be restarting). Try again in a minute.`);
+  }
+}
+
 const READ = new Set(['GET', 'HEAD', 'OPTIONS']);
 const REQ_HEADERS = ['accept', 'accept-language', 'content-type', 'idempotency-key', 'if-none-match', 'if-match', 'if-modified-since'];
 const RES_HEADERS = ['content-type', 'content-disposition', 'content-language', 'cache-control', 'etag', 'last-modified', 'location', 'retry-after'];
 const LONG = /\/(pdf|import|export)(\/|$)/;   // slow by nature: PDFs, imports, exports
 
-export interface GatewayDeps {
+export interface GatewayDeps extends AppTarget {
   gate: EntitlementGate;
   signingKey?: KeyObject;
-  endpoints: Map<string, string>;
-  timeoutMs: number;
   devApps: readonly string[];
-  fetch?: typeof fetch;
 }
 
 export async function gatewayRoutes(app: FastifyInstance, d: GatewayDeps): Promise<void> {
@@ -85,19 +100,14 @@ export async function gatewayRoutes(app: FastifyInstance, d: GatewayDeps): Promi
       headers['x-request-id'] = String(req.id);
       headers['x-forwarded-for'] = req.ip;
 
-      const target = `${endpointFor(slug, d.endpoints)}${rest}${q.length ? `?${q.join('?')}` : ''}`;
       const body = READ.has(req.method) ? undefined : (req.body as Buffer | undefined);
       let res: Response;
       try {
-        res = await (d.fetch ?? fetch)(target, {
-          method: req.method, headers, body: body?.length ? new Uint8Array(body) : undefined, redirect: 'manual',
-          signal: AbortSignal.timeout(LONG.test(rest) ? Math.max(60_000, d.timeoutMs) : d.timeoutMs)
-        });
+        res = await callApp(d, slug, `${rest}${q.length ? `?${q.join('?')}` : ''}`, {
+          method: req.method, headers, body: body ? new Uint8Array(body) : undefined, timeoutMs: LONG.test(rest) ? Math.max(60_000, d.timeoutMs) : d.timeoutMs });
       } catch (e) {
-        const name = (e as Error).name;
-        if (name === 'TimeoutError' || name === 'AbortError') throw new AppError(504, 'app_timeout', `${info.name} took too long to answer. Try again.`);
-        req.log.warn({ app: slug, err: (e as Error).message }, 'app unreachable');
-        throw new AppError(503, 'app_unavailable', `${info.name} is not available right now (it may be restarting). Try again in a minute.`);
+        if ((e as AppError).code === 'app_unavailable') req.log.warn({ app: slug }, 'app unreachable');
+        throw e;
       }
 
       reply.code(res.status);

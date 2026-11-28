@@ -17,7 +17,8 @@ export const manifestSchema = z.object({
   tablePrefix: z.string().regex(/^[a-z][a-z0-9]{1,5}_$/, '2-6 lowercase letters/digits then "_", like "ord_"'),
   engines: z.array(z.enum(['postgres', 'mysql', 'sheets'])).min(1),
   permissions: z.array(scope).default([]),
-  provides: z.array(z.object({ name: z.string().min(1), scope })).default([]),
+  /** Internal operations other apps may call (POST /internal/apps/<slug>/<name>); write = refused while read-only. */
+  provides: z.array(z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,40}$/), scope, write: z.boolean().default(false) })).default([]),
   events: z.object({ emits: z.array(eventName).default([]), consumes: z.array(eventName).default([]) }).default({}),
   ui: z.object({
     bundle: z.string().default(''),

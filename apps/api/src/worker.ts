@@ -10,6 +10,9 @@ import { EntitlementGate } from './modules/marketplace/entitlements.js';
 import { Marketplace } from './modules/marketplace/service.js';
 import { BillingService, billingConfig } from './modules/saas-billing/service.js';
 import { RazorpayPlatformHttp } from './modules/saas-billing/razorpay.js';
+import { EventBus } from './modules/bus/bus.js';
+import { loadSigningKey, parseEndpoints } from './modules/gateway/gateway.js';
+import { parseDevApps } from './modules/marketplace/registry.js';
 
 /**
  * Background worker: same codebase/image as the API.
@@ -32,6 +35,9 @@ const billingOn = !!(rzp && bcfg.keyId && bcfg.webhookSecret);
 const gate = new EntitlementGate(adminPool, { billingOn }); // each tenant's business data: their own database, or the platform database
 const marketplace = new Marketplace({ adminPool, pool: appPool, vault, gate, billing: { on: billingOn, cancelProvider: (id, atEnd) => rzp ? rzp.cancelSubscription(id, atEnd) : Promise.resolve() } });
 const billing = new BillingService({ adminPool, marketplace, gate, razorpay: rzp, config: bcfg });
+// app event bus: deliveries to app containers; events of the modules still inside core are bridged onto it
+const bus = new EventBus({ adminPool, gate, signingKey: loadSigningKey(config.CORE_SIGNING_KEY), devApps: parseDevApps(config.DEV_APPS),
+  endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS });
 
 const boss = new PgBoss(config.DATABASE_OWNER_URL); // pg-boss manages its own `pgboss` schema
 boss.on('error', (e) => console.error('pg-boss error', e.message));
@@ -49,6 +55,8 @@ await boss.work<{ eventId: string; tenantId: string; eventType: string; entityId
       await withTenant(appPool, tenantId, async (c) => {
         // fan out to the tenant's webhook endpoints (delivery itself happens in the timer below, with retries)
         if (await gate.has(tenantId, 'webhooks')) await enqueueEvent(c, tenantId, { id: eventId, type: eventType, entityId, payload });
+        // apps in their own containers that consume this event get it through the bus (strangler bridge)
+        await bus.publish('core', [{ eventId, tenantId, type: eventType, payload: { entityId, ...(payload && typeof payload === 'object' ? payload : { value: payload }) } }]);
         // TODO: other module handlers (workflows, notifications, ...)
       });
     }
@@ -73,6 +81,12 @@ void pollOutbox();
 const sender = config.META_APP_SECRET ? new MetaGraphSender(config.META_GRAPH_VERSION) : undefined;
 const flushTimer = setInterval(() => { flushQueued({ adminPool, pool: router, vault, sender, gate }).catch((e) => console.error('whatsapp flush failed', (e as Error).message)); }, 5000);
 
+let busBusy = false;
+const busTimer = setInterval(() => {
+  if (busBusy) return; busBusy = true;
+  bus.deliverDue().catch((e) => console.error('app event delivery failed', (e as Error).message)).finally(() => { busBusy = false; });
+}, 2000);
+
 const lifecycleTimer = setInterval(() => { billing.runLifecycle().catch((e) => console.error('billing lifecycle failed', (e as Error).message)); }, 10 * 60_000);
 
 const webhookTimer = setInterval(() => { deliverDue({ adminPool, vault }).catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 5000);
@@ -82,6 +96,7 @@ const shutdown = async () => {
   clearInterval(flushTimer);
   clearInterval(webhookTimer);
   clearInterval(lifecycleTimer);
+  clearInterval(busTimer);
   await boss.stop({ graceful: true });
   await router.close();
   await appPool.end();

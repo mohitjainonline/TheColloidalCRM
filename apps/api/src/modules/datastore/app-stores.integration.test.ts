@@ -99,7 +99,7 @@ test('PER-APP STORE: an app uses its own database when chosen, else the workspac
   assert.equal(c.statusCode, 201, c.body);
   assert.equal(c.json().app_slug, 'hello');
   assert.equal((await call('POST', '/v1/apps/hello/items', b.accessToken, { sku: 'in-own-db' })).statusCode, 201);
-  assert.deepEqual(await tables(own), ['tst_items', 'tst_notes', 'tst_outbox', 'tst_processed_events', 'tst_schema_version', 'tst_store_owner']);
+  assert.deepEqual(await tables(own), ['tst_idempotency', 'tst_items', 'tst_notes', 'tst_outbox', 'tst_processed_events', 'tst_sagas', 'tst_schema_version', 'tst_store_owner']);
   assert.ok(!(await q(own, `SELECT 1 FROM information_schema.tables WHERE table_name='customers'`)).length);   // nothing else is installed there
   assert.deepEqual((await call('GET', '/v1/apps/hello/items', b.accessToken)).json().items, ['in-own-db']);
   assert.deepEqual((await call('GET', '/v1/apps/hello/items', a.accessToken)).json().items, ['in-workspace-db']);

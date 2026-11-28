@@ -1,21 +1,82 @@
 import type { KeyObject } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { INTERNAL_HEADER, signToken } from '@crm/app-sdk';
 import type { Pool } from '@crm/db';
 import { AppError, SecretVault } from '@crm/shared';
+import type { EventBus } from '../bus/bus.js';
 import { resolveForApp } from '../datastore/app-stores.js';
 import type { TestHooks } from '../datastore/postgres.js';
+import { callApp, type AppTarget } from '../gateway/gateway.js';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
+import { appBySlug, isOffered } from '../marketplace/registry.js';
 import { appCaller } from './auth.js';
 
-/** Core's internal API for app containers (P7: store resolution; P8 adds internal calls between apps and events). */
-export async function internalRoutes(app: FastifyInstance, d: { keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks }): Promise<void> {
-  // the app asks where THIS workspace keeps ITS data; only for itself, and only while the workspace has the app
-  app.get('/internal/datastores/:app', async (req) => {
+export interface InternalDeps extends AppTarget {
+  keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks;
+  bus: EventBus; signingKey?: KeyObject; devApps: readonly string[];
+}
+
+const eventsBody = z.object({
+  source: z.string(),
+  events: z.array(z.object({ eventId: z.string().min(1).max(64), tenantId: z.string().uuid(), type: z.string().regex(/^[a-z][a-z_]*\.[a-z][a-z_]*$/), payload: z.unknown(), createdAt: z.string().optional() })).min(1).max(500)
+});
+
+/**
+ * Core's internal API for app containers. Every call is signed by the calling app's own key (see auth.ts) and is for ONE
+ * workspace (the token's tid). Apps never talk to each other directly: core checks who may do what, for whom.
+ */
+export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Promise<void> {
+  /** The calling app must be in use by the workspace (full or read-only) for anything it asks. */
+  const callerFor = async (req: Parameters<typeof appCaller>[1]) => {
     const caller = appCaller(d.keys, req);
+    if (!(await d.gate.access(caller.tenantId, caller.slug))) throw new AppError(403, 'app_not_subscribed', 'This workspace does not have the calling app');
+    return caller;
+  };
+
+  // P7: where THIS workspace keeps the calling app's data
+  app.get('/internal/datastores/:app', async (req) => {
+    const caller = await callerFor(req);
     const { app: slug } = z.object({ app: z.string() }).parse(req.params);
     if (slug !== caller.slug) throw new AppError(403, 'forbidden', 'An app can only read its own store');
-    if (!(await d.gate.access(caller.tenantId, slug))) throw new AppError(403, 'app_not_subscribed', 'This workspace does not have the app');
     return resolveForApp({ adminPool: d.adminPool, vault: d.vault, hooks: d.hooks }, caller.tenantId, slug);
+  });
+
+  // P8: an app publishes events from its outbox; only its own, only types its manifest emits, only for the token's workspace
+  app.post('/internal/events', async (req) => {
+    const caller = await callerFor(req);
+    const b = eventsBody.parse(req.body);
+    if (b.source !== caller.slug) throw new AppError(403, 'forbidden', 'An app publishes only its own events');
+    const emits = appBySlug(caller.slug)?.emits ?? [];
+    for (const e of b.events) {
+      if (e.tenantId !== caller.tenantId) throw new AppError(403, 'forbidden', 'Event belongs to another workspace');
+      if (!emits.includes(e.type)) throw new AppError(422, 'event_not_declared', `${caller.slug} does not declare the event "${e.type}"`);
+    }
+    return d.bus.publish(caller.slug, b.events.map((e) => ({ eventId: e.eventId, tenantId: e.tenantId, type: e.type, payload: e.payload ?? null })));
+  });
+
+  // P8: app -> app call, e.g. demo-orders -> POST /internal/apps/demo-stock/reserve. Core checks the caller's scope and that
+  // the workspace has the target, then forwards to the target's /_api/<operation> with a token naming the caller.
+  app.post('/internal/apps/:target/:op', async (req, reply) => {
+    const caller = await callerFor(req);
+    const { target, op } = z.object({ target: z.string(), op: z.string().regex(/^[a-z][a-z0-9_-]{0,40}$/) }).parse(req.params);
+    const t = appBySlug(target);
+    if (!t || t.runtime !== 'container' || !isOffered(target, d.devApps)) throw new AppError(404, 'not_found', 'No such app');
+    const provided = t.provides?.find((p) => p.name === op);
+    if (!provided) throw new AppError(404, 'not_found', `${t.name} has no operation "${op}"`);
+    if (!(appBySlug(caller.slug)?.permissions ?? []).includes(provided.scope)) throw new AppError(403, 'forbidden_scope', `${caller.slug} may not call ${target}/${op} (needs ${provided.scope})`);
+    const access = await d.gate.access(caller.tenantId, target);
+    if (!access) throw new AppError(403, 'app_not_subscribed', `This workspace does not have ${t.name}`);
+    if (access === 'read_only' && provided.write) throw new AppError(403, 'app_read_only', `${t.name} is read-only until its subscription is renewed`);
+    if (!d.signingKey) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
+
+    const res = await callApp(d, target, `/_api/${op}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-request-id': String(req.id),
+        [INTERNAL_HEADER]: signToken(d.signingKey, { iss: 'core', aud: target, sub: `app:${caller.slug}`, tid: caller.tenantId, uid: caller.userId, scopes: [provided.scope], mode: access }, 60) },
+      body: new TextEncoder().encode(JSON.stringify(req.body ?? {}))
+    });
+    reply.code(res.status).header('content-type', res.headers.get('content-type') ?? 'application/json');
+    return reply.send(Buffer.from(await res.arrayBuffer()));
   });
 }

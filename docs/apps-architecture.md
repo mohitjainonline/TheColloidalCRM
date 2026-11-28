@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5). The rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -108,6 +108,12 @@ export interface AppManifest {
 Core checks the caller's manifest `permissions`, that the tenant is entitled to the **target** app, then forwards like step 3 with `sub=app:orders`.
 Routing through core keeps one place for auth, entitlement and audit; the extra hop is on the internal network (~1 ms).
 
+**Built in P8:** `POST /internal/apps/<target>/<op>` (`modules/internal/routes.ts`).
+- The target must list `op` in its manifest `provides` (with a scope). The caller's `permissions` must include that scope (`403 forbidden_scope`). The workspace must have both apps.
+- A `write` operation is refused while the target is read-only.
+- Core forwards to the target's `/_api/<op>` with a token naming the caller (`sub=app:<caller>`, `scopes=[scope]`). The SDK's `api` option serves these routes and checks the same rules again.
+- `/_api` is not reachable through the user gateway (paths starting with `_` are refused).
+
 **Inbound webhooks (Meta, Razorpay).** `/hooks/<slug>/*` goes through core **without** user auth, straight to the app. The app verifies the provider signature. Tenant resolution that needs platform tables (WhatsApp phone-number-id → tenant, `wa_accounts`) is an internal API call to core.
 
 **Secrets.** Apps hold no long-lived secrets except their own service key. A store's credentials and connection keys (Razorpay, Meta, AI) are fetched from core's internal API per tenant, kept in memory with a short TTL, and never logged. `MASTER_KEY` stays in core only.
@@ -151,6 +157,22 @@ Routing through core keeps one place for auth, entitlement and audit; the extra 
 ## 6. Events and the saga
 
 **Events.** An app writes its event to its own `<prefix>outbox` **in the same transaction** as the business change. The SDK's outbox poller (inside the app container) posts batches to `core /internal/events`. Core stores them in pg-boss and pushes each one to every app that (a) declares it in `events.consumes` and (b) the tenant is entitled to: `POST app-<slug>:8080/_events`. Delivery is at least once. Consumers dedupe on `event_id` in their own `<prefix>processed_events`. Retries back off up to 24 h, then the event is parked and shown on an admin page.
+
+**Built in P8** (`modules/bus/bus.ts`, migration `012_app_event_bus.sql`):
+- An app publishes with `POST /internal/events` (the SDK's `OutboxPoller` + `CoreClient.publishEvents`). Only its own events, only types in its `emits`, only for the token's workspace. Publishing the same `eventId` again is a no-op.
+- Core stores the event in `app_events` and creates one `app_event_deliveries` row per container app that consumes the type. The worker delivers every 2 s to the app's `/_events`, signed by core.
+- A failure is retried with backoff (10 s doubling, at most 1 h). After 24 h the delivery is `parked`. A target the workspace no longer has is `skipped`. Payloads are dropped once no delivery needs them.
+- Events of the modules still inside core (the legacy outbox) are bridged onto the bus by the worker, so an extracted app can consume `order.created` before Orders itself moves.
+
+**Saga helper (SDK, `src/saga/saga.ts`):**
+- `startSaga(tx, type, id, data)` runs inside the business transaction. `SagaRunner.run(store, id)` drives it right away; `runOnce()` (a loop) retries and resumes after restarts. State is saved after every step in `<prefix>sagas`.
+- A 4xx from the other app, or `SagaFail`, is a permanent "no": the steps before it are compensated. Anything else is retried. After `maxAttempts` the uncertain step is compensated too. A compensation that fails is retried until it works, then `onFailed` runs (e.g. reject the order) in the same transaction as the status.
+- `store.once(key, fn)` makes an operation idempotent per key (e.g. `reserve:<orderId>`), including two calls at the same moment.
+- Tested end to end with two SDK apps, with both in one database and with each in its own:
+  - reserve, or reject when there is not enough stock
+  - stock app down → order pending → retried → confirmed
+  - still down → compensated → rejected, and a late reserve is refused
+  - cancel → event → stock released (a redelivery is applied once)
 
 **Cross-app writes: Orders + Inventory.** The two apps are separate processes, often on separate stores, so there is no shared transaction. Flow:
 
@@ -254,6 +276,7 @@ packages/app-sdk/                 the SDK every app depends on (@crm/app-sdk)
                manager.ts         StoreManager (tenant -> store, LRU), TenantStore, Tx
     events/    outbox.ts          publish in tx, drainOutbox, OutboxPoller
                consumer.ts        consumeOnce (dedupe in the same tx)
+    saga/      saga.ts            startSaga, SagaRunner, SagaFail (P8)
     client/    core-client.ts     CoreClient (internal API, events, store config), coreResolver
     server/    app-server.ts      createAppServer: auth, read-only, /_health, /_events, errors
     testing/   index.ts           scratchDatabase, userToken, coreToken (@crm/app-sdk/testing)
@@ -277,7 +300,8 @@ apps/api/                         core today (P20 shrinks it to login, workspace
   src/modules/workspace/          workspace summary and business profile
   src/modules/gateway/            /v1/apps/<slug>/* -> app container (P5)
   src/modules/saas-billing/       Razorpay subscriptions, webhooks, GST invoices, lifecycle (P6)
-  src/modules/internal/           app -> core API: app key auth, store resolution (P7; events and calls in P8)
+  src/modules/internal/           app -> core API: app key auth, store resolution (P7), app calls and events in (P8)
+  src/modules/bus/                event bus: fan-out, delivery with retry, legacy bridge (P8)
 apps/web/                         web shell + marketing site
 ```
 

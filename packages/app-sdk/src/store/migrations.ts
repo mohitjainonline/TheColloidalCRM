@@ -40,7 +40,12 @@ function bookkeepingSql(engine: Engine, p: string): string {
     CREATE TABLE IF NOT EXISTS ${p}outbox (id uuid PRIMARY KEY, tenant_id text NOT NULL, event_type text NOT NULL, payload jsonb NOT NULL,
       created_at timestamptz NOT NULL DEFAULT now(), published_at timestamptz);
     CREATE INDEX IF NOT EXISTS ${p}outbox_pending ON ${p}outbox (id) WHERE published_at IS NULL;
-    CREATE TABLE IF NOT EXISTS ${p}processed_events (event_id text PRIMARY KEY, event_type text NOT NULL, processed_at timestamptz NOT NULL DEFAULT now());`;
+    CREATE TABLE IF NOT EXISTS ${p}processed_events (event_id text PRIMARY KEY, event_type text NOT NULL, processed_at timestamptz NOT NULL DEFAULT now());
+    CREATE TABLE IF NOT EXISTS ${p}idempotency (key text PRIMARY KEY, result jsonb, created_at timestamptz NOT NULL DEFAULT now());
+    CREATE TABLE IF NOT EXISTS ${p}sagas (id text PRIMARY KEY, type text NOT NULL, data jsonb NOT NULL, status text NOT NULL,
+      step int NOT NULL DEFAULT 0, comp_from int, results jsonb NOT NULL DEFAULT '{}', attempts int NOT NULL DEFAULT 0,
+      next_at timestamptz NOT NULL DEFAULT now(), error text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS ${p}sagas_due ON ${p}sagas (next_at) WHERE status IN ('running','compensating');`;
 }
 
 /**

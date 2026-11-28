@@ -32,6 +32,8 @@ export interface AppServerOptions {
   stores: StoreManager;
   routes: (app: FastifyInstance) => void | Promise<void>;
   events?: Record<string, EventHandler>;
+  /** Internal operations listed in manifest.provides, called by other apps through core: POST /_api/<name>. */
+  api?: Record<string, (req: FastifyRequest) => Promise<unknown>>;
   logger?: boolean;
 }
 
@@ -59,7 +61,7 @@ export async function createAppServer(o: AppServerOptions): Promise<FastifyInsta
     if (typeof h !== 'string') throw new HttpError(401, 'unauthenticated', 'Missing internal token.');
     try { req.ctx = contextFromClaims(verifyToken(o.corePublicKey, h, { aud: manifest.slug, iss: 'core' })); }
     catch { throw new HttpError(401, 'unauthenticated', 'Invalid internal token.'); }
-    if (req.ctx.mode === 'read_only' && !READ_METHODS.has(req.method) && path !== '/_events')
+    if (req.ctx.mode === 'read_only' && !READ_METHODS.has(req.method) && path !== '/_events' && !path?.startsWith('/_api/'))
       throw new HttpError(403, 'app_read_only', `${manifest.name} is read-only until the subscription is renewed. Your data is safe.`);
   });
 
@@ -70,6 +72,18 @@ export async function createAppServer(o: AppServerOptions): Promise<FastifyInsta
     const handler = o.events?.[e.type];
     if (!handler || !manifest.events.consumes.includes(e.type)) return reply.code(202).send({ status: 'ignored' });
     return { status: await consumeOnce(await req.store(), { ...e, payload: e.payload ?? null }, handler) };
+  });
+
+  // other apps, through core: the token names the calling app and carries exactly the scope of this operation
+  app.post('/_api/:name', async (req) => {
+    const { name } = req.params as { name: string };
+    const op = manifest.provides.find((p) => p.name === name);
+    const handler = o.api?.[name];
+    if (!op || !handler) throw new HttpError(404, 'not_found', 'No such operation');
+    if (!req.ctx.caller.startsWith('app:')) throw new HttpError(403, 'forbidden', 'Only other apps call this, through the platform.');
+    if (!req.ctx.scopes.includes(op.scope)) throw new HttpError(403, 'forbidden_scope', `Needs ${op.scope}`);
+    if (req.ctx.mode === 'read_only' && op.write) throw new HttpError(403, 'app_read_only', `${manifest.name} is read-only until the subscription is renewed.`);
+    return handler(req);
   });
 
   app.setErrorHandler((err, req, reply) => {

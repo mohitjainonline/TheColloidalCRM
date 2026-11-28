@@ -75,3 +75,19 @@ test('store: an unsupported engine and an unreachable database give clear errors
   cleanup.push(() => down.close());
   await assert.rejects(down.forTenant('T1'), { code: 'datastore_unavailable', status: 503 });
 });
+
+test('store.once: runs once per key, even when called twice at the same moment; a failure leaves no key behind', { skip: !hasDatabase }, async () => {
+  const url = await db('sdk_once');
+  const stores = new StoreManager({ manifest, resolver: staticResolver(() => ({ id: 'once', engine: 'postgres', connection: url })), migrationsDir: DIR });
+  cleanup.push(() => stores.close());
+  const s = await stores.forTenant('T1');
+  let runs = 0;
+  const op = () => s.once('reserve:o1', async ({ db: d, table }) => { runs++; await d.execute(`INSERT INTO ${table('items')} (id, sku, qty) VALUES ($1, 'O1', 1)`, [uuidv7()]); return { ok: runs }; });
+  const results = await Promise.all([op(), op(), op()]);
+  assert.deepEqual(results.map((r) => r.ok), [results[0]!.ok, results[0]!.ok, results[0]!.ok]);
+  assert.deepEqual(await op(), results[0]);
+  const n = await s.tx(async ({ db: d, table }) => (await d.query<{ n: string }>(`SELECT count(*) AS n FROM ${table('items')} WHERE sku='O1'`))[0]!.n);
+  assert.equal(n, '1');
+  await assert.rejects(s.once('k2', async () => { throw new Error('nope'); }), /nope/);
+  assert.deepEqual(await s.once('k2', async () => 'second try'), 'second try');
+});

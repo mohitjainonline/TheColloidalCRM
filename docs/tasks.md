@@ -37,9 +37,11 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - ✅ **P5 (done 2026-11-28; CORE_SIGNING_KEY goes into /data/crm.env at deploy): Gateway / routing.** Core API `/v1/apps/<slug>/*` ko app container pe proxy kare (auth + entitlement check core me, phir signed internal header). Caddy config. Timeout, app down ho to clear 503.
 - ✅ **P6 (done 2026-11-28; placeholder prices; needs platform Razorpay keys + CA check before going live): SaaS billing (Razorpay Subscriptions, platform ka account).** Har app ka plan, checkout, webhook se subscription status, grace period (jaise 7 din) phir app read-only/band (data safe), `saas_invoices` (GST ke saath), billing page. Tests with fake Razorpay.
 - ✅ **P7 (done 2026-11-28; container apps only; starter store P31 needed before P11): Per-app database choice.** `data_stores` me `app_slug` (NULL = workspace default). App install karte waqt: "workspace DB use karo" ya "is app ke liye alag DB/Sheet". `DataRouter` → per (tenant, app). UI.
-- **P8: Apps ke beech communication.** Internal API service tokens, events (outbox → pg-boss → subscribing apps), saga helper (reserve/confirm/compensate) for cross-DB operations. Tests: same-DB aur alag-DB dono.
+- ✅ **P8 (done 2026-11-28): Apps ke beech communication.** Internal API service tokens, events (outbox → pg-boss → subscribing apps), saga helper (reserve/confirm/compensate) for cross-DB operations. Tests: same-DB aur alag-DB dono.
 - **P9: UI shell + App Store.** Nav sirf installed apps dikhaye. Empty workspace pe "App Store se app add karo". App Store page: price, kya milega, dependencies, guide, Buy/Cancel. Har app container apna UI bundle serve kare, shell use load kare.
 - **P10: Docker/deploy layout.** Har app ka Dockerfile (common base image, chhota), compose me per-app service + memory limit, dev script jo chune hue apps hi chalaye.
+
+> **Kram badla (2026-11-28):** P31 (platform starter / hosted Postgres) P11 se pehle banega, kyunki container app ko har workspace ke liye ek database chahiye (P7).
 
 ## C. Apps nikalna (har app ek prompt; har ek me: code `apps/<slug>` me, apna container, apni migrations, SDK se DB access, portable SQL (app-side UUID, `RETURNING`/`similarity()` nahi), events, UI bundle, guide, price, tests)
 - **P11: Customers** (groups, contacts, addresses, consents, notes)

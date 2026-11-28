@@ -24,6 +24,28 @@ export class TenantStore {
     return this.prefix + name;
   }
 
+  /**
+   * Runs `fn` once per key, ever: a repeat (a retried internal call, a redelivered request) gets the first result back
+   * without running again. Result and key commit in the same transaction as `fn`'s changes. Results must be JSON.
+   */
+  async once<T>(key: string, fn: (t: Tx) => Promise<T>): Promise<T> {
+    const table = this.table('idempotency');
+    const stored = async () => this.adapter.tx(async (db) => (await db.query<{ result: unknown }>(`SELECT result FROM ${table} WHERE key = $1`, [key]))[0]);
+    try {
+      return await this.tx(async (t) => {
+        const hit = (await t.db.query<{ result: unknown }>(`SELECT result FROM ${table} WHERE key = $1`, [key]))[0];
+        if (hit) return (typeof hit.result === 'string' ? JSON.parse(hit.result) : hit.result) as T;
+        const out = await fn(t);
+        await t.db.execute(`INSERT INTO ${table} (key, result) VALUES ($1, $2)`, [key, JSON.stringify(out ?? null)]);
+        return out;
+      });
+    } catch (e) {
+      // the same key ran at the same moment elsewhere and won: return its result
+      if (this.adapter.isUniqueViolation(e)) { const hit = await stored(); if (hit) return (typeof hit.result === 'string' ? JSON.parse(hit.result) : hit.result) as T; }
+      throw e;
+    }
+  }
+
   tx<T>(fn: (t: Tx) => Promise<T>): Promise<T> {
     return this.adapter.tx((db) => fn({
       db, tenantId: this.tenantId,

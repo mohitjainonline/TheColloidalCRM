@@ -27,4 +27,12 @@ Rules the SDK enforces:
 
 SQL uses `$1, $2` placeholders on every engine. Keep it portable: generate IDs in the app with `uuidv7()`, no `RETURNING`, no `similarity()`, read and write JSON whole.
 
+Talking to other apps (P8):
+
+- Calling: `client.call('inventory', '/reserve', { tenantId, method: 'POST', body })`. Core checks that your `permissions` include the target's scope for that operation.
+- Serving: list the operation in `provides` (`{ name, scope, write }`) and pass `api: { reserve: async (req) => ... }` to `createAppServer`.
+- Idempotent operations: `store.once('reserve:' + orderId, async (t) => ...)` gives a repeat the first result.
+- Events: `t.publish(type, payload)` inside the transaction. Run an `OutboxPoller` with `send: (ev) => client.publishEvents(ev)`. Handle incoming events with `events: { 'order.cancelled': async (t, e) => ... }`.
+- Sagas: `startSaga(t, 'place-order', orderId, data)` in the business transaction, `runner.run(store, orderId)` right after commit, and `runner.start()` for retries. See `src/saga/saga.ts`.
+
 Engines: Postgres today. MySQL (P26) and Google Sheets (P23) adapters implement the same `EngineAdapter`.

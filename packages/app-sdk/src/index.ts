@@ -15,3 +15,4 @@ export { consumeOnce, type IncomingEvent, type EventHandler } from './events/con
 
 export { CoreClient, coreResolver, type CoreClientOptions, type CallOptions } from './client/core-client.js';
 export { createAppServer, INTERNAL_HEADER, type AppServerOptions } from './server/app-server.js';
+export { startSaga, SagaRunner, SagaFail, isPermanent, type SagaDefinition, type SagaStep, type SagaContext, type SagaStatus, type SagaRunnerOptions } from './saga/saga.js';

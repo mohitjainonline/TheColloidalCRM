@@ -17,6 +17,11 @@ export interface AppInfo {
   runtime: 'core' | 'container';
   /** Developer-only (sample apps): offered only when listed in DEV_APPS, never by DEFAULT_APPS=all. */
   devOnly?: boolean;
+  /** Container apps (from their manifest): internal operations they serve, scopes they may call, events they emit / consume. */
+  provides?: { name: string; scope: string; write?: boolean }[];
+  permissions?: string[];
+  emits?: string[];
+  consumes?: string[];
 }
 
 export const APPS: readonly AppInfo[] = [
@@ -48,7 +53,16 @@ export const APPS: readonly AppInfo[] = [
     description: 'Sends a signed message to any web address whenever an order, invoice or payment happens. This is how you reach Zoho, Google Sheets and more today.',
     adds: ['Webhook endpoints and delivery log'] },
   { slug: 'hello', runtime: 'container', devOnly: true, name: 'Hello', icon: '👋', tagline: 'Sample app for developers.', setup: 'none', dependsOn: [], priceMonthlyInr: 0, trialDays: 0,
-    description: 'The sample app from apps/hello: shows the gateway, the app SDK and events end to end.', adds: ['Greetings'] }
+    description: 'The sample app from apps/hello: shows the gateway, the app SDK and events end to end.', adds: ['Greetings'],
+    provides: [{ name: 'greet', scope: 'hello:greet', write: true }], emits: ['greeting.created'], consumes: ['greeting.created'] },
+  // two small apps used by the tests of app-to-app calls, events and the saga (P8)
+  { slug: 'demo-stock', runtime: 'container', devOnly: true, name: 'Demo stock', icon: '📦', tagline: 'Test app.', setup: 'none', dependsOn: [], priceMonthlyInr: 0, trialDays: 0,
+    description: 'Reserves stock for demo orders.', adds: [],
+    provides: [{ name: 'reserve', scope: 'demo-stock:reserve', write: true }, { name: 'release', scope: 'demo-stock:release', write: true }, { name: 'level', scope: 'demo-stock:read' }],
+    emits: ['stock.reserved', 'stock.released'], consumes: ['order.cancelled', 'order.created'] },
+  { slug: 'demo-orders', runtime: 'container', devOnly: true, name: 'Demo orders', icon: '🧾', tagline: 'Test app.', setup: 'none', dependsOn: ['demo-stock'], priceMonthlyInr: 0, trialDays: 0,
+    description: 'Places demo orders with a stock reservation saga.', adds: [],
+    permissions: ['demo-stock:reserve', 'demo-stock:release', 'demo-stock:read'], emits: ['order.cancelled'], consumes: ['stock.reserved'] }
 ];
 
 export const APP_SLUGS = APPS.map((a) => a.slug);
