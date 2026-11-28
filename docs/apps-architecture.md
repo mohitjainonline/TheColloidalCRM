@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Nothing below is built yet unless marked. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -106,7 +106,9 @@ Routing through core keeps one place for auth, entitlement and audit; the extra 
 
 1. `data_stores` row with `app_slug = <app>` (a store chosen just for this app), else
 2. the workspace default (`app_slug IS NULL`), else
-3. the platform starter store (today's platform Postgres; becomes the Hosted Postgres add-on in P31).
+3. the platform starter store: a **database of its own for this tenant** on the platform Postgres server (becomes the Hosted Postgres add-on in P31).
+
+**A store always belongs to exactly one tenant.** App tables have no `tenant_id` and no row-level security; isolation is the store itself. The SDK enforces it: the first tenant to migrate a store claims it (`<prefix>store_owner`), and any other tenant gets `409 datastore_belongs_to_other`.
 
 `data_stores` gets `app_slug text NULL`; the unique index becomes `(tenant_id, coalesce(app_slug, ''))` for live rows (P7).
 
@@ -179,7 +181,49 @@ stateDiagram-v2
 - **Dependencies.** Buying Orders requires Customers and Products in `trial|active|grace`; the App Store offers them as one bundle. Cancelling Customers while Orders is active is refused with the list of dependents. A dependency falling to `read_only` makes dependents read-only too.
 - New signups get **no apps**. Old `tenants.settings.plugins` and the `subscriptions` (workspace plan) table are retired in P20; demo data is discarded (agreed earlier).
 
-## 8. Docker layout
+## 8. Folder layout
+
+Built in P3: `packages/app-sdk` and the sample `apps/hello`. Every new app copies the `apps/hello` layout exactly.
+
+```
+packages/app-sdk/                 the SDK every app depends on (@crm/app-sdk)
+  src/
+    index.ts                      public API (apps import only from here)
+    manifest.ts                   AppManifest type + defineManifest() validation
+    errors.ts  ids.ts             HttpError, uuidv7()
+    auth/      tokens.ts          EdDSA internal tokens (sign/verify)
+               context.ts         TenantContext from a verified token
+    store/     types.ts           Db, EngineAdapter, StoreConfig, StoreResolver
+               postgres.ts        Postgres adapter (MySQL, Sheets adapters land here: P23, P26)
+               migrations.ts      per-engine runner, prefix check, store claim
+               manager.ts         StoreManager (tenant -> store, LRU), TenantStore, Tx
+    events/    outbox.ts          publish in tx, drainOutbox, OutboxPoller
+               consumer.ts        consumeOnce (dedupe in the same tx)
+    client/    core-client.ts     CoreClient (internal API, events, store config), coreResolver
+    server/    app-server.ts      createAppServer: auth, read-only, /_health, /_events, errors
+    testing/   index.ts           scratchDatabase, userToken, coreToken (@crm/app-sdk/testing)
+    **/*.test.ts                  tests sit next to the code they test
+  test-fixtures/migrations/       fixture app "tst_" for the SDK's own tests
+
+apps/<slug>/                      one folder per app = one container
+  package.json  tsconfig.json  README.md
+  migrations/<engine>/NNN_name.sql   only the app's prefixed tables; numbered without gaps
+  src/
+    manifest.ts                   defineManifest({...})
+    app.ts                        routes + event handlers (build function, no side effects; tests import it)
+    main.ts                       container entry: env, CoreClient, StoreManager, OutboxPoller, listen
+    <feature>.ts                  business logic as the app grows (service.ts, pricing.ts, ...)
+    *.integration.test.ts         tests run against scratch databases through createAppServer
+  ui/                             UI bundle served to the shell (P9)
+  Dockerfile                      FROM crm-app-base (P10)
+
+apps/api/                         core today (P20 shrinks it to login, workspace, billing, marketplace, data stores)
+apps/web/                         web shell + marketing site
+```
+
+Rules: an app imports `@crm/app-sdk` and its own files only, never `apps/api` or another app. Shared types between apps go in the providing app's API contract (P8), not in a shared folder.
+
+## 9. Docker layout
 
 ```
 deploy/
@@ -194,7 +238,7 @@ Per app service: `mem_limit: 160m`, `NODE_OPTIONS=--max-old-space-size=112`, int
 `scripts/dev-apps.sh customers products orders` starts core + only the named apps (P10).
 Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
 
-## 9. RAM plan
+## 10. RAM plan
 
 Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 MB, worker 26 MB, web 39 MB, postgres 70 MB, caddy 14 MB; 2.1 GB available. Swap was 0; a 2 GB `/swapfile` was added the same day (`/etc/fstab`, `vm.swappiness=10` in `/etc/sysctl.d/99-crm-swap.conf`).
 
@@ -213,7 +257,7 @@ Limits are caps, not usage; idle Node apps sit near 40 MB. On 4 GB with no swap 
 2. Dev/test until the 8 GB server: run only the apps being worked on.
 3. **Before all 9 apps go live:** 8 GB server (user decision, listed in tasks.md).
 
-## 10. Migration order (strangler, live site stays up)
+## 11. Migration order (strangler, live site stays up)
 
 | Step | Prompts | Live site |
 | --- | --- | --- |
@@ -223,10 +267,10 @@ Limits are caps, not usage; idle Node apps sit near 40 MB. On 4 GB with no swap 
 
 Each extraction moves that module's tests into `apps/<slug>` and adds an end-to-end test through the gateway with the app in its own container. No data migration: new app stores start empty (demo data discarded).
 
-## 11. Open decisions
+## 12. Open decisions
 
 - Trial length per app, and prices (tasks.md "Baad me").
 - Retention of a cancelled app's data on the platform starter store (suggest 90 days, then export link + delete).
 - Must a workspace pick a store before its first app, or start on the platform starter store? Suggest: start on the starter store, offer "connect your own" during install.
 
-Decided: always the saga for cross-app writes (section 6); swap file added (section 9).
+Decided: always the saga for cross-app writes (section 6); swap file added (section 10).

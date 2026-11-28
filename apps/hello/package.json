@@ -1,0 +1,12 @@
+{
+  "name": "@crm/app-hello",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Sample app for the app SDK: the smallest complete app (manifest, migrations, routes, events).",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": { "@crm/app-sdk": "*", "zod": "^3.23.8" }
+}

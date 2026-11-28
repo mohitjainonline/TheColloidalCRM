@@ -1,0 +1,110 @@
+import { HttpError } from '../errors.js';
+import type { AppManifest } from '../manifest.js';
+import { writeOutbox } from '../events/outbox.js';
+import { loadMigrations, migrate, type Migration } from './migrations.js';
+import { PostgresAdapter } from './postgres.js';
+import type { Db, EngineAdapter, StoreConfig, StoreResolver } from './types.js';
+
+/** What a transaction callback receives: the DB handle, table names with the app prefix, and event publishing. */
+export interface Tx {
+  db: Db;
+  tenantId: string;
+  table(name: string): string;
+  /** Writes the event to the app's outbox in THIS transaction; delivered only if the transaction commits. */
+  publish(type: string, payload: unknown): Promise<string>;
+}
+
+/** One tenant's data for one app. */
+export class TenantStore {
+  constructor(readonly tenantId: string, readonly prefix: string, readonly adapter: EngineAdapter, private readonly emits: ReadonlySet<string>) {}
+  get engine() { return this.adapter.engine; }
+
+  table(name: string): string {
+    if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`bad table name "${name}"`);
+    return this.prefix + name;
+  }
+
+  tx<T>(fn: (t: Tx) => Promise<T>): Promise<T> {
+    return this.adapter.tx((db) => fn({
+      db, tenantId: this.tenantId,
+      table: (n) => this.table(n),
+      publish: (type, payload) => writeOutbox(db, this.prefix, this.tenantId, type, payload, this.emits)
+    }));
+  }
+}
+
+export function defaultAdapterFor(cfg: StoreConfig): EngineAdapter {
+  if (cfg.engine === 'postgres') return new PostgresAdapter(cfg.connection as string);
+  throw new HttpError(501, 'engine_not_available', `${cfg.engine} stores are not supported yet.`);
+}
+
+export const staticResolver = (fn: (tenantId: string) => StoreConfig | Promise<StoreConfig>): StoreResolver => ({ resolve: async (tid) => fn(tid) });
+
+export interface StoreManagerOptions {
+  manifest: Pick<AppManifest, 'slug' | 'tablePrefix' | 'engines' | 'events'>;
+  resolver: StoreResolver;
+  migrationsDir: string;
+  /** Open adapters (pools) kept at once; least recently used is closed beyond this. */
+  maxStores?: number;
+  adapterFor?: (cfg: StoreConfig) => EngineAdapter;
+}
+
+/**
+ * Routes each tenant to its store for this app, keeps a bounded LRU of adapters (one per store, shared by tenants
+ * only if core says so), and migrates a store the first time this process opens it.
+ */
+export class StoreManager {
+  private adapters = new Map<string, EngineAdapter>();
+  private ready = new Map<string, Promise<void>>();
+  private migrations = new Map<string, Promise<Migration[]>>();
+  private seen = new Set<string>();
+  private readonly emits: ReadonlySet<string>;
+
+  constructor(private readonly o: StoreManagerOptions) { this.emits = new Set(o.manifest.events.emits); }
+
+  /** Tenants this process has served; the outbox poller drains these. */
+  tenants(): string[] { return [...this.seen]; }
+
+  async forTenant(tenantId: string): Promise<TenantStore> {
+    const { slug, tablePrefix, engines } = this.o.manifest;
+    const cfg = await this.o.resolver.resolve(tenantId, slug);
+    if (!engines.includes(cfg.engine)) throw new HttpError(422, 'engine_not_supported', `This app cannot use a ${cfg.engine} store. Supported: ${engines.join(', ')}.`);
+    const adapter = this.adapter(cfg);
+    const key = `${cfg.id}:${tenantId}`;
+    let r = this.ready.get(key);
+    if (!r) {
+      r = this.migrationsFor(cfg.engine).then((migrations) => migrate(adapter, { prefix: tablePrefix, tenantId, migrations })).then(() => {});
+      this.ready.set(key, r);
+      r.catch(() => this.ready.delete(key));   // retried on the next request
+    }
+    await r;
+    this.seen.add(tenantId);
+    return new TenantStore(tenantId, tablePrefix, adapter, this.emits);
+  }
+
+  async close(): Promise<void> {
+    const all = [...this.adapters.values()];
+    this.adapters.clear(); this.ready.clear();
+    await Promise.all(all.map((a) => a.close()));
+  }
+
+  private adapter(cfg: StoreConfig): EngineAdapter {
+    const hit = this.adapters.get(cfg.id);
+    if (hit) { this.adapters.delete(cfg.id); this.adapters.set(cfg.id, hit); return hit; }   // LRU touch
+    const a = (this.o.adapterFor ?? defaultAdapterFor)(cfg);
+    this.adapters.set(cfg.id, a);
+    while (this.adapters.size > (this.o.maxStores ?? 50)) {
+      const [oldId, old] = this.adapters.entries().next().value as [string, EngineAdapter];
+      this.adapters.delete(oldId);
+      for (const k of [...this.ready.keys()]) if (k.startsWith(`${oldId}:`)) this.ready.delete(k);
+      void old.close();
+    }
+    return a;
+  }
+
+  private migrationsFor(engine: StoreConfig['engine']): Promise<Migration[]> {
+    let m = this.migrations.get(engine);
+    if (!m) { m = loadMigrations(this.o.migrationsDir, engine); this.migrations.set(engine, m); }
+    return m;
+  }
+}
