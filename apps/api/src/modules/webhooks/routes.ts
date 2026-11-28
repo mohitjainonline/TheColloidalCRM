@@ -90,7 +90,7 @@ export async function webhookRoutes(app: FastifyInstance, d: { pool: Pool; vault
       const evId = randomUUID();
       return (await c.query(
         `INSERT INTO webhook_deliveries (tenant_id, endpoint_id, event_id, event_type, payload) VALUES ($1,$2,$3,'ping',$4) RETURNING id`,
-        [req.user.tid, id, evId, JSON.stringify({ id: evId, type: 'ping', created_at: new Date().toISOString(), data: { message: 'Test delivery from Unified CRM' } })])).rows[0];
+        [req.user.tid, id, evId, JSON.stringify({ id: evId, type: 'ping', created_at: new Date().toISOString(), data: { message: 'Test delivery from One by The Colloidal' } })])).rows[0];
     });
     return reply.status(202).send({ queued: true, deliveryId: delivery.id });
   });

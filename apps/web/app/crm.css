@@ -1,4 +1,4 @@
-/* Unified CRM app design system. Old class names (panel, row, primary, ghost, badge, err, ok, muted) are kept so every screen shares one look. */
+/* One (by The Colloidal): app design system. Old class names (panel, row, primary, ghost, badge, err, ok, muted) are kept so every screen shares one look. */
 :root {
   --bg:#f6f7fb; --surface:#ffffff; --fg:#1b2030; --muted:#667085; --line:#e6e8f0; --soft:#f1f3f9;
   --accent:#4f46e5; --accent-fg:#fff; --accent-soft:#eef0ff; --ok:#12805c; --ok-soft:#e6f6ef; --warn:#b54708; --warn-soft:#fff4e5; --bad:#c0362c; --bad-soft:#fdecea;

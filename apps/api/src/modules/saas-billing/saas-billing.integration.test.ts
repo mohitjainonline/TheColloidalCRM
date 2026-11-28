@@ -35,7 +35,7 @@ before(async () => {
   if (!enabled) return;
   const base = { ...loadConfig(), DEFAULT_APPS: '', DEV_APPS: '' };
   const config = { ...base, RAZORPAY_PLATFORM_KEY_ID: 'rzp_test_platform', RAZORPAY_PLATFORM_KEY_SECRET: 'platform-key-secret', RAZORPAY_PLATFORM_WEBHOOK_SECRET: WH,
-    PLATFORM_LEGAL_NAME: 'Unified CRM Pvt Ltd', PLATFORM_GSTIN: '27AAACU1234F1Z5', BILLING_GRACE_DAYS: 7, BILLING_READ_ONLY_DAYS: 30 };
+    PLATFORM_LEGAL_NAME: 'The Colloidal', PLATFORM_GSTIN: '27AAACU1234F1Z5', BILLING_GRACE_DAYS: 7, BILLING_READ_ONLY_DAYS: 30 };
   admin = createPool(config.DATABASE_ADMIN_URL!, 4);
   app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 6), adminPool: admin, otpSender: { async send() {} }, platformRazorpay: rzp, exposeBilling: (b) => { billing = b; } });
   off = await buildApp({ config: base, pool: createPool(base.DATABASE_URL, 2), adminPool: createPool(base.DATABASE_ADMIN_URL!, 2), otpSender: { async send() {} } });

@@ -60,7 +60,7 @@ export async function deliverDue(d: DeliverDeps): Promise<{ delivered: number; f
         const secret = d.vault.decrypt(r.secret_enc, r.key_version, `${r.tenant_id}:${r.endpoint_id}`);
         const body = JSON.stringify(r.payload);
         status = (await send(r.url, {
-          'content-type': 'application/json', 'user-agent': 'UnifiedCRM-Webhooks/1',
+          'content-type': 'application/json', 'user-agent': 'One-Webhooks/1 (The Colloidal)',
           'x-crm-event': r.event_type, 'x-crm-delivery': r.id, 'x-crm-signature': sign(secret, body)
         }, body, d.timeoutMs ?? 8000)).status;
         if (status < 200 || status >= 300) error = `HTTP ${status}`;

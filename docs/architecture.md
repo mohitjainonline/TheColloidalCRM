@@ -1,4 +1,4 @@
-# Unified Business CRM — Architecture (single-server, portable)
+# One (by The Colloidal) — Architecture (single-server, portable)
 
 > Apps model (free core + paid apps, ek container per app): [`apps-architecture.md`](apps-architecture.md). Data kahan rehta hai: [`byodb-design.md`](byodb-design.md).
 

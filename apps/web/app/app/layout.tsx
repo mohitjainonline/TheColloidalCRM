@@ -32,7 +32,7 @@ function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="shell">
       <nav className={`side ${open ? 'open' : ''}`}>
-        <div className="brand"><span className="logo">U</span>Unified CRM</div>
+        <div className="brand"><span className="logo">1</span>One</div>
         {SELL.filter((i) => (!i.app || has(i.app)) && (!i.perm || can(i.perm))).map(link)}
         {mine.length > 0 && <div className="group">Your apps</div>}
         {mine.map(link)}

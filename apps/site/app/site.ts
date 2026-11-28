@@ -3,8 +3,9 @@
  * live on thecolloidal.com: Meta (WhatsApp), Razorpay and the DPDP Act all expect real contact details.
  */
 export const SITE = {
-  product: 'Unified Business CRM',
-  company: '[Registered business name]',          // as on GST / company registration
+  product: 'One',
+  byline: 'by The Colloidal',
+  company: 'The Colloidal',                        // the business behind the product; use the registered name as on GST if it differs
   address: '[Registered address, city, state, PIN]',
   email: '[support email]',
   phone: '[support phone, +91 ...]',
