@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Creates the keys apps and core use to trust each other, in the secrets file (default /data/crm.env). Idempotent.
+//   node deploy/gen-app-keys.mjs                      # core keys only (no app containers yet)
 //   node deploy/gen-app-keys.mjs hello customers      # keys for these apps (existing keys are kept)
 //   ENV_FILE=/tmp/test.env node deploy/gen-app-keys.mjs hello
 // Writes: CORE_SIGNING_KEY / CORE_PUBLIC_KEY (once), APP_KEY_<SLUG> (the app's private key, base64 PEM), and APP_PUBLIC_KEYS
@@ -9,7 +10,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from '
 
 const file = process.env.ENV_FILE ?? '/data/crm.env';
 const slugs = process.argv.slice(2);
-if (!slugs.length || slugs.some((s) => !/^[a-z][a-z0-9-]{1,30}$/.test(s))) { console.error('usage: node deploy/gen-app-keys.mjs <app-slug>...'); process.exit(2); }
+if (slugs.some((s) => !/^[a-z][a-z0-9-]{1,30}$/.test(s))) { console.error('usage: node deploy/gen-app-keys.mjs [app-slug...]   (no slug: core keys only)'); process.exit(2); }
 
 const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : [];
 const get = (k) => { const l = lines.find((x) => x.startsWith(`${k}=`)); return l === undefined ? undefined : l.slice(k.length + 1); };

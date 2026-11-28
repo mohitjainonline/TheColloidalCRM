@@ -377,6 +377,19 @@ Per app service: `mem_limit: 160m`, `NODE_OPTIONS=--max-old-space-size=112`, int
 `scripts/dev-apps.sh customers products orders` starts core + only the named apps (P10).
 Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
 
+**Live deploy, 2026-11-28 (P1–P12, P31).** The live server runs plain `docker run` containers on the network `crm-net` (`crm-api`, `crm-worker`, `crm-web`, `crm-postgres`, `crm-caddy`), not compose. There is one domain, `crm.thecolloidal.com` → `crm-web:3000`. The web forwards `/api/*` to `http://crm-api:4000` (baked into the web image with `API_INTERNAL_URL`).
+- **Caddy:** the live Caddyfile is `/data/caddy/Caddyfile`, not `deploy/Caddyfile`. It now answers 404 for `/api/internal/*` and `/internal/*`, so core's internal API is reachable only on the internal network.
+- **Keys:** `CORE_SIGNING_KEY`/`CORE_PUBLIC_KEY`/`APP_PUBLIC_KEYS` were added to `/data/crm.env` (`node deploy/gen-app-keys.mjs`) and backed up (`backup-secrets.sh`).
+- **Settings left off:** billing (no platform Razorpay keys) and hosted databases (`HOSTED_DB_ENABLED` not set).
+- **Steps taken:** backup → migrations 009–013 dry-run on a restored copy → migrated live → recreated api/worker/web with the same env plus the core keys → reloaded Caddy.
+- **Checked:**
+  - Data unchanged: 3 workspaces, 3 users, 2 customers, 3 products, 2 orders.
+  - The 3 existing workspaces kept their apps.
+  - `PUBLIC` CONNECT revoked on `crm` and `postgres`.
+  - The internal API gives 404 from outside.
+  - A test signup (`Deploy Check (test)`, deploy-check@example.com) went: empty workspace → App Store → Orders with its dependencies → customer, product, price quote, confirmed order → Billing page → events on the bus.
+- **Rollback:** the images `crm-api:before-20261128` / `crm-web:before-20261128`, `/data/caddy/Caddyfile.before-20261128`, `/root/crm.env.before-deploy-20261128`, and the backup taken just before (`/data/backups/db/20261128-145411`). Migrations 009–013 only add things; going back to the old images works with them in place.
+
 ## 10. RAM plan
 
 Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 MB, worker 26 MB, web 39 MB, postgres 70 MB, caddy 14 MB; 2.1 GB available. Swap was 0; a 2 GB `/swapfile` was added the same day (`/etc/fstab`, `vm.swappiness=10` in `/etc/sysctl.d/99-crm-swap.conf`).
