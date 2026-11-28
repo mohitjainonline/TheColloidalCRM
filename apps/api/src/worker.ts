@@ -1,0 +1,81 @@
+import PgBoss from 'pg-boss';
+import { createPool, withTenant, withTx } from '@crm/db';
+import { SecretVault, loadConfig } from '@crm/shared';
+import { flushQueued } from './modules/whatsapp/outbound.js';
+import { MetaGraphSender } from './modules/whatsapp/meta.js';
+import { deliverDue, enqueueEvent } from './modules/webhooks/delivery.js';
+import { DataRouter } from './modules/datastore/router.js';
+import { pollOutboxOnce } from './modules/events/outbox.js';
+import { PluginGate } from './modules/plugins/gate.js';
+
+/**
+ * Background worker: same codebase/image as the API.
+ *  - pg-boss (Postgres-backed queue) replaces Redis/RabbitMQ for the single-server setup.
+ *  - Outbox poller moves committed outbox_events into queues (reliable event publishing).
+ *  - Tenant work runs on the RLS-enforced pool via withTenant(job.data.tenantId).
+ */
+const config = loadConfig();
+if (!config.DATABASE_ADMIN_URL || !config.DATABASE_OWNER_URL) throw new Error('DATABASE_ADMIN_URL and DATABASE_OWNER_URL are required for the worker');
+
+const appPool = createPool(config.DATABASE_URL, 5);
+const adminPool = createPool(config.DATABASE_ADMIN_URL, 3); // cross-tenant outbox scan only
+
+const vault = new SecretVault(config.MASTER_KEY);
+const router = new DataRouter({ controlPool: appPool, adminPool, vault });
+const gate = new PluginGate(adminPool); // each tenant's business data: their own database, or the platform database
+
+const boss = new PgBoss(config.DATABASE_OWNER_URL); // pg-boss manages its own `pgboss` schema
+boss.on('error', (e) => console.error('pg-boss error', e.message));
+await boss.start();
+
+const QUEUE_EVENTS = 'domain-events';
+await boss.createQueue(QUEUE_EVENTS);
+
+await boss.work<{ eventId: string; tenantId: string; eventType: string; entityId: string | null; payload: unknown }>(
+  QUEUE_EVENTS,
+  { batchSize: config.WORKER_CONCURRENCY },
+  async (jobs) => {
+    for (const job of jobs) {
+      const { tenantId, eventType, eventId, entityId, payload } = job.data;
+      await withTenant(appPool, tenantId, async (c) => {
+        // fan out to the tenant's webhook endpoints (delivery itself happens in the timer below, with retries)
+        if (await gate.has(tenantId, 'webhooks')) await enqueueEvent(c, tenantId, { id: eventId, type: eventType, entityId, payload });
+        // TODO: other module handlers (workflows, notifications, ...)
+      });
+    }
+  }
+);
+
+let stopping = false;
+async function pollOutbox(): Promise<void> {
+  while (!stopping) {
+    try {
+      const sent = await pollOutboxOnce({ adminPool, pool: router, publish: (e) => boss.send(QUEUE_EVENTS, e, { singletonKey: e.eventId }).then(() => undefined) });
+      if (sent === 0) await new Promise((r) => setTimeout(r, 2000));
+    } catch (e) {
+      console.error('outbox poll failed', (e as Error).message);
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+}
+void pollOutbox();
+
+// retry path for queued WhatsApp messages (the webhook already tries once right after commit)
+const sender = config.META_APP_SECRET ? new MetaGraphSender(config.META_GRAPH_VERSION) : undefined;
+const flushTimer = setInterval(() => { flushQueued({ adminPool, pool: router, vault, sender, gate }).catch((e) => console.error('whatsapp flush failed', (e as Error).message)); }, 5000);
+
+const webhookTimer = setInterval(() => { deliverDue({ adminPool, vault }).catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 5000);
+
+const shutdown = async () => {
+  stopping = true;
+  clearInterval(flushTimer);
+  clearInterval(webhookTimer);
+  await boss.stop({ graceful: true });
+  await router.close();
+  await appPool.end();
+  await adminPool.end();
+  process.exit(0);
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+console.log('worker started');

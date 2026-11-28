@@ -1,0 +1,58 @@
+'use client';
+import { useState } from 'react';
+import Link from 'next/link';
+import { api, errText } from '../../../lib/api';
+import { Modal, PageHead, useToast, useWorkspace, type PluginRow } from '../../ui';
+import { AiPanel, RazorpayPanel, WebhooksPanel, WhatsAppPanel } from '../integrations/panels';
+
+const SETUP: Record<string, (p: { onChange: () => void }) => JSX.Element> = { ai: AiPanel, whatsapp: WhatsAppPanel, payments: RazorpayPanel, webhooks: WebhooksPanel };
+const OPEN: Record<string, string> = { inventory: '/app/inventory', whatsapp: '/app/chats', ai: '/app/assistant', webhooks: '/app/tools' };
+
+export default function Apps() {
+  const toast = useToast(); const { plugins, refresh } = useWorkspace();
+  const [adding, setAdding] = useState<PluginRow | null>(null);
+  const [removing, setRemoving] = useState<PluginRow | null>(null);
+  const [setup, setSetup] = useState<PluginRow | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function toggle(p: PluginRow, install: boolean) {
+    setBusy(true);
+    try {
+      await api(`/v1/plugins/${p.slug}/${install ? 'install' : 'uninstall'}`, { body: {} });
+      await refresh(); setAdding(null); setRemoving(null);
+      if (install && p.setup === 'connect') { toast(`${p.name} added. One more step: connect your account.`); setSetup({ ...p, installed: true }); }
+      else toast(install ? `${p.name} added` : `${p.name} turned off. Your data is kept.`);
+    } catch (x) { toast(errText(x), true); } finally { setBusy(false); }
+  }
+  const Panel = setup ? SETUP[setup.slug] : undefined;
+
+  return (<>
+    <PageHead title="Apps" sub="Your CRM starts simple. Add only the apps your business needs; remove them any time without losing data." />
+    <div className="grid">
+      {plugins.map((p) => (
+        <div key={p.slug} className="card app">
+          <div className="head"><span className="emoji">{p.icon}</span><div><b>{p.name}</b><div className="muted" style={{ fontSize: '.9rem' }}>{p.tagline}</div></div></div>
+          <ul>{p.adds.map((a) => <li key={a}>{a}</li>)}</ul>
+          <div className="foot">
+            {!p.installed ? <button className="primary" onClick={() => setAdding(p)}>Add app</button> : <>
+              <span className={`badge ${p.needsSetup ? 'warn' : 'ok'}`}>{p.needsSetup ? 'Needs setup' : 'On'}</span>
+              {p.needsSetup && <button className="primary small" onClick={() => setSetup(p)}>Finish setup</button>}
+              {!p.needsSetup && OPEN[p.slug] && <Link href={OPEN[p.slug]!} className="ghost small" style={{ textDecoration: 'none', padding: '6px 12px', borderRadius: 9, border: '1px solid var(--line)' }}>Open</Link>}
+              {SETUP[p.slug] && !p.needsSetup && <button className="ghost small" onClick={() => setSetup(p)}>Settings</button>}
+              <button className="ghost small right" onClick={() => setRemoving(p)}>Turn off</button></>}
+          </div>
+        </div>))}
+    </div>
+
+    {adding && <Modal title={`Add ${adding.name}`} onClose={() => setAdding(null)} footer={<><button className="ghost" onClick={() => setAdding(null)}>Not now</button><button className="primary" disabled={busy} onClick={() => toggle(adding, true)}>{busy ? 'Adding…' : 'Add app'}</button></>}>
+      <p style={{ marginTop: 0 }}>{adding.description}</p>
+      <b>What you will get</b><ul>{adding.adds.map((a) => <li key={a}>{a}</li>)}</ul>
+      {adding.setup === 'connect' && <div className="notice">Next you will connect <b>your own account</b> for this. We never use a shared one, so you stay in control and the cost is billed to you by that provider.</div>}
+    </Modal>}
+    {removing && <Modal title={`Turn off ${removing.name}?`} onClose={() => setRemoving(null)} footer={<><button className="ghost" onClick={() => setRemoving(null)}>Keep it</button><button className="danger" disabled={busy} onClick={() => toggle(removing, false)}>{busy ? 'Turning off…' : 'Turn off'}</button></>}>
+      <p style={{ marginTop: 0 }}>It will disappear from your menu and stop working.</p>
+      <p><b>Nothing is deleted.</b> Your data and connections stay saved, and everything comes back when you add the app again.</p>
+    </Modal>}
+    {setup && Panel && <Modal title={`${setup.name} setup`} wide onClose={() => { setSetup(null); void refresh(); }}><Panel onChange={refresh} /></Modal>}
+  </>);
+}

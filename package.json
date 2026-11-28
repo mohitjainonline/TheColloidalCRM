@@ -1,0 +1,20 @@
+{
+  "name": "unified-business-crm",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build:libs": "tsc -b packages/shared packages/db packages/ports",
+    "build": "npm run build:libs && npm run build -w @crm/api && npm run build -w @crm/web",
+    "typecheck": "tsc -b packages/shared packages/db packages/ports apps/api",
+    "test": "npm run build:libs && node --test packages/shared/dist/vault.test.js",
+    "migrate": "node apps/api/dist/migrate.js",
+    "dev:api": "npm run build:libs && npm run dev -w @crm/api",
+    "dev:web": "npm run dev -w @crm/web"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.6.3"
+  }
+}

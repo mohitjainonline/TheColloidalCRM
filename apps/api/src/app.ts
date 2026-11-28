@@ -1,0 +1,147 @@
+import { randomUUID } from 'node:crypto';
+import Fastify, { type FastifyInstance } from 'fastify';
+import helmet from '@fastify/helmet';
+import jwt from '@fastify/jwt';
+import rateLimit from '@fastify/rate-limit';
+import { z } from 'zod';
+import type { Pool } from '@crm/db';
+import { AppError, SecretVault, type Config } from '@crm/shared';
+import { IdentityService } from './modules/identity/service.js';
+import { identityRoutes } from './modules/identity/routes.js';
+import { crmRoutes } from './modules/crm/routes.js';
+import { catalogRoutes } from './modules/catalog/routes.js';
+import { pricingRoutes } from './modules/pricing/routes.js';
+import { inventoryRoutes } from './modules/inventory/routes.js';
+import { orderRoutes } from './modules/orders/routes.js';
+import { billingRoutes } from './modules/billing/routes.js';
+import { connectionRoutes } from './modules/integrations/routes.js';
+import { whatsappRoutes } from './modules/whatsapp/routes.js';
+import { MetaGraphSender, type WhatsAppSender } from './modules/whatsapp/meta.js';
+import { paymentLinkRoutes } from './modules/billing/paymentLinks.js';
+import { razorpayAdapter, RazorpayHttpApi, type RazorpayApi } from './modules/integrations/razorpay.js';
+import { AiGateway } from './modules/ai/gateway.js';
+import { aiRoutes, assistantRoutes } from './modules/ai/routes.js';
+import { webhookRoutes } from './modules/webhooks/routes.js';
+import { dataStoreRoutes } from './modules/datastore/routes.js';
+import { DataRouter } from './modules/datastore/router.js';
+import { PluginGate } from './modules/plugins/gate.js';
+import { parseDefaultPlugins } from './modules/plugins/catalog.js';
+import { workspaceRoutes } from './modules/plugins/routes.js';
+import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
+import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
+import type { FetchLike } from './modules/ai/types.js';
+import { createStorage, type StoragePort } from '@crm/ports';
+import { gatewayWebhookRoutes, type GatewayRegistry } from './modules/integrations/gateway.js';
+import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
+
+/** Claims inside the access token. tenantId is the ONLY source of tenant context. */
+export interface AuthClaims {
+  sub: string;           // user id
+  tid: string;           // tenant id
+  perms: string[];       // permissions resolved at login from the role
+}
+
+declare module '@fastify/jwt' {
+  interface FastifyJWT {
+    payload: AuthClaims;
+    user: AuthClaims;
+  }
+}
+
+export interface Deps {
+  config: Config;
+  pool: Pool;            // crm_app pool (RLS enforced) – all tenant data
+  adminPool: Pool;       // crm_admin pool – ONLY for identity/platform operations (login, signup)
+  otpSender?: OtpSender;
+  whatsappSender?: WhatsAppSender; // default: Meta Graph API when META_APP_SECRET is configured
+  aiFetch?: FetchLike;          // HTTP client for AI providers (tests inject a fake)
+  aiSleep?: (ms: number) => Promise<void>;
+  dataStoreHooks?: DataStoreHooks; // tests only
+  webhookLookup?: (host: string) => Promise<string[]>; // tests only: replaces real DNS when validating webhook URLs
+  razorpay?: RazorpayApi;       // outbound Razorpay API client (default: real HTTP client)
+  storage?: StoragePort;        // file storage (default: from STORAGE_DRIVER config)
+  gateways?: GatewayRegistry;   // payment gateway adapters (none registered by default)
+}
+
+export async function buildApp({ config, pool, adminPool, otpSender, gateways, whatsappSender, razorpay, storage, aiFetch, aiSleep, webhookLookup, dataStoreHooks }: Deps): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
+    genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
+    bodyLimit: 1_048_576
+  });
+
+  await app.register(helmet);
+  await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  await app.register(jwt, { secret: config.JWT_SECRET });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof AppError) return reply.status(err.status).send({ error: { code: err.code, message: err.message, correlationId: req.id } });
+    if (err instanceof z.ZodError) return reply.status(400).send({ error: { code: 'validation_error', issues: err.issues, correlationId: req.id } });
+    const pgCode = (err as { code?: string }).code;
+    const pgStatus: Record<string, [number, string, string]> = {
+      '23505': [409, 'conflict', 'A record with these values already exists'],
+      '23503': [400, 'invalid_reference', 'Referenced record does not exist'],
+      '23514': [400, 'constraint_violation', 'Value violates a rule'],
+      '22P02': [400, 'invalid_input', 'Invalid input format'],
+      '22003': [400, 'out_of_range', 'Value out of range']
+    };
+    // a customer database dropping the connection mid-request must read as "your database is unreachable", not as a platform bug
+    if (pgCode && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', '57P01', '57P03', '08006', '08001', '08003'].includes(pgCode) || /Connection terminated|timeout exceeded when trying to connect/i.test((err as Error).message ?? '')) {
+      return reply.status(503).send({ error: { code: 'datastore_unavailable', message: 'Your database is not reachable right now. Check that it is running and that our server IP is allowed, then try again.', correlationId: req.id } });
+    }
+    if (pgCode && pgStatus[pgCode]) { const [st, code, message] = pgStatus[pgCode]!; return reply.status(st).send({ error: { code, message, correlationId: req.id } }); }
+    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    if (status >= 500) req.log.error(err);
+    // never leak internals / secrets in error responses
+    return reply.status(status).send({ error: { code: status >= 500 ? 'internal_error' : 'error', message: status >= 500 ? 'Internal error' : (err as Error).message, correlationId: req.id } });
+  });
+
+  // ---- health (no auth, no tenant data)
+  app.get('/health', async () => ({ status: 'ok' }));
+  app.get('/health/db', async () => {
+    await pool.query('SELECT 1');
+    return { status: 'ok' };
+  });
+
+  // ---- identity (signup / login / refresh / me)
+  const identity = new IdentityService(
+    adminPool,
+    (claims) => app.jwt.sign(claims, { expiresIn: '15m' }),
+    otpSender ?? new ConsoleOtpSender(),
+    config.JWT_SECRET,
+    parseDefaultPlugins(config.DEFAULT_PLUGINS)
+  );
+  await identityRoutes(app, identity, config.AUTH_RATE_LIMIT_MAX);
+
+  // ---- v1 API (tenant data: always via withTenant / RLS pool)
+  const vault = new SecretVault(config.MASTER_KEY);
+  // BYODB: business data goes to each tenant's own database (router), platform data (users, connections, billing) stays in `pool`.
+  const router = new DataRouter({ controlPool: pool, adminPool, vault, hooks: dataStoreHooks });
+  app.addHook('onClose', async () => { await router.close(); });
+  // apps (plugins): routes of an app that a workspace has not added answer 403; the gate must be registered before those routes
+  const gate = new PluginGate(adminPool);
+  gate.register(app);
+  await crmRoutes(app, router, pool);
+  await catalogRoutes(app, router);
+  await pricingRoutes(app, router);
+  await inventoryRoutes(app, router);
+  await orderRoutes(app, router);
+  await billingRoutes(app, router, storage ?? createStorage(config));
+  await paymentLinkRoutes(app, { pool: router, control: pool, vault, razorpay: razorpay ?? new RazorpayHttpApi() });
+  await connectionRoutes(app, pool, vault, gate);
+  await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks });
+  await integrationCatalogRoutes(app, pool);
+  await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks });
+  await webhookRoutes(app, { pool, vault, lookup: webhookLookup });
+  const aiGateway = new AiGateway({ pool, vault, fetchImpl: aiFetch, sleep: aiSleep });
+  await aiRoutes(app, { pool, data: router, gateway: aiGateway });
+  await assistantRoutes(app, { pool: router, gateway: aiGateway });
+  await whatsappRoutes(app, {
+    pool, data: router, adminPool, vault,
+    sender: whatsappSender ?? (config.META_APP_SECRET ? new MetaGraphSender(config.META_GRAPH_VERSION) : undefined),
+    appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN, gate
+  });
+  await gatewayWebhookRoutes(app, { pool: router, adminPool, vault, gate, gateways: gateways ?? { razorpay: razorpayAdapter } });
+
+  return app;
+}

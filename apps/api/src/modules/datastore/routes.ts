@@ -1,0 +1,132 @@
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { withTenant, type Pool } from '@crm/db';
+import { AppError, SecretVault, badRequest, notFound } from '@crm/shared';
+import { requirePerm } from '../identity/guards.js';
+import { audit } from '../common/helpers.js';
+import type { ClientConfig } from 'pg';
+import { connectionConfig, testPostgres, type StoreInput, type TestHooks, type TestResult } from './postgres.js';
+import { provisionStore, type TenantProfile } from './provision.js';
+import { latestSchemaVersion, type DataRouter } from './router.js';
+
+const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
+const SUPPORTED = ['postgres'] as const; // mysql, mssql, mongo, sheets follow (see docs/byodb-design.md)
+
+const body = z.object({
+  engine: z.string(),
+  host: z.string().trim().min(1).max(255),
+  port: z.coerce.number().int().min(1).max(65535).default(5432),
+  database: z.string().trim().regex(/^[A-Za-z0-9_.$-]{1,63}$/, 'Database name: letters, digits, _ . $ - only'),
+  user: z.string().min(1).max(63),
+  password: z.string().min(1).max(500),
+  tlsMode: z.enum(['verify', 'require']).default('verify')
+}).strict();
+
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; egressIp?: string; hooks?: TestHooks }): Promise<void> {
+  const guard = requirePerm('integration.manage');
+  // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
+  const recent = new Map<string, number[]>();
+  const limited = (tid: string) => {
+    const now = Date.now(); const list = (recent.get(tid) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (list.length >= (d.hooks?.rateLimit ?? 10)) { recent.set(tid, list); return true; }
+    list.push(now); recent.set(tid, list); return false;
+  };
+  const profileOf = (tid: string) => withTenant(d.pool, tid, async (c) => (await c.query<TenantProfile>(
+    `SELECT id, legal_name, display_name, state, address, timezone, currency, gstin, tax_details, settings FROM tenants WHERE id=$1`, [tid])).rows[0]!);
+  const configFor = async (b: StoreInput): Promise<ClientConfig> => {
+    const cfg = await connectionConfig(b, d.hooks);
+    if (typeof cfg === 'string') throw new AppError(422, 'datastore_invalid_host', 'That host is not allowed.');
+    return cfg;
+  };
+  const parse = (raw: unknown): StoreInput & { engine: 'postgres' } => {
+    const b = body.parse(raw);
+    if (!(SUPPORTED as readonly string[]).includes(b.engine)) throw badRequest(`Engine '${b.engine}' is not available yet. Available: ${SUPPORTED.join(', ')}`);
+    return { ...b, engine: 'postgres' };
+  };
+
+  app.get('/v1/data-store', { preHandler: guard }, async (req) => ({
+    egressIp: d.egressIp ?? null,
+    supportedEngines: SUPPORTED,
+    latestSchemaVersion: await latestSchemaVersion(),
+    store: await withTenant(d.pool, req.user.tid, async (c) => (await c.query(`SELECT ${PUBLIC} FROM data_stores WHERE status <> 'disconnected'`)).rows[0] ?? null)
+  }));
+
+  app.post('/v1/data-store/test', { preHandler: guard }, async (req) => {
+    const b = parse(req.body);
+    if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
+    return testPostgres(b, d.hooks);
+  });
+
+  app.post('/v1/data-store', { preHandler: guard }, async (req, reply) => {
+    const b = parse(req.body);
+    if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
+    const t: TestResult = await testPostgres(b, d.hooks);
+    if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
+    if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', 'This database user needs permission to create tables in the public schema.');
+    const id = randomUUID();
+    const { schemaVersion } = await provisionStore(await configFor(b), await profileOf(req.user.tid)); // installs/updates the schema in THEIR database
+    const row = await withTenant(d.pool, req.user.tid, async (c) => {
+      if ((await c.query(`SELECT 1 FROM data_stores WHERE status <> 'disconnected'`)).rowCount) throw new AppError(409, 'datastore_exists', 'A database is already connected. Disconnect it first.');
+      const { data, keyVersion } = d.vault.encrypt(JSON.stringify({ user: b.user, password: b.password }), `${req.user.tid}:${id}`);
+      const r = (await c.query(
+        `INSERT INTO data_stores (id, tenant_id, engine, host, port, database_name, tls_mode, secret_enc, key_version, server_version, schema_version, last_checked_at, created_by)
+         VALUES ($1,$2,'postgres',$3,$4,$5,$6,$7,$8,$9,$10,now(),$11) RETURNING ${PUBLIC}`,
+        [id, req.user.tid, b.host, b.port, b.database, b.tlsMode, data, keyVersion, t.serverVersion, schemaVersion, req.user.sub])).rows[0];
+      await audit(c, req.user.tid, req.user.sub, 'datastore.connect', 'data_store', id, { engine: 'postgres', host: b.host, port: b.port, database: b.database }); // never the credentials
+      return r;
+    });
+    d.router.evict(req.user.tid);
+    return reply.status(201).send({ ...row, canCreateTables: t.canCreateTables, latencyMs: t.latencyMs });
+  });
+
+  // health check with the stored credentials
+  app.post('/v1/data-store/check', { preHandler: guard }, async (req) => {
+    if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
+    const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
+      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
+    if (!cur) throw notFound('No database is connected');
+    const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
+    const t = await testPostgres({ host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred }, d.hooks);
+    await withTenant(d.pool, req.user.tid, (c) => c.query(
+      `UPDATE data_stores SET status=$2, last_checked_at=now(), last_error=$3, server_version=COALESCE($4, server_version) WHERE id=$1`,
+      [cur.id, t.ok ? 'connected' : 'error', t.ok ? null : t.category, t.ok ? t.serverVersion : null]));
+    return t;
+  });
+
+  // the business profile (company name, GSTIN, state, currency, timezone, policies) is mirrored into the customer's database; re-copy it after a change
+  app.post('/v1/data-store/sync-profile', { preHandler: guard }, async (req) => {
+    const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
+      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
+    if (!cur) throw notFound('No database is connected');
+    const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
+    await provisionStore(await configFor({ host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred }), await profileOf(req.user.tid));
+    return { synced: true };
+  });
+
+  // apply data-plane migrations shipped with a newer release to the customer's database
+  app.post('/v1/data-store/upgrade', { preHandler: guard }, async (req) => {
+    if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many requests; try again in a few minutes');
+    const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
+      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
+    if (!cur) throw notFound('No database is connected');
+    const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
+    const { schemaVersion } = await provisionStore(await configFor({ host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred }), await profileOf(req.user.tid));
+    await withTenant(d.pool, req.user.tid, async (c) => {
+      await c.query('UPDATE data_stores SET schema_version=$2, status=\'connected\', last_error=NULL, last_checked_at=now() WHERE id=$1', [cur.id, schemaVersion]);
+      await audit(c, req.user.tid, req.user.sub, 'datastore.upgrade', 'data_store', cur.id, { schemaVersion });
+    });
+    d.router.evict(req.user.tid);
+    return { schemaVersion, latest: await latestSchemaVersion() };
+  });
+
+  app.delete('/v1/data-store', { preHandler: guard }, async (req, reply) => {
+    await withTenant(d.pool, req.user.tid, async (c) => {
+      const r = await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE status <> 'disconnected' RETURNING id`);
+      if (!r.rowCount) throw notFound('No database is connected');
+      await audit(c, req.user.tid, req.user.sub, 'datastore.disconnect', 'data_store', r.rows[0].id);
+    });
+    d.router.evict(req.user.tid);
+    return reply.status(204).send();
+  });
+}

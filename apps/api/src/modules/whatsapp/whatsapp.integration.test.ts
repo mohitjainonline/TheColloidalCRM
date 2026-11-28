@@ -1,0 +1,389 @@
+// Integration tests: Meta webhook security, tenant routing, customer identification, order bot, consent, delivery status, inbox.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
+import { createPool, type Pool } from '@crm/db';
+import { loadConfig } from '@crm/shared';
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from '../../app.js';
+import { hashPassword } from '../identity/password.js';
+import { PermanentSendError, TransientSendError, parseMetaWebhook, verifyMetaSignature, type WhatsAppSender } from './meta.js';
+import { flushQueued } from './outbound.js';
+import { SecretVault } from '@crm/shared';
+
+const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL && !!process.env.META_APP_SECRET;
+const skip = enabled ? false : 'no database / META_APP_SECRET configured';
+const run = Date.now().toString(36);
+const PW = 'correct-horse-battery';
+const APP_SECRET = process.env.META_APP_SECRET ?? 'x';
+const VERIFY = process.env.META_WEBHOOK_VERIFY_TOKEN ?? 'x';
+
+class FakeSender implements WhatsAppSender {
+  sent: { to: string; body: string; token: string; phoneNumberId: string }[] = [];
+  mode: 'ok' | 'transient' | 'permanent' = 'ok';
+  async sendText(a: { accessToken: string; phoneNumberId: string; to: string; body: string }) {
+    if (this.mode === 'transient') throw new TransientSendError('temporary');
+    if (this.mode === 'permanent') throw new PermanentSendError('invalid recipient');
+    this.sent.push({ to: a.to, body: a.body, token: a.accessToken, phoneNumberId: a.phoneNumberId });
+    return { messageId: `wamid.out.${randomUUID()}` };
+  }
+}
+const sender = new FakeSender();
+let app: FastifyInstance;
+let admin: Pool;
+let config: ReturnType<typeof loadConfig>;
+
+before(async () => {
+  if (!enabled) return;
+  config = loadConfig();
+  admin = createPool(config.DATABASE_ADMIN_URL!, 4);
+  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, whatsappSender: sender });
+});
+after(async () => { if (app) await app.close(); if (admin) await admin.end(); });
+
+type Auth = { accessToken: string; tenantId: string };
+const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, tok: string, payload?: unknown, headers: Record<string, string> = {}) =>
+  app.inject({ method, url, payload: payload as object, headers: { authorization: `Bearer ${tok}`, ...headers } });
+const digits = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 10)).join('').replace(/^0/, '7');
+
+async function newTenant(name: string): Promise<Auth> {
+  const r = await app.inject({ method: 'POST', url: '/v1/auth/signup', payload: { email: `${name}-${run}@t.example`, password: PW, fullName: name, businessName: `${name} Co ${run}` } });
+  assert.equal(r.statusCode, 201, r.body);
+  return r.json();
+}
+async function userWithRole(tenantId: string, role: string, name: string) {
+  const email = `${name}-${run}@t.example`;
+  const u = (await admin.query('INSERT INTO users (email, password_hash, full_name) VALUES ($1,$2,$3) RETURNING id', [email, await hashPassword(PW), name])).rows[0];
+  await admin.query('INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,(SELECT id FROM roles WHERE tenant_id=$1 AND name=$3))', [tenantId, u.id, role]);
+  const l = await app.inject({ method: 'POST', url: '/v1/auth/login', payload: { email, password: PW } });
+  return { token: l.json().accessToken as string, userId: u.id as string };
+}
+
+const payload = (phoneNumberId: string, from: string, text: string | null, id = `wamid.in.${randomUUID()}`, type = 'text') => ({
+  object: 'whatsapp_business_account',
+  entry: [{ id: 'WABA', changes: [{ field: 'messages', value: {
+    messaging_product: 'whatsapp', metadata: { display_phone_number: '15550001111', phone_number_id: phoneNumberId },
+    contacts: [{ profile: { name: 'Test User' }, wa_id: from }],
+    messages: [{ from, id, timestamp: '1', type, ...(text !== null ? { text: { body: text } } : {}) }]
+  } }] }]
+});
+const sign = (raw: string, secret = APP_SECRET) => 'sha256=' + createHmac('sha256', secret).update(raw).digest('hex');
+const hook = (body: unknown, secret = APP_SECRET) => {
+  const raw = JSON.stringify(body);
+  return app.inject({ method: 'POST', url: '/webhooks/whatsapp', payload: raw, headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(raw, secret) } });
+};
+
+/** tenant + connected number + stocked product + registered customer; `say()` simulates the customer messaging in. */
+async function setup(name: string, productExtra: object = {}, customerExtra: object = {}) {
+  const t = await newTenant(name);
+  const phoneNumberId = digits(15);
+  const conn = await call('POST', '/v1/whatsapp/accounts', t.accessToken, { phoneNumberId, wabaId: digits(12), displayPhone: '+15550001111', accessToken: `EAAB-${randomUUID()}` });
+  assert.equal(conn.statusCode, 201, conn.body);
+  const prod = (await call('POST', '/v1/products', t.accessToken, { sku: `SKU${digits(4)}`, name: 'Basmati Rice', basePrice: 100, taxRate: 5, ...productExtra })).json();
+  await call('POST', '/v1/inventory/adjust', t.accessToken, { productId: prod.id, qty: 100, type: 'opening', reason: 'opening stock' });
+  const from = '91' + digits(10);
+  const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: `Shop ${name}`, whatsappNumber: `+${from}`, ...customerExtra })).json();
+  assert.ok(cust.id, JSON.stringify(cust));
+  const say = async (text: string, o: { from?: string; id?: string } = {}) => {
+    const before = sender.sent.length;
+    const r = await hook(payload(phoneNumberId, o.from ?? from, text, o.id));
+    assert.equal(r.statusCode, 200, r.body);
+    return { res: r.json() as { results: string[] }, replies: sender.sent.slice(before).filter((m) => m.to === (o.from ?? from)).map((m) => m.body) };
+  };
+  return { t, phoneNumberId, prod, cust, from, say, conn: conn.json() };
+}
+const orders = async (t: Auth) => (await call('GET', '/v1/orders', t.accessToken)).json().data as { id: string; source: string; status: string; customer_id: string }[];
+
+// ------------------------------------------------------------------ pure adapter bits
+test('adapter: signature verification and tolerant parsing', { skip }, () => {
+  const raw = '{"a":1}';
+  assert.equal(verifyMetaSignature(raw, sign(raw), APP_SECRET), true);
+  assert.equal(verifyMetaSignature(raw, sign(raw, 'other-secret'), APP_SECRET), false);
+  assert.equal(verifyMetaSignature(raw, undefined, APP_SECRET), false);
+  assert.equal(verifyMetaSignature(raw, 'sha256=short', APP_SECRET), false);
+  assert.equal(verifyMetaSignature(raw + ' ', sign(raw), APP_SECRET), false);
+  assert.deepEqual(parseMetaWebhook({ object: 'page' }), { messages: [], statuses: [] });
+  assert.deepEqual(parseMetaWebhook(null), { messages: [], statuses: [] });
+  const p = parseMetaWebhook(payload('123', '9199', 'hi', 'wamid.1'));
+  assert.deepEqual([p.messages[0]!.id, p.messages[0]!.from, p.messages[0]!.text, p.messages[0]!.profileName], ['wamid.1', '9199', 'hi', 'Test User']);
+});
+
+// ------------------------------------------------------------------ webhook security
+test('webhook handshake and signature: wrong token/signature are refused and store nothing', { skip }, async () => {
+  const ok = await app.inject({ method: 'GET', url: `/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=${VERIFY}&hub.challenge=12345` });
+  assert.deepEqual([ok.statusCode, ok.body], [200, '12345']);
+  assert.equal((await app.inject({ method: 'GET', url: '/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong-token&hub.challenge=1' })).statusCode, 403);
+  assert.equal((await app.inject({ method: 'GET', url: '/webhooks/whatsapp' })).statusCode, 403);
+
+  const s = await setup('wh1');
+  const body = payload(s.phoneNumberId, s.from, 'hi');
+  assert.equal((await hook(body, 'wrong-secret')).statusCode, 401);
+  const raw = JSON.stringify(body);
+  assert.equal((await app.inject({ method: 'POST', url: '/webhooks/whatsapp', payload: raw, headers: { 'content-type': 'application/json' } })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'POST', url: '/webhooks/whatsapp', payload: raw.replace('hi', 'hacked'), headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(raw) } })).statusCode, 401);
+  const n = (await admin.query('SELECT count(*)::int AS n FROM conversations WHERE tenant_id=$1', [s.t.tenantId])).rows[0].n;
+  assert.equal(n, 0);
+});
+
+test('unknown business number is ignored (nothing created, nothing sent)', { skip }, async () => {
+  const before = sender.sent.length;
+  const r = await hook(payload(digits(15), '919999999999', 'hi'));
+  assert.equal(r.statusCode, 200);
+  assert.deepEqual(r.json().results, ['ignored_unknown_number']);
+  assert.equal(sender.sent.length, before);
+});
+
+// ------------------------------------------------------------------ identification + replies
+test('known customer: menu reply is sent with the tenant token to the right number; conversation, consent and logs are stored', { skip }, async () => {
+  const s = await setup('wa1');
+  const { res, replies } = await s.say('hi');
+  assert.deepEqual(res.results, ['handled']);
+  assert.match(replies[0]!, /Shop wa1/);
+  const sent = sender.sent.at(-1)!;
+  assert.deepEqual([sent.to, sent.phoneNumberId], [s.from, s.phoneNumberId]);
+  assert.match(sent.token, /^EAAB-/);
+
+  const conv = (await admin.query('SELECT id, customer_id, window_expires_at > now() AS open FROM conversations WHERE tenant_id=$1', [s.t.tenantId])).rows;
+  assert.deepEqual([conv.length, conv[0].customer_id, conv[0].open], [1, s.cust.id, true]);
+  const msgs = (await admin.query('SELECT direction, status FROM messages WHERE conversation_id=$1 ORDER BY created_at, id', [conv[0].id])).rows;
+  assert.deepEqual(msgs.map((m) => [m.direction, m.status]), [['in', 'delivered'], ['out', 'sent']]);
+  const consent = (await admin.query(`SELECT status, source FROM consents WHERE customer_id=$1`, [s.cust.id])).rows;
+  assert.deepEqual(consent, [{ status: 'opted_in', source: 'inbound_message' }]);
+});
+
+test('unknown sender: polite reply, NO customer created, team is notified via outbox, nothing about pricing is revealed', { skip }, async () => {
+  const s = await setup('wa2');
+  const stranger = '91' + digits(10);
+  const { res, replies } = await s.say('price rice', { from: stranger });
+  assert.deepEqual(res.results, ['unknown_contact']);
+  assert.match(replies[0]!, /not registered/);
+  assert.ok(!replies[0]!.includes('100'));
+  const custs = (await call('GET', '/v1/customers', s.t.accessToken)).json().data;
+  assert.equal(custs.length, 1);
+  const ev = (await admin.query(`SELECT payload FROM outbox_events WHERE tenant_id=$1 AND event_type='whatsapp.unknown_contact'`, [s.t.tenantId])).rows;
+  assert.equal(ev.length, 1);
+});
+
+// ------------------------------------------------------------------ pricing privacy
+test('PRICE PRIVACY: each customer sees only their own price; other customers/tenants never leak into replies', { skip }, async () => {
+  const s = await setup('wa3');
+  // second customer in the same tenant with a secret negotiated price
+  const from2 = '91' + digits(10);
+  const c2 = (await call('POST', '/v1/customers', s.t.accessToken, { businessName: 'VIP Shop', whatsappNumber: `+${from2}` })).json();
+  await call('POST', '/v1/customer-prices', s.t.accessToken, { customerId: c2.id, productId: s.prod.id, price: 61.37 });
+  // third customer excluded from the product
+  const from3 = '91' + digits(10);
+  const c3 = (await call('POST', '/v1/customers', s.t.accessToken, { businessName: 'Blocked Shop', whatsappNumber: `+${from3}` })).json();
+  await call('POST', '/v1/customer-prices', s.t.accessToken, { customerId: c3.id, productId: s.prod.id, isExcluded: true });
+  // another tenant with its own price for the same SKU name
+  const other = await setup('wa3x', { basePrice: 77.77 });
+
+  const mine = (await s.say('price basmati')).replies[0]!;
+  const vip = (await s.say('price basmati', { from: from2 })).replies[0]!;
+  const blocked = (await s.say('price basmati', { from: from3 })).replies[0]!;
+  assert.match(mine, /₹100\.00/);
+  assert.match(vip, /₹61\.37/);
+  assert.ok(!mine.includes('61.37') && !mine.includes('77.77'));
+  assert.ok(!vip.includes('100.00') && !vip.includes('77.77'));
+  assert.match(blocked, /No products found/);                      // excluded products aren't even listed
+  assert.match((await s.say(`add ${s.prod.sku} 2`, { from: from3 })).replies[0]!, /not available for this customer/);
+  assert.ok(!(await other.say('price basmati')).replies[0]!.includes('100.00'));
+});
+
+// ------------------------------------------------------------------ ordering
+test('ORDER FLOW: add → cart → confirm creates a server-priced WhatsApp order for the verified customer', { skip }, async () => {
+  const s = await setup('wa4', { minOrderQty: 5 });
+  assert.match((await s.say(`add ${s.prod.sku} 2`)).replies[0]!, /Minimum order quantity/);
+  assert.match((await s.say(`add ${s.prod.sku} 5`)).replies[0]!, /Added 5/);
+  assert.match((await s.say(`add ${s.prod.sku} 5`)).replies[0]!, /Added 5/); // merges to 10
+  const cart = (await s.say('cart')).replies[0]!;
+  assert.match(cart, /10 × ₹100\.00 = ₹1050\.00/);                       // 1000 + 5% GST, priced by the server
+
+  const wamid = `wamid.in.${randomUUID()}`;
+  const done = await s.say('confirm', { id: wamid });
+  assert.deepEqual(done.res.results, ['order_created']);
+  assert.match(done.replies[0]!, /Order ORD-\d{5} received/);
+  const list = await orders(s.t);
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0]!.source, list[0]!.status, list[0]!.customer_id], ['whatsapp', 'confirmed', s.cust.id]);
+  const o = (await call('GET', `/v1/orders/${list[0]!.id}`, s.t.accessToken)).json();
+  assert.deepEqual([o.total, o.external_ref, o.created_by, o.lines[0].unit_price], ['1050.00', wamid, null, '100.00']);
+  assert.equal((await call('GET', `/v1/products/${s.prod.id}`, s.t.accessToken)).json().reserved, '10.000');
+
+  assert.match((await s.say('cart')).replies[0]!, /empty/);               // cart cleared
+  assert.match((await s.say('confirm')).replies[0]!, /empty/);
+  assert.match((await s.say('status')).replies[0]!, /confirmed – ₹1050\.00/);
+});
+
+test('IDEMPOTENCY: a re-delivered or parallel-duplicated "confirm" webhook can never create two orders', { skip }, async () => {
+  const s = await setup('wa5');
+  await s.say(`add ${s.prod.sku} 3`);
+  const wamid = `wamid.in.${randomUUID()}`;
+  const body = payload(s.phoneNumberId, s.from, 'confirm', wamid);
+  const rs = await Promise.all([1, 2, 3, 4, 5].map(() => hook(body)));
+  assert.ok(rs.every((r) => r.statusCode === 200));
+  const results = rs.flatMap((r) => r.json().results as string[]).sort();
+  assert.equal(results.filter((x) => x === 'order_created').length, 1);
+  assert.equal((await orders(s.t)).length, 1);
+  assert.equal((await call('GET', `/v1/products/${s.prod.id}`, s.t.accessToken)).json().reserved, '3.000');
+  assert.deepEqual((await hook(body)).json().results, ['duplicate']);
+  const inbound = (await admin.query(`SELECT count(*)::int AS n FROM messages WHERE tenant_id=$1 AND provider_message_id=$2`, [s.t.tenantId, wamid])).rows[0].n;
+  assert.equal(inbound, 1);
+});
+
+test('refused orders are explained, leave no trace, and do not break the conversation log', { skip }, async () => {
+  const s = await setup('wa6');
+  await s.say(`add ${s.prod.sku} 500`);
+  const r = await s.say('confirm');
+  assert.match(r.replies[0]!, /Insufficient stock/);
+  assert.equal((await orders(s.t)).length, 0);
+  assert.equal((await call('GET', `/v1/products/${s.prod.id}`, s.t.accessToken)).json().reserved, '0.000');
+  assert.equal((await s.say('cart')).replies[0]!.includes('500'), true); // cart kept so the customer can adjust
+  const logged = (await admin.query(`SELECT count(*)::int AS n FROM messages WHERE tenant_id=$1 AND direction='in'`, [s.t.tenantId])).rows[0].n;
+  assert.equal(logged, 3);
+
+  // credit block: generic message (no internal numbers), no order
+  const c = await setup('wa6b', {}, { creditLimit: 10, creditPolicy: 'block' });
+  await c.say(`add ${c.prod.sku} 1`);
+  const blocked = (await c.say('confirm')).replies[0]!;
+  assert.match(blocked, /Our team will contact you/);
+  assert.ok(!/credit|limit|10/.test(blocked));
+  assert.equal((await orders(c.t)).length, 0);
+
+  // approval policy: order goes through but waits
+  const a = await setup('wa6c', {}, { creditLimit: 10, creditPolicy: 'approval' });
+  await a.say(`add ${a.prod.sku} 1`);
+  const pending = (await a.say('confirm')).replies[0]!;
+  assert.match(pending, /waiting for approval/);
+  assert.equal((await orders(a.t))[0]!.status, 'pending_approval');
+});
+
+test('free text, SQL-ish input and unsupported message types are handled safely', { skip }, async () => {
+  const s = await setup('wa7');
+  assert.match((await s.say("price '; DROP TABLE products; --")).replies[0]!, /No products found/);
+  assert.match((await s.say('price %%')).replies[0]!, /No products found/);      // LIKE wildcards are escaped (would match everything otherwise)
+  assert.match((await s.say('price _')).replies[0]!, /Tell me what to look for/);
+  assert.match((await s.say('add')).replies[0]!, /Usage/);
+  assert.match((await s.say(`add ${s.prod.sku} -3`)).replies[0]!, /Usage/);
+  assert.match((await s.say(`add ${s.prod.sku} 1e9`)).replies[0]!, /Usage/);
+  assert.match((await s.say('gibberish words')).replies[0]!, /didn't understand/);
+  const img = await hook(payload(s.phoneNumberId, s.from, null, undefined, 'image'));
+  assert.deepEqual(img.json().results, ['unsupported_type']);
+  assert.equal((await orders(s.t)).length, 0);
+});
+
+// ------------------------------------------------------------------ consent
+test('STOP / START: no messages after opt-out until the customer opts back in', { skip }, async () => {
+  const s = await setup('wa8');
+  await s.say('hi');                       // first contact records the implicit opt-in
+  const stop = await s.say('STOP');
+  assert.deepEqual(stop.res.results, ['opted_out']);
+  assert.match(stop.replies[0]!, /unsubscribed/);                      // the confirmation itself is allowed
+  const silent = await s.say('price rice');
+  assert.deepEqual(silent.res.results, ['ignored_opted_out']);
+  assert.equal(silent.replies.length, 0);
+
+  // a staff message to an opted-out customer is refused at send time
+  const conv = (await admin.query('SELECT id FROM conversations WHERE tenant_id=$1', [s.t.tenantId])).rows[0].id;
+  const staff = await call('POST', `/v1/conversations/${conv}/messages`, s.t.accessToken, { text: 'Offer for you!' });
+  assert.deepEqual([staff.json().status, staff.json().error], ['failed', 'customer_opted_out']);
+
+  const start = await s.say('START');
+  assert.deepEqual(start.res.results, ['opted_in']);
+  assert.match((await s.say('hi')).replies[0]!, /Hello/);
+  const hist = (await admin.query(`SELECT status, source FROM consents WHERE customer_id=$1 ORDER BY recorded_at, id`, [s.cust.id])).rows;
+  assert.deepEqual(hist.map((h) => h.status), ['opted_in', 'opted_out', 'opted_in']);
+});
+
+// ------------------------------------------------------------------ delivery receipts
+test('delivery statuses only move forward; failures are recorded', { skip }, async () => {
+  const s = await setup('wa9');
+  await s.say('hi');
+  const out = (await admin.query(`SELECT id, provider_message_id FROM messages WHERE tenant_id=$1 AND direction='out'`, [s.t.tenantId])).rows[0];
+  const status = (st: string) => hook({ object: 'whatsapp_business_account', entry: [{ changes: [{ value: { metadata: { phone_number_id: s.phoneNumberId }, statuses: [{ id: out.provider_message_id, status: st }] } }] }] });
+  const cur = async () => (await admin.query('SELECT status FROM messages WHERE id=$1', [out.id])).rows[0].status;
+  assert.equal((await status('delivered')).statusCode, 200);
+  assert.equal(await cur(), 'delivered');
+  await status('read');
+  assert.equal(await cur(), 'read');
+  await status('delivered');            // late, out-of-order
+  await status('sent');
+  assert.equal(await cur(), 'read');
+});
+
+// ------------------------------------------------------------------ outbound reliability
+test('send failures: transient errors retry then succeed; permanent errors fail; nothing is sent twice', { skip }, async () => {
+  const s = await setup('wa10');
+  sender.mode = 'transient';
+  try {
+    const r = await s.say('hi');
+    assert.equal(r.replies.length, 0);
+    let m = (await admin.query(`SELECT status, attempts FROM messages WHERE tenant_id=$1 AND direction='out'`, [s.t.tenantId])).rows[0];
+    assert.deepEqual([m.status, m.attempts], ['queued', 1]);
+  } finally { sender.mode = 'ok'; }
+  const vault = new SecretVault(config.MASTER_KEY);
+  const tpool = createPool(config.DATABASE_URL, 2);
+  const before = sender.sent.length;
+  assert.equal(await flushQueued({ adminPool: admin, pool: tpool, vault, sender }), 1); // the worker's retry
+  assert.equal(await flushQueued({ adminPool: admin, pool: tpool, vault, sender }), 0); // already sent: not again
+  assert.equal(sender.sent.length - before, 1);
+
+  sender.mode = 'permanent';
+  try {
+    await s.say('menu');
+    const m = (await admin.query(`SELECT status, error FROM messages WHERE tenant_id=$1 AND direction='out' ORDER BY created_at DESC LIMIT 1`, [s.t.tenantId])).rows[0];
+    assert.deepEqual([m.status, m.error], ['failed', 'invalid recipient']);
+  } finally { sender.mode = 'ok'; }
+
+  // the 24h service window is enforced at send time: free text outside it is refused (templates are not built yet)
+  await admin.query(`UPDATE conversations SET window_expires_at = now() - interval '1 hour' WHERE tenant_id=$1`, [s.t.tenantId]);
+  const conv = (await admin.query('SELECT id FROM conversations WHERE tenant_id=$1', [s.t.tenantId])).rows[0].id;
+  assert.equal((await call('POST', `/v1/conversations/${conv}/messages`, s.t.accessToken, { text: 'late message' })).statusCode, 422);
+});
+
+// ------------------------------------------------------------------ connect / disconnect / isolation
+test('ISOLATION: numbers belong to one tenant; inbox and accounts are private; disconnect stops processing', { skip }, async () => {
+  const a = await setup('wa11a');
+  const b = await newTenant('wa11b');
+  const dup = await call('POST', '/v1/whatsapp/accounts', b.accessToken, { phoneNumberId: a.phoneNumberId, wabaId: digits(12), accessToken: `EAAB-${randomUUID()}` });
+  assert.equal(dup.statusCode, 409);                                    // can't hijack another tenant's number
+  assert.equal((await call('GET', '/v1/whatsapp/accounts', b.accessToken)).json().data.length, 0);
+  assert.equal((await call('DELETE', `/v1/whatsapp/accounts/${(await call('GET', '/v1/whatsapp/accounts', a.t.accessToken)).json().data[0].id}`, b.accessToken)).statusCode, 404);
+
+  await a.say('hi');
+  const convA = (await call('GET', '/v1/conversations', a.t.accessToken)).json().data;
+  assert.equal(convA.length, 1);
+  assert.equal((await call('GET', '/v1/conversations', b.accessToken)).json().data.length, 0);
+  assert.equal((await call('GET', `/v1/conversations/${convA[0].id}/messages`, b.accessToken)).statusCode, 404);
+  assert.equal((await call('POST', `/v1/conversations/${convA[0].id}/messages`, b.accessToken, { text: 'hostile' })).statusCode, 404);
+
+  // token never leaves the vault
+  const listed = JSON.stringify((await call('GET', '/v1/whatsapp/accounts', a.t.accessToken)).json());
+  assert.ok(!listed.includes('EAAB'));
+  const raw = (await admin.query('SELECT secret_enc FROM connections WHERE id=$1', [a.conn.connectionId])).rows[0].secret_enc as Buffer;
+  assert.ok(!raw.includes(Buffer.from('EAAB')));
+
+  // disconnect: inbound is ignored, credentials destroyed
+  const acct = (await call('GET', '/v1/whatsapp/accounts', a.t.accessToken)).json().data[0];
+  assert.equal((await call('DELETE', `/v1/whatsapp/accounts/${acct.id}`, a.t.accessToken)).statusCode, 204);
+  const before = sender.sent.length;
+  assert.deepEqual((await hook(payload(a.phoneNumberId, a.from, 'hi'))).json().results, ['ignored_unknown_number']);
+  assert.equal(sender.sent.length, before);
+  assert.equal((await admin.query('SELECT secret_enc FROM connections WHERE id=$1', [a.conn.connectionId])).rows[0].secret_enc, null);
+});
+
+test('INBOX access: salesperson sees only own customers\' conversations; accounts without comms permission are refused', { skip }, async () => {
+  const s = await setup('wa12');
+  const sp = await userWithRole(s.t.tenantId, 'salesperson', 'sp12');
+  const acc = await userWithRole(s.t.tenantId, 'accounts', 'acc12');
+  await s.say('hi');
+  await s.say('hi', { from: '91' + digits(10) }); // unknown contact conversation
+  assert.equal((await call('GET', '/v1/conversations', s.t.accessToken)).json().data.length, 2);
+  assert.equal((await call('GET', '/v1/conversations', sp.token)).json().data.length, 0); // none assigned to this salesperson
+  await call('PATCH', `/v1/customers/${s.cust.id}`, s.t.accessToken, { assignedUserId: sp.userId });
+  const mine = (await call('GET', '/v1/conversations', sp.token)).json().data;
+  assert.deepEqual(mine.map((c: { customer_id: string }) => c.customer_id), [s.cust.id]);
+  assert.equal((await call('POST', `/v1/conversations/${mine[0].id}/messages`, sp.token, { text: 'Your order is ready' })).statusCode, 202);
+  assert.match(sender.sent.at(-1)!.body, /order is ready/);
+  assert.equal((await call('GET', '/v1/conversations', acc.token)).statusCode, 403);
+});

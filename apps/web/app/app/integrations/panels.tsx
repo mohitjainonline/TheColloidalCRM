@@ -1,0 +1,178 @@
+'use client';
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
+import { api, errText } from '../../../lib/api';
+
+const origin = () => (typeof window === 'undefined' ? '' : window.location.origin);
+function Msg({ err, note }: { err: string; note: string }) { return <>{err && <div className="err">{err}</div>}{note && <div className="ok">{note}</div>}</>; }
+function useAct(reload: () => void) {
+  const [err, setErr] = useState(''); const [note, setNote] = useState('');
+  const act = async (fn: () => Promise<unknown>, ok: string) => { setErr(''); setNote(''); try { await fn(); setNote(ok); reload(); } catch (x) { setErr(errText(x)); } };
+  return { err, note, setErr, setNote, act };
+}
+const copy = (t: string) => { try { navigator.clipboard.writeText(t); } catch { /* http: clipboard may be blocked, user can select the text */ } };
+
+// ---------------------------------------------------------------- AI
+const PROVIDERS = [['openai', 'OpenAI'], ['anthropic', 'Anthropic (Claude)'], ['gemini', 'Google Gemini'], ['azure_openai', 'Azure OpenAI']];
+export function AiPanel({ onChange }: { onChange: () => void }) {
+  const [conns, setConns] = useState<any[]>([]); const [status, setStatus] = useState<any>(null);
+  const [f, setF] = useState({ provider: 'openai', model: '', apiKey: '', endpoint: '', deployment: '', apiVersion: '' });
+  const load = useCallback(() => {
+    api('/v1/connections').then((r) => setConns(r.data.filter((c: any) => c.kind === 'ai' && c.status !== 'disconnected'))).catch(() => {});
+    api('/v1/ai/status').then(setStatus).catch(() => {}); onChange();
+  }, [onChange]);
+  useEffect(() => { load(); }, [load]);
+  const { err, note, setErr, setNote, act } = useAct(load);
+  async function add(e: FormEvent) {
+    e.preventDefault(); setErr(''); setNote('');
+    const config: Record<string, string> = { model: f.model, ...(f.provider === 'azure_openai' ? { endpoint: f.endpoint, deployment: f.deployment, apiVersion: f.apiVersion } : {}) };
+    await act(async () => { await api('/v1/connections', { body: { kind: 'ai', provider: f.provider, secrets: { apiKey: f.apiKey }, config } }); setF({ ...f, apiKey: '', model: '' }); }, 'Connected. The key is stored encrypted and is never shown again.');
+  }
+  return (<div>
+    <p className="muted">Bring your own AI: usage is billed by your provider. The platform never supplies or uses a key of its own.</p>
+    {status && <div className="panel">{status.configured ? `Active: ${status.provider} / ${status.model}. Last 24h: ${status.last24h.requests} requests, ${status.last24h.tokens} tokens.` : 'No AI provider connected.'}</div>}
+    {conns.length > 0 && <div className="panel"><table><thead><tr><th>Provider</th><th>Model</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
+      {conns.map((c) => <tr key={c.id}><td>{c.provider}</td><td>{c.config.model}</td>
+        <td><select value={c.config.role} onChange={(e) => act(() => api(`/v1/ai/connections/${c.id}`, { method: 'PATCH', body: { role: e.target.value } }), 'Role updated')}><option value="primary">primary</option><option value="fallback">fallback</option><option value="standby">standby</option></select></td>
+        <td><span className="badge">{c.status}</span></td>
+        <td className="row"><button className="ghost" onClick={() => act(async () => { const r = await api(`/v1/ai/connections/${c.id}/test`, { method: 'POST', body: {} }); if (r && r.ok === false) throw new Error(r.message ?? 'Test failed'); }, 'Test passed')}>Test</button>
+          <button className="ghost" onClick={() => confirm('Disconnect and delete the stored key?') && act(() => api(`/v1/connections/${c.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></td></tr>)}
+    </tbody></table></div>}
+    <form className="panel" onSubmit={add}><b>Connect a provider</b>
+      <label>Provider</label><select value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value })}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+      <label>Model name (as your provider calls it)</label><input required value={f.model} onChange={(e) => setF({ ...f, model: e.target.value })} />
+      {f.provider === 'azure_openai' && <><label>Endpoint (https://&lt;resource&gt;.openai.azure.com)</label><input required style={{ width: '100%' }} value={f.endpoint} onChange={(e) => setF({ ...f, endpoint: e.target.value })} />
+        <label>Deployment</label><input required value={f.deployment} onChange={(e) => setF({ ...f, deployment: e.target.value })} /><label>API version (e.g. 2024-10-21)</label><input required value={f.apiVersion} onChange={(e) => setF({ ...f, apiVersion: e.target.value })} /></>}
+      <label>API key</label><input required type="password" autoComplete="off" style={{ width: '100%' }} value={f.apiKey} onChange={(e) => setF({ ...f, apiKey: e.target.value })} />
+      <p><button className="primary">Connect</button></p></form>
+    <Msg err={err} note={note} /></div>);
+}
+
+// ---------------------------------------------------------------- WhatsApp
+export function WhatsAppPanel({ onChange }: { onChange: () => void }) {
+  const [rows, setRows] = useState<any[]>([]);
+  const [f, setF] = useState({ phoneNumberId: '', wabaId: '', displayPhone: '', accessToken: '' });
+  const load = useCallback(() => { api('/v1/whatsapp/accounts').then((r) => setRows(r.data.filter((x: any) => x.status !== 'disconnected'))).catch(() => {}); onChange(); }, [onChange]);
+  useEffect(() => { load(); }, [load]);
+  const { err, note, act } = useAct(load);
+  const add = (e: FormEvent) => { e.preventDefault(); act(async () => { await api('/v1/whatsapp/accounts', { body: { phoneNumberId: f.phoneNumberId, wabaId: f.wabaId, accessToken: f.accessToken, ...(f.displayPhone ? { displayPhone: f.displayPhone } : {}) } }); setF({ phoneNumberId: '', wabaId: '', displayPhone: '', accessToken: '' }); }, 'Connected. The token is stored encrypted and is never shown again.'); };
+  return (<div>
+    <p className="muted">Use your own WhatsApp Business number (Meta Cloud API). In Meta&apos;s webhook settings, set the callback URL to <code>{origin()}/api/webhooks/whatsapp</code>; the verify token and app secret are configured on the server.</p>
+    {rows.length > 0 && <div className="panel"><table><thead><tr><th>Number</th><th>Phone number ID</th><th>WABA</th><th>Status</th><th></th></tr></thead><tbody>
+      {rows.map((a) => <tr key={a.id}><td>{a.display_phone ?? '—'}</td><td>{a.phone_number_id}</td><td>{a.waba_id}</td><td><span className="badge">{a.status}</span></td>
+        <td><button className="ghost" onClick={() => confirm('Disconnect this number and delete its token?') && act(() => api(`/v1/whatsapp/accounts/${a.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></td></tr>)}</tbody></table></div>}
+    <form className="panel" onSubmit={add}><b>Connect a number</b>
+      <label>Phone number ID</label><input required pattern="\d{5,20}" value={f.phoneNumberId} onChange={(e) => setF({ ...f, phoneNumberId: e.target.value })} />
+      <label>WhatsApp Business Account ID</label><input required pattern="\d{5,20}" value={f.wabaId} onChange={(e) => setF({ ...f, wabaId: e.target.value })} />
+      <label>Display number (optional)</label><input value={f.displayPhone} onChange={(e) => setF({ ...f, displayPhone: e.target.value })} />
+      <label>Access token (system user token)</label><input required type="password" autoComplete="off" style={{ width: '100%' }} value={f.accessToken} onChange={(e) => setF({ ...f, accessToken: e.target.value })} />
+      <p><button className="primary">Connect</button></p></form>
+    <Msg err={err} note={note} /></div>);
+}
+
+// ---------------------------------------------------------------- Razorpay
+export function RazorpayPanel({ onChange }: { onChange: () => void }) {
+  const [rows, setRows] = useState<any[]>([]);
+  const [f, setF] = useState({ keyId: '', keySecret: '', webhookSecret: '' });
+  const load = useCallback(() => { api('/v1/connections').then((r) => setRows(r.data.filter((c: any) => c.kind === 'payment' && c.provider === 'razorpay' && c.status !== 'disconnected'))).catch(() => {}); onChange(); }, [onChange]);
+  useEffect(() => { load(); }, [load]);
+  const { err, note, act } = useAct(load);
+  const add = (e: FormEvent) => { e.preventDefault(); act(async () => { await api('/v1/connections', { body: { kind: 'payment', provider: 'razorpay', secrets: f } }); setF({ keyId: '', keySecret: '', webhookSecret: '' }); }, 'Connected. Now add the webhook URL shown below in your Razorpay dashboard.'); };
+  return (<div>
+    <p className="muted">Payments go straight to your own Razorpay account. Payments are recorded only when Razorpay confirms them through the webhook.</p>
+    {rows.map((c) => <div className="panel" key={c.id}><b>Razorpay</b> <span className="badge">{c.status}</span>
+      <p className="muted">Webhook URL for your Razorpay dashboard (events: payment_link.paid, payment.captured):</p>
+      <code style={{ wordBreak: 'break-all' }}>{origin()}/api/webhooks/payments/{c.id}</code>
+      <p><button className="ghost" onClick={() => confirm('Disconnect Razorpay and delete its keys?') && act(() => api(`/v1/connections/${c.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></p></div>)}
+    <form className="panel" onSubmit={add}><b>Connect Razorpay</b>
+      <label>Key ID</label><input required value={f.keyId} onChange={(e) => setF({ ...f, keyId: e.target.value })} />
+      <label>Key secret</label><input required type="password" autoComplete="off" style={{ width: '100%' }} value={f.keySecret} onChange={(e) => setF({ ...f, keySecret: e.target.value })} />
+      <label>Webhook secret (you choose it, and enter the same in Razorpay)</label><input required type="password" autoComplete="off" style={{ width: '100%' }} value={f.webhookSecret} onChange={(e) => setF({ ...f, webhookSecret: e.target.value })} />
+      <p><button className="primary">Connect</button></p></form>
+    <Msg err={err} note={note} /></div>);
+}
+
+// ---------------------------------------------------------------- Webhooks
+export function WebhooksPanel({ onChange }: { onChange: () => void }) {
+  const [rows, setRows] = useState<any[]>([]); const [events, setEvents] = useState<string[]>([]);
+  const [f, setF] = useState({ url: '', description: '', all: true, picked: [] as string[] });
+  const [secret, setSecret] = useState<{ id: string; secret: string } | null>(null);
+  const [log, setLog] = useState<{ id: string; rows: any[] } | null>(null);
+  const load = useCallback(() => { api('/v1/webhooks/endpoints').then((r) => setRows(r.data)).catch(() => {}); onChange(); }, [onChange]);
+  useEffect(() => { load(); api('/v1/webhooks/events').then((r) => setEvents(r.events)).catch(() => {}); }, [load]);
+  const { err, note, setErr, act } = useAct(load);
+  async function add(e: FormEvent) {
+    e.preventDefault(); setErr('');
+    await act(async () => {
+      const r = await api('/v1/webhooks/endpoints', { body: { url: f.url, ...(f.description ? { description: f.description } : {}), events: f.all ? ['*'] : f.picked } });
+      setSecret({ id: r.id, secret: r.secret }); setF({ url: '', description: '', all: true, picked: [] });
+    }, 'Endpoint added.');
+  }
+  const showLog = async (id: string) => { if (log?.id === id) return setLog(null); try { setLog({ id, rows: (await api(`/v1/webhooks/endpoints/${id}/deliveries`)).data }); } catch (x) { setErr(errText(x)); } };
+  return (<div>
+    <p className="muted">Send signed JSON events to any HTTPS URL: Zapier, Make, n8n, or your own server. That is also the bridge to Zoho, Google Sheets and other tools today.</p>
+    {secret && <div className="panel" style={{ border: '2px solid var(--accent)' }}><b>Signing secret (shown only once)</b>
+      <p><code style={{ wordBreak: 'break-all' }}>{secret.secret}</code></p>
+      <p className="row"><button className="ghost" onClick={() => copy(secret.secret)}>Copy</button><button className="ghost" onClick={() => setSecret(null)}>I have saved it</button></p></div>}
+    {rows.length > 0 && <div className="panel"><table><thead><tr><th>URL</th><th>Events</th><th>Health</th><th></th></tr></thead><tbody>
+      {rows.map((w) => (<Fragment key={w.id}>
+        <tr key={w.id}><td style={{ wordBreak: 'break-all' }}>{w.url}{w.description && <div className="muted">{w.description}</div>}</td><td>{w.events.join(', ')}</td>
+          <td>{w.active ? <span className="badge">active</span> : <span className="badge" style={{ color: '#d33' }}>off</span>}{w.consecutive_failures > 0 && <div className="muted">{w.consecutive_failures} failed in a row</div>}{w.pending > 0 && <div className="muted">{w.pending} pending</div>}</td>
+          <td className="row">
+            <button className="ghost" onClick={() => act(() => api(`/v1/webhooks/endpoints/${w.id}/test`, { method: 'POST', body: {} }), 'Test event queued. Open the log in a few seconds.')}>Test</button>
+            <button className="ghost" onClick={() => showLog(w.id)}>Log</button>
+            <button className="ghost" onClick={() => act(() => api(`/v1/webhooks/endpoints/${w.id}`, { method: 'PATCH', body: { active: !w.active } }), w.active ? 'Turned off' : 'Turned on')}>{w.active ? 'Turn off' : 'Turn on'}</button>
+            <button className="ghost" onClick={() => confirm('Create a new secret? The old one stops working.') && act(async () => { const r = await api(`/v1/webhooks/endpoints/${w.id}/rotate-secret`, { method: 'POST', body: {} }); setSecret({ id: w.id, secret: r.secret }); }, 'New secret created')}>New secret</button>
+            <button className="ghost" onClick={() => confirm('Delete this endpoint and its delivery log?') && act(() => api(`/v1/webhooks/endpoints/${w.id}`, { method: 'DELETE' }), 'Deleted')}>Delete</button></td></tr>
+        {log?.id === w.id && <tr key={w.id + 'l'}><td colSpan={4}>{!log!.rows.length ? <span className="muted">No deliveries yet.</span> :
+          <table><thead><tr><th>When</th><th>Event</th><th>Status</th><th>Tries</th><th>Result</th></tr></thead><tbody>{log!.rows.map((d) => <tr key={d.id}><td>{String(d.created_at).slice(0, 19).replace('T', ' ')}</td><td>{d.event_type}</td><td><span className="badge">{d.status}</span></td><td>{d.attempts}</td><td>{d.error ?? (d.response_status ? `HTTP ${d.response_status}` : '')}</td></tr>)}</tbody></table>}</td></tr>}
+      </Fragment>))}</tbody></table></div>}
+    <form className="panel" onSubmit={add}><b>Add an endpoint</b>
+      <label>HTTPS URL</label><input required type="url" placeholder="https://hooks.zapier.com/…" style={{ width: '100%' }} value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} />
+      <label>Note (optional)</label><input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+      <label><input type="checkbox" checked={f.all} onChange={(e) => setF({ ...f, all: e.target.checked })} /> Send every event</label>
+      {!f.all && events.map((ev) => <label key={ev}><input type="checkbox" checked={f.picked.includes(ev)} onChange={(e) => setF({ ...f, picked: e.target.checked ? [...f.picked, ev] : f.picked.filter((x) => x !== ev) })} /> {ev}</label>)}
+      <p><button className="primary" disabled={!f.all && !f.picked.length}>Add endpoint</button></p></form>
+    <details className="panel"><summary>How to verify a delivery</summary>
+      <p className="muted">Each request has the headers <code>X-CRM-Event</code>, <code>X-CRM-Delivery</code> and <code>X-CRM-Signature: t=&lt;unix time&gt;,v1=&lt;hex&gt;</code>. Compute HMAC-SHA256 of <code>&lt;t&gt;.&lt;raw request body&gt;</code> with your signing secret and compare it with <code>v1</code>; reject if <code>t</code> is more than 5 minutes old. Reply with any 2xx status. Failures are retried after 1 min, 5 min, 30 min, 2 h and 12 h. An endpoint that fails 30 times in a row is switched off.</p></details>
+    <Msg err={err} note={note} /></div>);
+}
+
+// ---------------------------------------------------------------- Your database (BYODB, preview)
+const STORE_ERR: Record<string, string> = {
+  invalid_host: 'Host not allowed (it must be a public address, port 1024 or higher).', unreachable: 'Could not reach the database.',
+  tls_failed: 'Secure connection failed.', auth_failed: 'User name or password rejected.', database_missing: 'That database does not exist.', failed: 'Test failed.'
+};
+export function DatabasePanel({ onChange }: { onChange: () => void }) {
+  const [info, setInfo] = useState<any>(null);
+  const [f, setF] = useState({ host: '', port: '5432', database: '', user: '', password: '', tlsMode: 'verify' });
+  const [res, setRes] = useState<any>(null);
+  const load = useCallback(() => { api('/v1/data-store').then(setInfo).catch(() => {}); onChange(); }, [onChange]);
+  useEffect(() => { load(); }, [load]);
+  const { err, note, setErr, setNote, act } = useAct(load);
+  const payload = () => ({ engine: 'postgres', host: f.host, port: Number(f.port), database: f.database, user: f.user, password: f.password, tlsMode: f.tlsMode });
+  const runTest = async (e: FormEvent) => { e.preventDefault(); setErr(''); setNote(''); setRes(null); try { setRes(await api('/v1/data-store/test', { body: payload() })); } catch (x) { setErr(errText(x)); } };
+  const store = info?.store;
+  return (<div>
+    <div className="panel" style={{ border: '1px solid var(--muted)' }}>Your business data (customers, products, stock, orders, invoices, payments, WhatsApp chats) is stored in <b>your own PostgreSQL database</b>. The platform keeps only your login, subscription and integration keys. <b>Records created before you connect are not copied</b>; connect before you start entering real data.</div>
+    {store ? <div className="panel"><b>Connected</b> <span className="badge">{store.status}</span>
+      <p>{store.engine} · {store.host}:{store.port} / {store.database_name} · {store.server_version ?? ''}</p>
+      {store.last_error && <p className="err">Last check failed: {STORE_ERR[store.last_error] ?? store.last_error}</p>}
+      <p className="muted">Last checked: {store.last_checked_at ? String(store.last_checked_at).slice(0, 19).replace('T', ' ') : 'never'} · schema v{store.schema_version} (latest v{info.latestSchemaVersion})</p>
+      {store.schema_version < info.latestSchemaVersion && <p className="err">Your database needs an upgrade before the CRM can use it.</p>}
+      <p className="row">{store.schema_version < info.latestSchemaVersion && <button className="primary" onClick={() => act(() => api('/v1/data-store/upgrade', { method: 'POST', body: {} }), 'Database upgraded')}>Upgrade database</button>}
+        <button className="ghost" onClick={() => act(() => api('/v1/data-store/sync-profile', { method: 'POST', body: {} }), 'Business profile copied to your database')}>Sync business profile</button>
+        <button className="ghost" onClick={() => act(async () => { const r = await api('/v1/data-store/check', { method: 'POST', body: {} }); if (!r.ok) throw new Error(STORE_ERR[r.category] ?? 'Check failed'); }, 'Connection is healthy')}>Check now</button>
+        <button className="ghost" onClick={() => confirm('Disconnect your database? The stored credentials are deleted.') && act(() => api('/v1/data-store', { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></p></div>
+    : <form className="panel" onSubmit={runTest}><b>Connect PostgreSQL</b>
+      <p className="muted">Use an <b>empty database</b> (public schema) and a user that owns it: we create the tables and the pg_trgm and citext extensions. Allow our server in your firewall{info?.egressIp ? <>: <code>{info.egressIp}</code></> : ''}. TLS is required.</p>
+      <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
+        <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
+        <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>
+      <div className="row"><div><label>User</label><input required autoComplete="off" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
+        <div><label>Password</label><input required type="password" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
+        <div><label>TLS</label><select value={f.tlsMode} onChange={(e) => setF({ ...f, tlsMode: e.target.value })}><option value="verify">verify certificate</option><option value="require">require (self-signed ok)</option></select></div></div>
+      <p className="row"><button className="ghost">Test connection</button>
+        <button type="button" className="primary" disabled={!res?.ok} onClick={() => confirm('From now on your customers, orders, stock, invoices and payments are stored in this database. Records created before this are NOT copied. Continue?') && act(async () => { await api('/v1/data-store', { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, 'Connected. Tables were created in your database; the password is stored encrypted and never shown again.')}>Connect</button></p>
+      {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables (needed later for setup).'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}</form>}
+    <Msg err={err} note={note} /></div>);
+}

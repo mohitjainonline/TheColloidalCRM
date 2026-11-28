@@ -1,0 +1,29 @@
+{
+  "name": "@crm/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "worker": "node dist/worker.js",
+    "migrate": "node dist/migrate.js"
+  },
+  "dependencies": {
+    "@crm/db": "*",
+    "@crm/ports": "*",
+    "@crm/shared": "*",
+    "@fastify/helmet": "^12.0.1",
+    "@fastify/jwt": "^9.0.1",
+    "@fastify/rate-limit": "^10.2.1",
+    "fastify": "^5.1.0",
+    "pdfkit": "^0.21.0",
+    "pg-boss": "^10.1.5",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/pdfkit": "^0.17.7",
+    "tsx": "^4.19.2"
+  }
+}
