@@ -12,7 +12,7 @@ export const SITE = {
   grievanceOfficer: '[Name of the Grievance Officer]',
   grievanceEmail: '[grievance email]',
   jurisdictionCity: '[city]',                     // courts for disputes (Terms)
-  appUrl: 'https://crm.thecolloidal.com',          // where people sign up and log in
+  appUrl: 'https://one.thecolloidal.com',          // the CRM app (One): where people sign up and log in
   hosting: 'Hetzner Online GmbH (data centre in Helsinki, Finland)',
   updated: '28 November 2026'
 };

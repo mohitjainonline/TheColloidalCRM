@@ -377,7 +377,7 @@ Per app service: `mem_limit: 160m`, `NODE_OPTIONS=--max-old-space-size=112`, int
 `scripts/dev-apps.sh customers products orders` starts core + only the named apps (P10).
 Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
 
-**Live deploy, 2026-11-28 (P1–P12, P31).** The live server runs plain `docker run` containers on the network `crm-net` (`crm-api`, `crm-worker`, `crm-web`, `crm-postgres`, `crm-caddy`), not compose. There is one domain, `crm.thecolloidal.com` → `crm-web:3000`. The web forwards `/api/*` to `http://crm-api:4000` (baked into the web image with `API_INTERNAL_URL`).
+**Live deploy, 2026-11-28 (P1–P12, P31).** The live server runs plain `docker run` containers on the network `crm-net` (`crm-api`, `crm-worker`, `crm-web`, `crm-postgres`, `crm-caddy`), not compose. The CRM app's domain is `one.thecolloidal.com` (it was `crm.thecolloidal.com` until 2026-11-28) → `crm-web:3000`. The web forwards `/api/*` to `http://crm-api:4000` (baked into the web image with `API_INTERNAL_URL`).
 - **Caddy:** the live Caddyfile is `/data/caddy/Caddyfile`, not `deploy/Caddyfile`. It now answers 404 for `/api/internal/*` and `/internal/*`, so core's internal API is reachable only on the internal network.
 - **Keys:** `CORE_SIGNING_KEY`/`CORE_PUBLIC_KEY`/`APP_PUBLIC_KEYS` were added to `/data/crm.env` (`node deploy/gen-app-keys.mjs`) and backed up (`backup-secrets.sh`).
 - **Settings left off:** billing (no platform Razorpay keys) and hosted databases (`HOSTED_DB_ENABLED` not set).
@@ -393,7 +393,8 @@ Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
 **Public website (separate container), 2026-11-28.** `apps/site` is its own Next.js project.
 - It exports static pages (home, apps & pricing, contact, Privacy Policy, Terms, Refunds & Cancellation), and the container `crm-site` serves them with Caddy on port 8080. The image is `apps/site/Dockerfile`; it runs read-only with no capabilities and a 64 MB limit, measured at **11 MB** RAM, no Node at runtime.
 - Company details are in `apps/site/app/site.ts`, with placeholders to fill in. The legal pages are drafts for a lawyer to review.
-- `crm.thecolloidal.com/` now redirects to `/app` (CRM app only). This takes effect at the next web deploy.
+- `one.thecolloidal.com/` redirects to `/app` (CRM app only).
+- **Domains, 2026-11-28 (evening):** the CRM app moved from `crm.thecolloidal.com` to **`one.thecolloidal.com`**. The owner removed the `crm` record from DNS, and the Caddy block was renamed (backup: `/data/caddy/Caddyfile.before-one-20261128`). The website's Log in / Start free buttons point to `one.thecolloidal.com` (`appUrl` in `site.ts`). Meta, Razorpay and similar services must be given `one.thecolloidal.com` URLs.
 - **Live since 2026-11-28 on `https://www.thecolloidal.com`.** The live Caddyfile has a `www.thecolloidal.com` block pointing to `crm-site:8080`, and the certificate was obtained automatically. `thecolloidal.com` still resolves to GoDaddy's forwarding servers (`15.197.225.128`, `3.33.251.168`), which redirect to `www`, so both addresses work. The domain's DNS is at GoDaddy (`ns33/ns34.domaincontrol.com`); email (MX, `email`, DKIM, SPF, DMARC) and `jenkins` must stay as they are.
 - **Optional: to serve the bare domain from here instead of GoDaddy's forwarding:**
   1. At the domain provider, point the A records of `thecolloidal.com` and `www.thecolloidal.com` to `65.21.58.10`.
