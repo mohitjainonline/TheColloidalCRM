@@ -9,3 +9,6 @@ dist
 
 # local tooling
 .claude/settings.local.json
+
+# static website build output
+apps/site/out

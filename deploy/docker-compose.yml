@@ -60,7 +60,18 @@ services:
     depends_on: [web, api]
     mem_limit: 64m
 
-  web:                                  # Next.js: marketing site + CRM UI
+  site:                                 # public website (static, apps/site): served on the main domain by Caddy
+    build:
+      context: ..
+      dockerfile: apps/site/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/config, /data, /tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+
+  web:                                  # Next.js: CRM UI (the public website is the separate `site` service)
     build:
       context: ..
       dockerfile: apps/web/Dockerfile

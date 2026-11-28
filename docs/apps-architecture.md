@@ -390,6 +390,25 @@ Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
   - A test signup (`Deploy Check (test)`, deploy-check@example.com) went: empty workspace → App Store → Orders with its dependencies → customer, product, price quote, confirmed order → Billing page → events on the bus.
 - **Rollback:** the images `crm-api:before-20261128` / `crm-web:before-20261128`, `/data/caddy/Caddyfile.before-20261128`, `/root/crm.env.before-deploy-20261128`, and the backup taken just before (`/data/backups/db/20261128-145411`). Migrations 009–013 only add things; going back to the old images works with them in place.
 
+**Public website (separate container), 2026-11-28.** `apps/site` is its own Next.js project.
+- It exports static pages (home, apps & pricing, contact, Privacy Policy, Terms, Refunds & Cancellation), and the container `crm-site` serves them with Caddy on port 8080. The image is `apps/site/Dockerfile`; it runs read-only with no capabilities and a 64 MB limit, measured at **11 MB** RAM, no Node at runtime.
+- Company details are in `apps/site/app/site.ts`, with placeholders to fill in. The legal pages are drafts for a lawyer to review.
+- `crm.thecolloidal.com/` now redirects to `/app` (CRM app only). This takes effect at the next web deploy.
+- **To go live on thecolloidal.com:**
+  1. At the domain provider, point the A records of `thecolloidal.com` and `www.thecolloidal.com` to `65.21.58.10`.
+  2. Check with `dig +short thecolloidal.com`.
+  3. Add this to `/data/caddy/Caddyfile`, then validate and reload Caddy. Caddy gets the certificates on its own once DNS points here; adding it earlier only produces failed certificate attempts.
+
+```
+thecolloidal.com {
+	encode zstd gzip
+	reverse_proxy crm-site:8080
+}
+www.thecolloidal.com {
+	redir https://thecolloidal.com{uri} permanent
+}
+```
+
 ## 10. RAM plan
 
 Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 MB, worker 26 MB, web 39 MB, postgres 70 MB, caddy 14 MB; 2.1 GB available. Swap was 0; a 2 GB `/swapfile` was added the same day (`/etc/fstab`, `vm.swappiness=10` in `/etc/sysctl.d/99-crm-swap.conf`).
