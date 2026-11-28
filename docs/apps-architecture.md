@@ -394,7 +394,8 @@ Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
 - It exports static pages (home, apps & pricing, contact, Privacy Policy, Terms, Refunds & Cancellation), and the container `crm-site` serves them with Caddy on port 8080. The image is `apps/site/Dockerfile`; it runs read-only with no capabilities and a 64 MB limit, measured at **11 MB** RAM, no Node at runtime.
 - Company details are in `apps/site/app/site.ts`, with placeholders to fill in. The legal pages are drafts for a lawyer to review.
 - `crm.thecolloidal.com/` now redirects to `/app` (CRM app only). This takes effect at the next web deploy.
-- **To go live on thecolloidal.com:**
+- **Live since 2026-11-28 on `https://www.thecolloidal.com`.** The live Caddyfile has a `www.thecolloidal.com` block pointing to `crm-site:8080`, and the certificate was obtained automatically. `thecolloidal.com` still resolves to GoDaddy's forwarding servers (`15.197.225.128`, `3.33.251.168`), which redirect to `www`, so both addresses work. The domain's DNS is at GoDaddy (`ns33/ns34.domaincontrol.com`); email (MX, `email`, DKIM, SPF, DMARC) and `jenkins` must stay as they are.
+- **Optional: to serve the bare domain from here instead of GoDaddy's forwarding:**
   1. At the domain provider, point the A records of `thecolloidal.com` and `www.thecolloidal.com` to `65.21.58.10`.
   2. Check with `dig +short thecolloidal.com`.
   3. Add this to `/data/caddy/Caddyfile`, then validate and reload Caddy. Caddy gets the certificates on its own once DNS points here; adding it earlier only produces failed certificate attempts.
