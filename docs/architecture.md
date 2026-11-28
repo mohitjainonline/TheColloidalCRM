@@ -57,7 +57,7 @@ Rules for this box:
 5. **DB adapter-free**: plain Postgres, koi vendor-specific extension nahi (`pgcrypto`, `citext`, `pg_trgm` — sab standard). Migrations tool: `node-pg-migrate` ya Drizzle/Prisma migrations, versioned.
 6. **Jobs/queue port**: `QueuePort` → `PgBossAdapter` abhi, `RabbitAdapter/SQS` baad me.
 7. **Secrets vault**: tenant credentials app-level **AES-256-GCM envelope encryption** se DB me. Master key env/file se (`MASTER_KEY`), `key_version` column rotation ke liye. Cloud shift pe KMS se swap ho sakta hai.
-8. **Backups**: nightly `pg_dump -Fc` + `/data/files` rsync → off-server (Backblaze B2 / any S3). Ek `restore.sh` runbook, quarterly restore test.
+8. **Backups**: nightly `deploy/backup.sh` (systemd `crm-backup.timer`, 02:15): `pg_dump -Fc` (verified) + `/data/files` + encrypted secrets, 14 days, optional rclone off-server. Secrets also on change via `backup-secrets.sh`. Install units: `deploy/install-backup-timers.sh`. Restore: `deploy/restore.sh <folder>` (`TARGET_DB=x` for a test restore). Quarterly restore test.
 9. **Stateless app containers** — state sirf Postgres + files me. Isliye kal ko DB alag server pe, files S3 pe, app multiple containers pe — bina code change.
 
 ### Move-to-new-server runbook (target: < 30 min)

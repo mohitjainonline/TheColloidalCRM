@@ -1,21 +1,36 @@
 #!/usr/bin/env bash
-# Nightly backup: pg_dump + files -> /data/backups, optionally pushed off-server with rclone.
-# Cron:  15 2 * * *  cd /var/www/deploy && ./backup.sh >> /data/backups/backup.log 2>&1
+# Nightly backup: Postgres dump + uploaded files (+ latest encrypted secrets) -> $DATA_DIR/backups/<timestamp>, optional rclone off-server.
+# Works with the containers as they run today (plain `docker run`, names below), no docker compose needed.
+# Scheduled by systemd: crm-backup.timer (installed by deploy/install-backup-timers.sh).
 set -euo pipefail
-cd "$(dirname "$0")"
-set -a; source .env; set +a
-DATA_DIR="${DATA_DIR:-/data}"
+ENV_FILE=${ENV_FILE:-/data/crm.env}
+[ -f "$ENV_FILE" ] && { set -a; source "$ENV_FILE"; set +a; }
+DATA_DIR=${DATA_DIR:-/data}
+PG_CONTAINER=${PG_CONTAINER:-crm-postgres}
+DB_NAME=${DB_NAME:-crm}
+DB_USER=${DB_USER:-crm_owner}
+KEEP_DAYS=${BACKUP_KEEP_DAYS:-14}
+umask 077
+
 TS=$(date +%Y%m%d-%H%M%S)
-OUT="$DATA_DIR/backups/$TS"
+OUT="$DATA_DIR/backups/db/$TS"
 mkdir -p "$OUT"
+trap 'echo "backup FAILED: $OUT" >&2; rm -rf "$OUT"' ERR
 
-docker compose exec -T postgres pg_dump -U crm_owner -Fc "$DB_NAME" > "$OUT/db.dump"
-tar -C "$DATA_DIR" -czf "$OUT/files.tar.gz" files 2>/dev/null || true
-cp .env "$OUT/env.backup" && chmod 600 "$OUT/env.backup"   # contains MASTER_KEY: keep backups private!
+# custom-format dump, written to a temp name first so a half-written file is never mistaken for a good one
+docker exec "$PG_CONTAINER" pg_dump -U "$DB_USER" -Fc "$DB_NAME" > "$OUT/db.dump.part"
+mv "$OUT/db.dump.part" "$OUT/db.dump"
+# verify the dump is readable (lists its table of contents)
+docker exec -i "$PG_CONTAINER" pg_restore --list < "$OUT/db.dump" > /dev/null
+
+[ -d "$DATA_DIR/files" ] && tar -C "$DATA_DIR" -czf "$OUT/files.tar.gz" files
+# secrets go in ENCRYPTED (see backup-secrets.sh); a dump without its MASTER_KEY cannot decrypt tenant credentials
+[ -e "$DATA_DIR/backups/secrets/latest.tar.gpg" ] && cp -L "$DATA_DIR/backups/secrets/latest.tar.gpg" "$OUT/secrets.tar.gpg"
 (cd "$OUT" && sha256sum * > SHA256SUMS)
+trap - ERR
 
-if [ -n "${BACKUP_REMOTE:-}" ]; then
-  rclone copy "$OUT" "$BACKUP_REMOTE/$TS"
+if [ -n "${BACKUP_REMOTE:-}" ] && command -v rclone >/dev/null; then
+  rclone copy "$OUT" "$BACKUP_REMOTE/db/$TS"
 fi
-find "$DATA_DIR/backups" -mindepth 1 -maxdepth 1 -type d -mtime +"${BACKUP_KEEP_DAYS:-14}" -exec rm -rf {} +
-echo "backup ok: $OUT"
+find "$DATA_DIR/backups/db" -mindepth 1 -maxdepth 1 -type d -mtime +"$KEEP_DAYS" -exec rm -rf {} +
+echo "backup ok: $OUT ($(du -sh "$OUT" | cut -f1))"

@@ -28,7 +28,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 ---
 
 ## A. Pehle data safety
-- **P1: DB backup theek karo.** `deploy/backup.sh`: `/data/crm.env` padho, `docker exec crm-postgres pg_dump -Fc`, files tar, SHA256, 14 din retention, systemd timer. `pg_restore --list` se verify. `restore.sh` check.
+- ✅ **P1 (done 2026-11-28): DB backup theek karo.** `deploy/backup.sh`: `/data/crm.env` padho, `docker exec crm-postgres pg_dump -Fc`, files tar, SHA256, 14 din retention, systemd timer. `pg_restore --list` se verify. `restore.sh` check.
 
 ## B. Foundation (free core + marketplace)
 - **P2: Architecture doc.** `docs/apps-architecture.md`: core vs apps, app manifest, internal API/events, DB choice per app, saga, billing flow, Docker layout, RAM plan, migration order. `docs/byodb-design.md` ko isse link karo.
