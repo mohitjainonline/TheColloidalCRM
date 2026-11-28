@@ -22,7 +22,7 @@ export async function catalogRoutes(app: FastifyInstance, pool: Pool): Promise<v
     const counts = await withTenant(pool, req.user.tid, async (c) => {
       const conn = (await c.query<{ kind: string; provider: string; n: number }>(
         `SELECT kind, provider, count(*)::int AS n FROM connections WHERE status <> 'disconnected' GROUP BY kind, provider`)).rows;
-      const stores = Number((await c.query(`SELECT count(*) FROM data_stores WHERE app_slug IS NULL AND status <> 'disconnected'`)).rows[0].count);
+      const stores = Number((await c.query(`SELECT count(*) FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rows[0].count);
       const hooks = Number((await c.query(`SELECT count(*) FROM webhook_endpoints WHERE active`)).rows[0].count);
       return { conn, hooks, stores };
     });

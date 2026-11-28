@@ -1,23 +1,30 @@
 import type { ClientConfig } from 'pg';
 import type { Pool } from '@crm/db';
 import { AppError, SecretVault } from '@crm/shared';
+import type { HostedStores } from './hosted.js';
 import { connectionConfig, type TestHooks } from './postgres.js';
 import { unavailable } from './router.js';
 
-/** What an app container receives for one workspace: the store to use and how to connect (credentials decrypted, address pinned). */
-export interface AppStoreConfig { id: string; engine: 'postgres'; connection: ClientConfig; scope: 'app' | 'workspace' }
+/** What an app container receives for one workspace: the store to use and how to connect (credentials decrypted). */
+export interface AppStoreConfig { id: string; engine: 'postgres'; connection: ClientConfig; scope: 'app' | 'workspace' | 'hosted' }
 
 /**
- * Where an app keeps one workspace's data: the store chosen for that app, else the workspace default.
- * (The platform starter store, a database of its own per workspace on our server, comes with the hosted add-on, P31.)
- * The host is checked against the public-address rule again here and connected to by address, as for the workspace store.
+ * Where an app keeps one workspace's data:
+ *   1. the store chosen for that app (customer database), else
+ *   2. the workspace's own database (customer database), else
+ *   3. the workspace's hosted store on our server, created on first need (P31; when hosted stores are enabled).
+ * Customer databases: the host is checked against the public-address rule again and connected to by address.
  */
-export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks }, tenantId: string, appSlug: string): Promise<AppStoreConfig> {
-  const s = (await d.adminPool.query<{ id: string; app_slug: string | null; engine: string; host: string; port: number; database_name: string; tls_mode: 'verify' | 'require'; secret_enc: Buffer; key_version: number }>(
-    `SELECT id, app_slug, engine, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores
+export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks; hosted?: HostedStores }, tenantId: string, appSlug: string): Promise<AppStoreConfig> {
+  const s = (await d.adminPool.query<{ id: string; app_slug: string | null; kind: 'byodb' | 'hosted'; engine: string; host: string; port: number; database_name: string; tls_mode: 'verify' | 'require'; secret_enc: Buffer; key_version: number }>(
+    `SELECT id, app_slug, kind, engine, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores
       WHERE tenant_id=$1 AND (app_slug=$2 OR app_slug IS NULL) AND status <> 'disconnected' AND secret_enc IS NOT NULL
-      ORDER BY app_slug NULLS LAST LIMIT 1`, [tenantId, appSlug])).rows[0];
-  if (!s) throw new AppError(409, 'datastore_not_configured', 'Connect a database for this app first (Settings, Your database).');
+      ORDER BY app_slug NULLS LAST, (kind = 'hosted') LIMIT 1`, [tenantId, appSlug])).rows[0];
+  if (!s || s.kind === 'hosted') {
+    if (!d.hosted?.enabled) throw s ? unavailable() : new AppError(409, 'datastore_not_configured', 'Connect a database for this app first (Settings, Your database).');
+    const h = s ?? (await d.hosted.ensure(tenantId));
+    return { id: h.id, engine: 'postgres', connection: d.hosted.clientConfig(tenantId, h), scope: 'hosted' };
+  }
   if (s.engine !== 'postgres') throw new AppError(501, 'engine_not_available', `${s.engine} stores are not supported yet.`);
   const cred = JSON.parse(d.vault.decrypt(s.secret_enc, s.key_version, `${tenantId}:${s.id}`)) as { user: string; password: string };
   const cfg = await connectionConfig({ host: s.host, port: s.port, database: s.database_name, tlsMode: s.tls_mode, ...cred }, d.hooks);

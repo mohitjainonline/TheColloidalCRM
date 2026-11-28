@@ -38,6 +38,11 @@ const schema = z.object({
   PLATFORM_STATE_CODE: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{2}$/).optional()), // defaults to the GSTIN's first two digits
   BILLING_GRACE_DAYS: z.coerce.number().int().min(0).default(7),
   BILLING_READ_ONLY_DAYS: z.coerce.number().int().min(1).default(30),
+  // hosted (platform starter) stores (P31): a database per workspace on our Postgres, for container apps without a customer database
+  HOSTED_DB_ENABLED: z.preprocess((v) => v === 'true' || v === '1', z.boolean()).default(false),
+  HOSTED_DB_HOST: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),   // how app containers reach our Postgres (compose: postgres); default: DATABASE_OWNER_URL's host
+  HOSTED_DB_PORT: z.coerce.number().int().optional(),
+  HOSTED_DB_LIMIT_MB: z.coerce.number().int().min(10).default(500),
   PUBLIC_EGRESS_IP: z.preprocess((v) => (v === '' ? undefined : v), z.string().ip().optional()), // shown to customers so they can allow-list us in their database firewall
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10) // per IP per minute on signup/login/refresh (raise only in tests)
 });

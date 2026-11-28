@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Restore a backup made by backup.sh.
 #   ./restore.sh /data/backups/db/<timestamp>                 # replaces the live database + files (asks for confirmation)
-#   TARGET_DB=crm_restore_test ./restore.sh <folder>          # restore into a separate test database (live data untouched)
+#   TARGET_DB=crm_restore_test ./restore.sh <folder>          # restore into a separate test database (live data untouched; hosted ws_* databases are not touched)
 # New server: start the postgres container first (same /data/crm.env, so crm_app/crm_admin roles get created), then run this.
 # MASTER_KEY must be the one from the same time as the dump: decrypt secrets.tar.gpg with the backup passphrase if needed:
 #   gpg -d --batch --pinentry-mode loopback --passphrase-file /root/.crm-backup-passphrase secrets.tar.gpg | tar -x
@@ -37,6 +37,20 @@ pg dropdb -U "$DB_USER" --if-exists "$TARGET_DB"
 pg createdb -U "$DB_USER" "$TARGET_DB"
 pg pg_restore -U "$DB_USER" -d "$TARGET_DB" --no-owner --role="$DB_USER" --exit-on-error < "$SRC/db.dump"
 [ $LIVE = 1 ] || pg psql -U "$DB_USER" -d postgres -qc "GRANT CONNECT ON DATABASE \"$TARGET_DB\" TO crm_app, crm_admin" || true
+
+# hosted workspace databases (P31): roles first (existing ones only get their password hash back), then each database
+if [ $LIVE = 1 ] && [ -d "$SRC/hosted" ]; then
+  [ -f "$SRC/roles.sql" ] && pg psql -U "$DB_USER" -d postgres -q -f - < "$SRC/roles.sql" >/dev/null 2>&1 || true
+  for f in "$SRC"/hosted/ws_*.dump; do
+    db=$(basename "$f" .dump)
+    [[ $db =~ ^ws_[0-9a-f]{32}$ ]] || { echo "skipping $f"; continue; }
+    pg dropdb -U "$DB_USER" --if-exists "$db"
+    pg createdb -U "$DB_USER" -O "$db" "$db"
+    pg pg_restore -U "$DB_USER" -d "$db" --no-owner --role="$db" --exit-on-error < "$f"
+    pg psql -U "$DB_USER" -d postgres -qc "REVOKE CONNECT, TEMPORARY ON DATABASE \"$db\" FROM PUBLIC; GRANT CONNECT, TEMPORARY ON DATABASE \"$db\" TO \"$db\""
+    echo "hosted database $db restored"
+  done
+fi
 
 if [ $LIVE = 1 ] && [ -f "$SRC/files.tar.gz" ]; then
   rm -rf "$DATA_DIR/files.restore-old"; [ -d "$DATA_DIR/files" ] && mv "$DATA_DIR/files" "$DATA_DIR/files.restore-old"

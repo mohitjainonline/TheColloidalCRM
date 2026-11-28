@@ -11,7 +11,7 @@ import { unavailable } from './router.js';
  */
 export async function syncMirror(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks }, tenantId: string, override?: { settings: unknown }): Promise<boolean> {
   const s = (await d.adminPool.query(
-    `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE tenant_id=$1 AND app_slug IS NULL AND status <> 'disconnected' AND secret_enc IS NOT NULL`, [tenantId])).rows[0];
+    `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE tenant_id=$1 AND app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected' AND secret_enc IS NOT NULL`, [tenantId])).rows[0];
   if (!s) return false;
   const cred = JSON.parse(d.vault.decrypt(s.secret_enc, s.key_version, `${tenantId}:${s.id}`)) as { user: string; password: string };
   const cfg = await connectionConfig({ host: s.host, port: s.port, database: s.database_name, tlsMode: s.tls_mode, ...cred }, d.hooks);

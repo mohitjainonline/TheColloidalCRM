@@ -22,7 +22,7 @@ export async function pollOutboxOnce(d: OutboxDeps): Promise<number> {
     return rows.length;
   };
   let n = await withTx(d.adminPool, drain);
-  const stores = (await d.adminPool.query<{ tenant_id: string }>(`SELECT tenant_id FROM data_stores WHERE app_slug IS NULL AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows;
+  const stores = (await d.adminPool.query<{ tenant_id: string }>(`SELECT tenant_id FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows;
   for (const s of stores) {
     try { n += await withTenant(d.pool, s.tenant_id, drain); } catch { /* unreachable or outdated database: skipped this round */ }
   }

@@ -23,14 +23,24 @@ mv "$OUT/db.dump.part" "$OUT/db.dump"
 # verify the dump is readable (lists its table of contents)
 docker exec -i "$PG_CONTAINER" pg_restore --list < "$OUT/db.dump" > /dev/null
 
+# hosted workspace databases (P31: one ws_<id> database per workspace on this server) and the login roles they use
+docker exec "$PG_CONTAINER" pg_dumpall -U "$DB_USER" --roles-only > "$OUT/roles.sql"
+HOSTED=$(docker exec "$PG_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc "SELECT datname FROM pg_database WHERE datname ~ '^ws_[0-9a-f]{32}$' ORDER BY 1")
+for db in $HOSTED; do
+  mkdir -p "$OUT/hosted"
+  docker exec "$PG_CONTAINER" pg_dump -U "$DB_USER" -Fc "$db" > "$OUT/hosted/$db.dump.part"
+  mv "$OUT/hosted/$db.dump.part" "$OUT/hosted/$db.dump"
+  docker exec -i "$PG_CONTAINER" pg_restore --list < "$OUT/hosted/$db.dump" > /dev/null
+done
+
 [ -d "$DATA_DIR/files" ] && tar -C "$DATA_DIR" -czf "$OUT/files.tar.gz" files
 # secrets go in ENCRYPTED (see backup-secrets.sh); a dump without its MASTER_KEY cannot decrypt tenant credentials
 [ -e "$DATA_DIR/backups/secrets/latest.tar.gpg" ] && cp -L "$DATA_DIR/backups/secrets/latest.tar.gpg" "$OUT/secrets.tar.gpg"
-(cd "$OUT" && sha256sum * > SHA256SUMS)
+(cd "$OUT" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS)
 trap - ERR
 
 if [ -n "${BACKUP_REMOTE:-}" ] && command -v rclone >/dev/null; then
   rclone copy "$OUT" "$BACKUP_REMOTE/db/$TS"
 fi
 find "$DATA_DIR/backups/db" -mindepth 1 -maxdepth 1 -type d -mtime +"$KEEP_DAYS" -exec rm -rf {} +
-echo "backup ok: $OUT ($(du -sh "$OUT" | cut -f1))"
+echo "backup ok: $OUT ($(du -sh "$OUT" | cut -f1), hosted databases: $(echo $HOSTED | wc -w))"

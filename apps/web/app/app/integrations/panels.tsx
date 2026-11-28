@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, errText } from '../../../lib/api';
+import { openProtected } from '../../ui';
 
 const origin = () => (typeof window === 'undefined' ? '' : window.location.origin);
 function Msg({ err, note }: { err: string; note: string }) { return <>{err && <div className="err">{err}</div>}{note && <div className="ok">{note}</div>}</>; }
@@ -174,7 +175,22 @@ export function DatabasePanel({ onChange }: { onChange: () => void }) {
       <p className="row"><button className="ghost">Test connection</button>
         <button type="button" className="primary" disabled={!res?.ok} onClick={() => confirm('From now on your customers, orders, stock, invoices and payments are stored in this database. Records created before this are NOT copied. Continue?') && act(async () => { await api('/v1/data-store', { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, 'Connected. Tables were created in your database; the password is stored encrypted and never shown again.')}>Connect</button></p>
       {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables (needed later for setup).'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}</form>}
+    <HostedInfo />
     <Msg err={err} note={note} /></div>);
+}
+
+/** Our hosted database for this workspace (apps in their own containers use it when there is no database of your own). */
+function HostedInfo() {
+  const [h, setH] = useState<{ database: string; sizeMb: number; limitMb: number } | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => { api('/v1/data-stores').then((r) => setH(r.hosted ?? null)).catch(() => {}); }, []);
+  if (!h) return null;
+  const pct = Math.min(100, Math.round((h.sizeMb / h.limitMb) * 100));
+  return (<div className="panel"><b>Hosted database (ours)</b>
+    <p className="muted">Apps that run on their own keep your data here because you have not connected a database for them. Backed up nightly with everything else.</p>
+    <p>{h.sizeMb} MB of {h.limitMb} MB used ({pct}%){pct >= 70 ? ' · getting full: connect your own database or ask us for more space' : ''}</p>
+    <p className="row"><button className="ghost" onClick={() => openProtected('/v1/data-stores/hosted/export').catch((x) => setErr(errText(x)))}>Export everything</button></p>
+    {err && <div className="err">{err}</div>}</div>);
 }
 
 // ---------------------------------------------------------------- a database of its own for one app (P7)

@@ -67,7 +67,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - **P30: Data move tool** — ek DB se dusre DB (ya Sheet → DB) me app ka data copy, verify, switch.
 
 ## F. Hosted DB + guides
-- **P31: Hosted Postgres add-on** (paid app): auto provisioning, backups, export.
+- ✅ **P31 (done 2026-11-28, before P11; size limit reported, not enforced; price open): Hosted Postgres add-on** (paid app): auto provisioning, backups, export.
 - **P32: Guides.** Har app ki in-app guide + public docs pages: DB connect, Google Sheet, WhatsApp, Razorpay, AI keys, webhooks.
 
 ## Baad me / user decision

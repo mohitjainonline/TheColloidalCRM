@@ -68,7 +68,7 @@ export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adm
     const tid = req.user.tid;
     const [t, visible, store] = await Promise.all([
       readProfile(tid), d.gate.visible(tid),
-      d.adminPool.query<{ status: string }>(`SELECT status FROM data_stores WHERE tenant_id=$1 AND app_slug IS NULL AND status <> 'disconnected'`, [tid])
+      d.adminPool.query<{ status: string }>(`SELECT status FROM data_stores WHERE tenant_id=$1 AND app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`, [tid])
     ]);
     let counts: { customers: number; products: number; orders: number; invoices: number } | null = null;
     try { // a customer database that is down must not break the whole app shell

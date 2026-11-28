@@ -36,6 +36,7 @@ import { saasBillingRoutes } from './modules/saas-billing/routes.js';
 import { internalRoutes } from './modules/internal/routes.js';
 import { parseAppKeys } from './modules/internal/auth.js';
 import { EventBus } from './modules/bus/bus.js';
+import { HostedStores } from './modules/datastore/hosted.js';
 import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
 import type { FetchLike } from './modules/ai/types.js';
@@ -144,6 +145,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
     billing: { on: billingOn, cancelProvider: (id, atCycleEnd) => rzp ? rzp.cancelSubscription(id, atCycleEnd) : Promise.resolve() } });
   const billing = new BillingService({ adminPool, marketplace, gate, razorpay: rzp, config: bcfg });
   exposeBilling?.(billing);
+  // hosted (platform starter) stores for container apps of workspaces without a database of their own
+  const hosted = new HostedStores({ adminPool, vault, config: { enabled: config.HOSTED_DB_ENABLED, ownerUrl: config.DATABASE_OWNER_URL, host: config.HOSTED_DB_HOST, port: config.HOSTED_DB_PORT, limitMb: config.HOSTED_DB_LIMIT_MB } });
   await crmRoutes(app, router, pool);
   await catalogRoutes(app, router);
   await pricingRoutes(app, router);
@@ -161,9 +164,9 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   await gatewayRoutes(app, { gate, devApps, signingKey, ...appTarget });
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
-  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, bus, signingKey, devApps, ...appTarget });
+  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, bus, signingKey, devApps, ...appTarget });
   await integrationCatalogRoutes(app, pool);
-  await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks, devApps });
+  await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks, devApps, hosted });
   await webhookRoutes(app, { pool, vault, lookup: webhookLookup });
   const aiGateway = new AiGateway({ pool, vault, fetchImpl: aiFetch, sleep: aiSleep });
   await aiRoutes(app, { pool, data: router, gateway: aiGateway });

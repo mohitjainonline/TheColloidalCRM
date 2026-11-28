@@ -33,7 +33,11 @@ x-app-env: &app-env
   CORE_SIGNING_KEY: ${CORE_SIGNING_KEY:-}            # apps gateway; generate: openssl genpkey -algorithm ed25519 | base64 -w0
   APP_ENDPOINTS: ${APP_ENDPOINTS:-}
   APP_PUBLIC_KEYS: ${APP_PUBLIC_KEYS:-}              # slug=<base64 public key PEM>,... (app -> core calls); deploy/gen-app-keys.mjs writes it
-  DEV_APPS: ${DEV_APPS:-}                            # developer-only sample apps to offer (never in production)                  # default http://app-<slug>:8080 per app service
+  DEV_APPS: ${DEV_APPS:-}                            # developer-only sample apps to offer (never in production)
+  HOSTED_DB_ENABLED: ${HOSTED_DB_ENABLED:-false}     # hosted starter databases for container apps (P31), on this postgres
+  HOSTED_DB_HOST: ${HOSTED_DB_HOST:-postgres}
+  HOSTED_DB_PORT: ${HOSTED_DB_PORT:-5432}
+  HOSTED_DB_LIMIT_MB: ${HOSTED_DB_LIMIT_MB:-500}                  # default http://app-<slug>:8080 per app service
   GATEWAY_TIMEOUT_MS: ${GATEWAY_TIMEOUT_MS:-15000}
   RAZORPAY_PLATFORM_KEY_ID: ${RAZORPAY_PLATFORM_KEY_ID:-}          # SaaS billing: the platform's own Razorpay account (all three set = billing on)
   RAZORPAY_PLATFORM_KEY_SECRET: ${RAZORPAY_PLATFORM_KEY_SECRET:-}

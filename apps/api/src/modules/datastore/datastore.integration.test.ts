@@ -38,10 +38,13 @@ async function newTenant(name: string): Promise<Auth> {
 }
 /** Every tenant that connects gets its own empty database (a database can belong to one workspace only). */
 const mkdb = async (tag: string) => { const name = `tdb_${tag}_${run}`; await owner.query(`CREATE DATABASE ${name} OWNER ${ROLE}`); return name; };
-const good = (extra: object = {}) => ({ engine: 'postgres', host: 'db.test', port, database: 'crm', user: ROLE, password: ROLE_PW, tlsMode: 'verify', ...extra });
+// a database the test role owns (since migration 013 nobody but crm_app/crm_admin may connect to the platform database)
+let probeDb = '';
+const good = (extra: object = {}) => ({ engine: 'postgres', host: 'db.test', port, database: probeDb, user: ROLE, password: ROLE_PW, tlsMode: 'verify', ...extra });
 const test_ = (t: Auth, b: object) => call('POST', '/v1/data-store/test', t.accessToken, b);
 
 test('TEST: refuses unsafe targets, reports fixed categories, never echoes driver text or the password', { skip }, async () => {
+  probeDb = await mkdb('probe');
   const t = await newTenant('ds1');
   for (const b of [good({ host: '127.0.0.1' }), good({ host: 'localhost' }), good({ host: '10.0.0.5' }), good({ host: '169.254.169.254' }), good({ host: 'x.internal' }), good({ port: 22 }), good({ port: 443 })]) {
     const r = await test_(t, b); assert.equal(r.statusCode, 200, r.body);

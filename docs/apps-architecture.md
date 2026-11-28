@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6); the App Store and app UIs in the shell (P9, section 8); the Docker layout for apps (P10, section 9). The rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5); app-to-app calls, the event bus and the saga helper (P8, sections 4 and 6); the App Store and app UIs in the shell (P9, section 8); the Docker layout for apps (P10, section 9); hosted starter databases (P31, section 5). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -142,7 +142,21 @@ Routing through core keeps one place for auth, entitlement and audit; the extra 
   - Caddy refuses `/internal/*` from the internet.
 - **Isolation:** a database already claimed by one workspace for an app is refused for another (`409 datastore_belongs_to_other`, from the SDK).
 - **Web:** adding a container app asks where to keep its data (the workspace database, or a separate one). The app card has a Database button.
-- **Gap:** a workspace with no database of its own has nowhere to put a container app's data until the platform starter store exists (P31). It matters from P11 on, when the first real app moves into a container. Recommendation: build the starter store before P11.
+- **Gap closed by P31** (below): a workspace with no database of its own now gets a hosted one.
+
+**Built in P31** (migration `013_hosted_stores.sql`, `modules/datastore/hosted.ts`):
+- **What it is:** a workspace with no database of its own gets one on our Postgres the first time a container app needs it: database `ws_<tenant id>`, owned by a login role of the same name with a random password (vault-encrypted).
+- **Resolution order** for a container app: its own store → the workspace's own database → the hosted one. `data_stores.kind` is `byodb` or `hosted`. The modules still inside core use only `byodb` rows, so a hosted row never moves their data off the platform database.
+- **Isolation:**
+  - The role has no superuser, CREATEDB or CREATEROLE, a connection limit of 10, and `statement_timeout` 15 s.
+  - `PUBLIC` has no CONNECT on any workspace database, nor on the platform database (migration 013 revokes it; `crm_app`/`crm_admin` have their own grants).
+  - Tested: a role opens only its own database.
+  - Connections stay on the internal network (`HOSTED_DB_HOST`, default `postgres`), without TLS.
+- **Concurrency:** creation runs under a per-workspace advisory lock (tested: two requests at once give one database).
+- **Backups:** `deploy/backup.sh` also dumps every `ws_*` database (verified with `pg_restore --list`) and the roles (`pg_dumpall --roles-only`). `restore.sh` restores them on a full restore. The hosted part of the restore has not been run yet: there is no hosted database on the live server.
+- **Export:** `GET /v1/data-stores/hosted/export` returns the whole database as gzipped JSON lines; the Settings database panel shows the size against `HOSTED_DB_LIMIT_MB` (default 500) and an Export button.
+- **Config:** `HOSTED_DB_ENABLED` (default off), `HOSTED_DB_HOST`/`HOSTED_DB_PORT`, `HOSTED_DB_LIMIT_MB`. Creation uses `DATABASE_OWNER_URL`.
+- **Not yet:** enforcing the size limit (only reported, warning at 70 %), deleting a workspace's hosted database, pricing it (open decision), a separate database machine once there are more than a handful of workspaces.
 
 **Several apps in one store** must not collide:
 
@@ -382,6 +396,7 @@ Each extraction moves that module's tests into `apps/<slug>` and adds an end-to-
 
 - Trial length per app, and prices (tasks.md "Baad me").
 - Retention of a cancelled app's data on the platform starter store (suggest 90 days, then export link + delete).
+- Hosted database: free starter with a size limit, or a paid add-on? Limit per workspace? (P31 reports size only.)
 - Must a workspace pick a store before its first app, or start on the platform starter store? Suggest: start on the starter store, offer "connect your own" during install. This needs the starter store (P31) before P11.
 
 Decided: always the saga for cross-app writes (section 6); swap file added (section 10).
