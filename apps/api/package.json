@@ -11,6 +11,7 @@
     "migrate": "node dist/migrate.js"
   },
   "dependencies": {
+    "@crm/app-sdk": "*",
     "@crm/db": "*",
     "@crm/ports": "*",
     "@crm/shared": "*",

@@ -18,7 +18,7 @@ export default function Apps() {
   async function toggle(p: PluginRow, install: boolean) {
     setBusy(true);
     try {
-      await api(`/v1/apps/${p.slug}/${install ? 'subscribe' : 'cancel'}`, { body: install ? { withDependencies: true } : {} });
+      await api(`/v1/marketplace/apps/${p.slug}/${install ? 'subscribe' : 'cancel'}`, { body: install ? { withDependencies: true } : {} });
       await refresh(); setAdding(null); setRemoving(null);
       if (install && p.setup === 'connect') { toast(`${p.name} added. One more step: connect your account.`); setSetup({ ...p, installed: true }); }
       else toast(install ? `${p.name} added` : `${p.name} turned off. Your data is kept.`);

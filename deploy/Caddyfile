@@ -7,6 +7,7 @@
 	reverse_proxy web:3000
 }
 
+# api: core. App containers are never exposed here; core's gateway forwards /v1/apps/<slug>/* to them on the internal network.
 api.{$DOMAIN} {
 	encode zstd gzip
 	request_body {

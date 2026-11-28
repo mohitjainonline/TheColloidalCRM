@@ -3,7 +3,7 @@ export { uuidv7 } from './ids.js';
 export { defineManifest, manifestSchema, type AppManifest, type AppManifestInput } from './manifest.js';
 
 export { signToken, verifyToken, generateKeyPair, TokenError, type InternalClaims, type ClaimsInput, type KeyInput, type VerifyExpect } from './auth/tokens.js';
-export { contextFromClaims, type TenantContext } from './auth/context.js';
+export { contextFromClaims, requirePerm, type TenantContext } from './auth/context.js';
 
 export type { Engine, StoreConfig, Db, EngineAdapter, StoreResolver } from './store/types.js';
 export { PostgresAdapter } from './store/postgres.js';

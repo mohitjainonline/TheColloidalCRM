@@ -5,7 +5,7 @@ COPY package.json package-lock.json* tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/api ./apps/api
 RUN npm ci --workspace=@crm/api --include-workspace-root --ignore-scripts || npm install --workspace=@crm/api --include-workspace-root --ignore-scripts
-RUN npx tsc -b packages/shared packages/db packages/ports apps/api
+RUN npx tsc -b packages/shared packages/db packages/ports packages/app-sdk apps/api
 
 FROM node:22-alpine
 WORKDIR /app

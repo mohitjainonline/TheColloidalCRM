@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7). The rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -90,6 +90,18 @@ export interface AppManifest {
 3. Core forwards to `http://app-orders:8080/orders?status=open` with header `X-Crm-Internal: <JWT>` signed by core (EdDSA; claims `iss=core`, `aud=orders`, `tid`, `uid`, `roles`, `mode=full|read_only`, `exp=60s`). The user's original token is **not** forwarded.
 4. App verifies the signature with core's public key (SDK). It never trusts a tenant id from the client.
 5. Timeouts: 15 s default, 60 s for PDF/import routes. App unreachable → core answers `503 app_unavailable` ("Orders is restarting, try again in a minute"). Data store unreachable → app answers `503 datastore_unavailable` (unchanged from today).
+
+**Built in P5** (`apps/api/src/modules/gateway/gateway.ts`):
+
+- Only apps with `runtime: 'container'` in the registry are routed (today only the dev sample `hello`, offered when `DEV_APPS=hello`). Apps still inside core keep their old routes until extracted.
+- The body passes through unparsed (25 MB cap). Request headers are allow-listed (`accept`, `content-type`, `idempotency-key`, conditional headers). `authorization`, cookies and any client-sent `x-crm-internal` are dropped. Response headers are allow-listed too, so an app cannot set cookies on our domain. Redirects are passed on, not followed.
+- Paths with dot segments or a segment starting with `_` (`/_events`, `/_health`) get 404. App-internal routes are reachable only from core.
+- The token carries `perms` (the person's permissions). Apps check them with the SDK's `requirePerm(ctx, 'order.create')`.
+- `read_only` access: core itself refuses writes and forwards reads with `mode: read_only`.
+- Errors: `503 app_unavailable` (connection refused), `504 app_timeout` (`GATEWAY_TIMEOUT_MS`, default 15 s; 60 s for `/pdf`, `/import`, `/export`), `503 gateway_not_configured` (no `CORE_SIGNING_KEY`).
+- Config: `CORE_SIGNING_KEY` (Ed25519 private key; generate with `openssl genpkey -algorithm ed25519 | base64 -w0`, add it to `/data/crm.env`, then run `deploy/backup-secrets.sh`). Apps get the matching public key as `CORE_PUBLIC_KEY`. `APP_ENDPOINTS` overrides the default `http://app-<slug>:8080`.
+- The App Store API moved to `/v1/marketplace/apps`, so `/v1/apps/<slug>/*` belongs only to the gateway.
+- Caddy needs no change: `api.<domain>` already goes to core, and app containers have no public port.
 
 **App → app (internal API).** Orders needs a customer and a quote:
 `POST http://core:4000/internal/apps/products/quote` with a **service token** (the app's own key pair, registered at deploy).
@@ -188,7 +200,7 @@ stateDiagram-v2
 - `service.ts`: subscribe (`409 app_dependency_missing`, or `withDependencies: true` adds them in order) and cancel (`409 app_has_dependents`). A first subscribe starts a 14-day trial. Subscribing again after a cancel is `active` with no second trial. Until P6, nothing is charged and trial end is not enforced.
 - `tenants.settings.plugins` is now a **mirror** of the visible apps, written in the same transaction and pushed to a BYODB tenant's database before commit. Business rules still running in core read it there (for example, orders reserve stock only with Inventory).
 - Backfill: existing workspaces got `active`/`legacy` rows for the 4 former core modules plus their former plugins (all of them if they had no list). Checked on a restored copy of live data on 2026-11-28: 3 workspaces, 1 got all 9 apps, 2 got the 4 core apps.
-- API: `GET /v1/apps`, `POST /v1/apps/:slug/subscribe`, `POST /v1/apps/:slug/cancel` (permission `plugin.manage`). The web Apps page uses them; the menu shows only subscribed apps.
+- API: `GET /v1/marketplace/apps`, `POST /v1/marketplace/apps/:slug/subscribe`, `POST /v1/marketplace/apps/:slug/cancel` (permission `plugin.manage`). The web Apps page uses them; the menu shows only subscribed apps.
 
 ## 8. Folder layout
 
@@ -229,6 +241,7 @@ apps/<slug>/                      one folder per app = one container
 apps/api/                         core today (P20 shrinks it to login, workspace, billing, marketplace, data stores)
   src/modules/marketplace/        app registry, subscriptions, entitlement gate (P4)
   src/modules/workspace/          workspace summary and business profile
+  src/modules/gateway/            /v1/apps/<slug>/* -> app container (P5)
 apps/web/                         web shell + marketing site
 ```
 

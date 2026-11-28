@@ -26,6 +26,9 @@ x-app-env: &app-env
   META_APP_SECRET: ${META_APP_SECRET:-}
   META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
   META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v21.0}
+  CORE_SIGNING_KEY: ${CORE_SIGNING_KEY:-}            # apps gateway; generate: openssl genpkey -algorithm ed25519 | base64 -w0
+  APP_ENDPOINTS: ${APP_ENDPOINTS:-}                  # default http://app-<slug>:8080 per app service
+  GATEWAY_TIMEOUT_MS: ${GATEWAY_TIMEOUT_MS:-15000}
 
 services:
   caddy:

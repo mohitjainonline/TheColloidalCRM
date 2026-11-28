@@ -63,7 +63,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [ws, setWs] = useState<Workspace | null>(null);
   const [plugins, setPlugins] = useState<PluginRow[]>([]);
   const refresh = useCallback(async () => {
-    const [w, p] = await Promise.all([api('/v1/workspace').catch(() => null), api('/v1/apps').catch(() => ({ data: [] }))]);
+    const [w, p] = await Promise.all([api('/v1/workspace').catch(() => null), api('/v1/marketplace/apps').catch(() => ({ data: [] }))]);
     if (w) setWs(w);
     setPlugins(p.data);
   }, []);

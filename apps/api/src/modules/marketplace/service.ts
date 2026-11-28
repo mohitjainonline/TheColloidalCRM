@@ -5,9 +5,9 @@ import { audit } from '../common/helpers.js';
 import { syncMirror } from '../datastore/sync.js';
 import type { TestHooks } from '../datastore/postgres.js';
 import { accessFor, type EntitlementGate, type SubStatus } from './entitlements.js';
-import { APPS, appBySlug, dependentsOf } from './registry.js';
+import { APPS, appBySlug, dependentsOf, isOffered } from './registry.js';
 
-export interface MarketplaceDeps { adminPool: Pool; pool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks }
+export interface MarketplaceDeps { adminPool: Pool; pool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; devApps?: readonly string[] }
 interface SubRow { app_slug: string; status: SubStatus; trial_ends_at: Date | null }
 
 const names = (slugs: string[]) => {
@@ -38,7 +38,7 @@ export class Marketplace {
 
   async list(tenantId: string) {
     const subs = new Map((await this.d.adminPool.query<SubRow>('SELECT app_slug, status, trial_ends_at FROM app_subscriptions WHERE tenant_id=$1', [tenantId])).rows.map((r) => [r.app_slug, r]));
-    return APPS.map((a) => {
+    return APPS.filter((a) => isOffered(a.slug, this.d.devApps ?? [])).map((a) => {
       const s = subs.get(a.slug);
       return { ...a, status: s?.status ?? null, access: accessFor(s?.status), trialEndsAt: s?.trial_ends_at ?? null,
         missingDependencies: a.dependsOn.filter((x) => accessFor(subs.get(x)?.status) !== 'full') };
@@ -46,7 +46,7 @@ export class Marketplace {
   }
 
   async subscribe(tenantId: string, slug: string, actorId: string, opts: { withDependencies?: boolean } = {}): Promise<{ added: string[] }> {
-    if (!appBySlug(slug)) throw notFound('App not found');
+    if (!isOffered(slug, this.d.devApps ?? [])) throw notFound('App not found');
     const added = await this.change(tenantId, async (c, subs) => {
       const missing = appBySlug(slug)!.dependsOn.flatMap((x) => withDeps(x)).filter((x, i, all) => all.indexOf(x) === i && accessFor(subs.get(x)) !== 'full');
       if (missing.length && !opts.withDependencies)

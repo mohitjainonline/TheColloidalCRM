@@ -10,6 +10,7 @@ export interface InternalClaims {
   iss: string; aud: string; sub: string;
   tid: string;                       // tenant (workspace) id; the only source of tenant identity inside an app
   uid?: string; roles?: string[];
+  perms?: string[];                  // the person's permissions in this workspace (e.g. 'order.create'), set by core
   mode?: 'full' | 'read_only';       // entitlement decided by core (read_only = subscription lapsed)
   scopes?: string[];
   iat: number; exp: number; jti: string;

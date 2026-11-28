@@ -10,7 +10,7 @@ const claims = { iss: 'core', aud: 'orders', sub: 'user:u1', tid: 't1', uid: 'u1
 test('tokens: a core token verifies for its app and yields the tenant context', () => {
   const c = verifyToken(core.publicKey, signToken(core.privateKey, claims), { aud: 'orders', iss: 'core' });
   assert.equal(c.tid, 't1');
-  assert.deepEqual(contextFromClaims(c), { tenantId: 't1', userId: 'u1', roles: ['owner'], mode: 'full', caller: 'user:u1', scopes: [] });
+  assert.deepEqual(contextFromClaims(c), { tenantId: 't1', userId: 'u1', roles: ['owner'], perms: [], mode: 'full', caller: 'user:u1', scopes: [] });
 });
 
 test('tokens: wrong audience, wrong issuer, wrong key, expired, tampered and alg tricks are refused', () => {

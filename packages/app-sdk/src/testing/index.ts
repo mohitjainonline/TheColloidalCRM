@@ -18,9 +18,9 @@ export async function scratchDatabase(label: string): Promise<{ url: string; dro
 }
 
 /** What core's gateway would send for a person using the app. */
-export function userToken(corePrivateKey: KeyInput, o: { app: string; tenantId: string; userId?: string; roles?: string[]; mode?: 'full' | 'read_only' }): string {
+export function userToken(corePrivateKey: KeyInput, o: { app: string; tenantId: string; userId?: string; roles?: string[]; perms?: string[]; mode?: 'full' | 'read_only' }): string {
   const uid = o.userId ?? 'user-1';
-  return signToken(corePrivateKey, { iss: 'core', aud: o.app, sub: `user:${uid}`, tid: o.tenantId, uid, roles: o.roles ?? ['owner'], mode: o.mode ?? 'full' });
+  return signToken(corePrivateKey, { iss: 'core', aud: o.app, sub: `user:${uid}`, tid: o.tenantId, uid, roles: o.roles ?? ['owner'], perms: o.perms ?? ['*'], mode: o.mode ?? 'full' });
 }
 
 /** What core's event bus would send when delivering an event. */

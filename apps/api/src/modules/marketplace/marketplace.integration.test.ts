@@ -21,7 +21,7 @@ const sender: WhatsAppSender = { async sendText(a) { sent.push(a.body); return {
 before(async () => {
   if (!enabled) return;
   // the REAL product default: DEFAULT_APPS is empty (the test script sets it to 'all' for the other suites)
-  const config = { ...loadConfig(), DEFAULT_APPS: '' };
+  const config = { ...loadConfig(), DEFAULT_APPS: '', DEV_APPS: '' };
   admin = createPool(config.DATABASE_ADMIN_URL!, 4);
   app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, whatsappSender: sender, aiFetch: (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch });
 });
@@ -42,9 +42,9 @@ async function salesperson(tenantId: string, name: string) {
   await admin.query(`INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,(SELECT id FROM roles WHERE tenant_id=$1 AND name='salesperson'))`, [tenantId, u.id]);
   return (await app.inject({ method: 'POST', url: '/v1/auth/login', payload: { email, password: PW } })).json().accessToken as string;
 }
-const subscribe = (t: Auth, slug: string, withDependencies?: boolean) => call('POST', `/v1/apps/${slug}/subscribe`, t.accessToken, withDependencies === undefined ? {} : { withDependencies });
-const cancel = (t: Auth, slug: string) => call('POST', `/v1/apps/${slug}/cancel`, t.accessToken, {});
-const apps = async (t: Auth) => (await call('GET', '/v1/apps', t.accessToken)).json().data as AppRow[];
+const subscribe = (t: Auth, slug: string, withDependencies?: boolean) => call('POST', `/v1/marketplace/apps/${slug}/subscribe`, t.accessToken, withDependencies === undefined ? {} : { withDependencies });
+const cancel = (t: Auth, slug: string) => call('POST', `/v1/marketplace/apps/${slug}/cancel`, t.accessToken, {});
+const apps = async (t: Auth) => (await call('GET', '/v1/marketplace/apps', t.accessToken)).json().data as AppRow[];
 const mirror = async (t: Auth) => (await admin.query(`SELECT settings->'plugins' AS p FROM tenants WHERE id=$1`, [t.tenantId])).rows[0].p as string[];
 const order = (t: Auth, customerId: string, productId: string, qty: number) =>
   call('POST', '/v1/orders', t.accessToken, { customerId, lines: [{ productId, qty }] }, { 'idempotency-key': randomUUID() });
@@ -74,7 +74,7 @@ test('NEW WORKSPACE IS EMPTY: no apps at all, and every app route (Customers inc
   const conn = await call('POST', '/v1/connections', t.accessToken, { kind: 'ai', provider: 'openai', secrets: { apiKey: 'sk-test-1234567890' }, config: { model: 'm' } });
   assert.deepEqual([conn.statusCode, conn.json().error.code], [403, 'app_not_subscribed']);
   // core stays free
-  for (const url of ['/v1/workspace', '/v1/business-profile', '/v1/me', '/v1/apps', '/v1/data-store']) assert.equal((await call('GET', url, t.accessToken)).statusCode, 200, url);
+  for (const url of ['/v1/workspace', '/v1/business-profile', '/v1/me', '/v1/marketplace/apps', '/v1/data-store']) assert.equal((await call('GET', url, t.accessToken)).statusCode, 200, url);
   // unauthenticated callers still get 401, not an app error
   assert.equal((await app.inject({ method: 'GET', url: '/v1/customers' })).statusCode, 401);
 });
@@ -99,9 +99,9 @@ test('DEPENDENCIES: an app needs its dependencies first; they can come along in 
   const blocked = await cancel(t, 'customers');
   assert.deepEqual([blocked.statusCode, blocked.json().error.code, blocked.json().error.message], [409, 'app_has_dependents', 'Orders uses Customers. Turn it off first.']);
   const sp = await salesperson(t.tenantId, 'sp-mk2');
-  assert.equal((await call('POST', '/v1/apps/invoices/subscribe', sp, {})).statusCode, 403);   // only people who manage apps
+  assert.equal((await call('POST', '/v1/marketplace/apps/invoices/subscribe', sp, {})).statusCode, 403);   // only people who manage apps
   assert.equal((await subscribe(t, 'nonsense')).statusCode, 404);
-  assert.equal((await call('POST', '/v1/apps/orders/subscribe', t.accessToken, { extra: 1 })).statusCode, 400);
+  assert.equal((await call('POST', '/v1/marketplace/apps/orders/subscribe', t.accessToken, { extra: 1 })).statusCode, 400);
 
   assert.deepEqual((await cancel(t, 'orders')).json(), { slug: 'orders', cancelled: true });
   assert.deepEqual((await cancel(t, 'orders')).json(), { slug: 'orders', cancelled: false });   // already off
