@@ -176,3 +176,35 @@ export function DatabasePanel({ onChange }: { onChange: () => void }) {
       {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables (needed later for setup).'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}</form>}
     <Msg err={err} note={note} /></div>);
 }
+
+// ---------------------------------------------------------------- a database of its own for one app (P7)
+/** For apps that run in their own container: keep this app's data in a separate PostgreSQL database, or use the workspace one. */
+export function AppDatabasePanel({ slug, name, onChange }: { slug: string; name: string; onChange: () => void }) {
+  const [info, setInfo] = useState<any>(null);
+  const [f, setF] = useState({ host: '', port: '5432', database: '', user: '', password: '', tlsMode: 'verify' });
+  const [res, setRes] = useState<any>(null);
+  const load = useCallback(() => { api('/v1/data-stores').then(setInfo).catch(() => {}); onChange(); }, [onChange]);
+  useEffect(() => { load(); }, [load]);
+  const { err, note, setErr, setNote, act } = useAct(load);
+  const payload = () => ({ engine: 'postgres', host: f.host, port: Number(f.port), database: f.database, user: f.user, password: f.password, tlsMode: f.tlsMode });
+  const runTest = async (e: FormEvent) => { e.preventDefault(); setErr(''); setNote(''); setRes(null); try { setRes(await api('/v1/data-store/test', { body: payload() })); } catch (x) { setErr(errText(x)); } };
+  const own = info?.apps?.find((s: any) => s.app_slug === slug);
+  const ws = info?.workspace;
+  return (<div>
+    <div className="panel" style={{ border: '1px solid var(--muted)' }}>{name} can keep its data in <b>your workspace database</b>{ws ? <> ({ws.host} / {ws.database_name})</> : ' (not connected yet)'} or in <b>a separate database just for this app</b>. Changing later does not move existing records.</div>
+    {own ? <div className="panel"><b>Separate database</b> <span className="badge">{own.status}</span>
+      <p>{own.engine} · {own.host}:{own.port} / {own.database_name}</p>
+      <p className="row"><button className="ghost" onClick={() => confirm(`Switch ${name} back to the workspace database? Records already in the separate database stay there.`) && act(() => api(`/v1/data-stores/apps/${slug}`, { method: 'DELETE' }), 'Back on the workspace database')}>Use workspace database</button></p></div>
+    : <form className="panel" onSubmit={runTest}><b>Separate PostgreSQL database for {name}</b>
+      <p className="muted">Use an empty database and a user that can create tables; {name} sets up its own tables. Allow our server in your firewall{info?.egressIp ? <>: <code>{info.egressIp}</code></> : ''}.</p>
+      <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
+        <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
+        <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>
+      <div className="row"><div><label>User</label><input required autoComplete="off" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
+        <div><label>Password</label><input required type="password" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
+        <div><label>TLS</label><select value={f.tlsMode} onChange={(e) => setF({ ...f, tlsMode: e.target.value })}><option value="verify">verify certificate</option><option value="require">require (self-signed ok)</option></select></div></div>
+      <p className="row"><button className="ghost">Test connection</button>
+        <button type="button" className="primary" disabled={!res?.ok} onClick={() => act(async () => { await api(`/v1/data-stores/apps/${slug}`, { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, `Connected. ${name} now keeps its data there.`)}>Use this database</button></p>
+      {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables.'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}</form>}
+    <Msg err={err} note={note} /></div>);
+}

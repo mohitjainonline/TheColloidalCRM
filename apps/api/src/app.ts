@@ -33,6 +33,8 @@ import { gatewayRoutes, loadSigningKey, parseEndpoints } from './modules/gateway
 import { BillingService, billingConfig } from './modules/saas-billing/service.js';
 import { RazorpayPlatformHttp, type PlatformRazorpay } from './modules/saas-billing/razorpay.js';
 import { saasBillingRoutes } from './modules/saas-billing/routes.js';
+import { internalRoutes } from './modules/internal/routes.js';
+import { parseAppKeys } from './modules/internal/auth.js';
 import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
 import type { FetchLike } from './modules/ai/types.js';
@@ -154,7 +156,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
   await gatewayRoutes(app, { gate, devApps, signingKey: loadSigningKey(config.CORE_SIGNING_KEY), endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS, fetch: appFetch });
   await integrationCatalogRoutes(app, pool);
-  await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks });
+  await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks, devApps });
+  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks });
   await webhookRoutes(app, { pool, vault, lookup: webhookLookup });
   const aiGateway = new AiGateway({ pool, vault, fetchImpl: aiFetch, sleep: aiSleep });
   await aiRoutes(app, { pool, data: router, gateway: aiGateway });

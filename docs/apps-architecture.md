@@ -1,6 +1,6 @@
 # Apps architecture: free core + paid apps, one container per app
 
-Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7). The rest is design. Written 2026-11-28 against migration 008.
+Status: design (P2 of `docs/tasks.md`). Built so far: the app SDK and the sample app (P3, section 8); the app registry, subscriptions and entitlement gate in core (P4, section 7); the gateway (P5, section 4); SaaS billing (P6, section 7); per-app database choice (P7, section 5). The rest is design. Written 2026-11-28 against migration 008.
 Related: [`byodb-design.md`](byodb-design.md) (where data lives, engines, Sheets mode), [`architecture.md`](architecture.md) (server, backups, portability).
 
 ## 1. The model in one paragraph
@@ -122,7 +122,21 @@ Routing through core keeps one place for auth, entitlement and audit; the extra 
 
 **A store always belongs to exactly one tenant.** App tables have no `tenant_id` and no row-level security; isolation is the store itself. The SDK enforces it: the first tenant to migrate a store claims it (`<prefix>store_owner`), and any other tenant gets `409 datastore_belongs_to_other`.
 
-`data_stores` gets `app_slug text NULL`; the unique index becomes `(tenant_id, coalesce(app_slug, ''))` for live rows (P7).
+**Built in P7** (migration `011_per_app_stores.sql`, `modules/datastore/app-stores.ts`, `modules/internal/`):
+
+- `data_stores.app_slug` (NULL = workspace default). There is one live store per (workspace, app) and one live default. Every query that serves the apps still inside core now reads only the default (`app_slug IS NULL`).
+- **Only container apps can have their own store.** Apps still inside core (Customers, Orders, ...) share the workspace database, because their tables reference each other. `POST /v1/data-stores/apps/customers` answers `409 app_uses_workspace_store`.
+- API:
+  - `GET /v1/data-stores` lists the workspace store and the per-app stores.
+  - `POST /v1/data-stores/apps/:slug` checks the connection (same safety rules and rate limit as the workspace store; the user must be able to create tables), then saves it encrypted. Nothing is provisioned: the app migrates its own prefixed tables.
+  - `DELETE /v1/data-stores/apps/:slug` sends the app back to the workspace database; records already in the separate database stay there (moving them is P30).
+- **Internal API:** `GET /internal/datastores/:app`, called by the SDK's `coreResolver`.
+  - The caller is authenticated by the app's own Ed25519 key (`APP_PUBLIC_KEYS`, `iss=app:<slug>`, `aud=core`). An app reads only its own store, and only for a workspace that has the app.
+  - It returns the app's store, else the workspace store, else `409 datastore_not_configured`. The connection is decrypted and pinned to the checked address.
+  - Caddy refuses `/internal/*` from the internet.
+- **Isolation:** a database already claimed by one workspace for an app is refused for another (`409 datastore_belongs_to_other`, from the SDK).
+- **Web:** adding a container app asks where to keep its data (the workspace database, or a separate one). The app card has a Database button.
+- **Gap:** a workspace with no database of its own has nowhere to put a container app's data until the platform starter store exists (P31). It matters from P11 on, when the first real app moves into a container. Recommendation: build the starter store before P11.
 
 **Several apps in one store** must not collide:
 
@@ -263,6 +277,7 @@ apps/api/                         core today (P20 shrinks it to login, workspace
   src/modules/workspace/          workspace summary and business profile
   src/modules/gateway/            /v1/apps/<slug>/* -> app container (P5)
   src/modules/saas-billing/       Razorpay subscriptions, webhooks, GST invoices, lifecycle (P6)
+  src/modules/internal/           app -> core API: app key auth, store resolution (P7; events and calls in P8)
 apps/web/                         web shell + marketing site
 ```
 
@@ -316,6 +331,6 @@ Each extraction moves that module's tests into `apps/<slug>` and adds an end-to-
 
 - Trial length per app, and prices (tasks.md "Baad me").
 - Retention of a cancelled app's data on the platform starter store (suggest 90 days, then export link + delete).
-- Must a workspace pick a store before its first app, or start on the platform starter store? Suggest: start on the starter store, offer "connect your own" during install.
+- Must a workspace pick a store before its first app, or start on the platform starter store? Suggest: start on the starter store, offer "connect your own" during install. This needs the starter store (P31) before P11.
 
 Decided: always the saga for cross-app writes (section 6); swap file added (section 10).

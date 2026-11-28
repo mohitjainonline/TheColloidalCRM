@@ -27,7 +27,8 @@ x-app-env: &app-env
   META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
   META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v21.0}
   CORE_SIGNING_KEY: ${CORE_SIGNING_KEY:-}            # apps gateway; generate: openssl genpkey -algorithm ed25519 | base64 -w0
-  APP_ENDPOINTS: ${APP_ENDPOINTS:-}                  # default http://app-<slug>:8080 per app service
+  APP_ENDPOINTS: ${APP_ENDPOINTS:-}
+  APP_PUBLIC_KEYS: ${APP_PUBLIC_KEYS:-}              # slug=<base64 public key PEM>,... (app -> core calls)                  # default http://app-<slug>:8080 per app service
   GATEWAY_TIMEOUT_MS: ${GATEWAY_TIMEOUT_MS:-15000}
   RAZORPAY_PLATFORM_KEY_ID: ${RAZORPAY_PLATFORM_KEY_ID:-}          # SaaS billing: the platform's own Razorpay account (all three set = billing on)
   RAZORPAY_PLATFORM_KEY_SECRET: ${RAZORPAY_PLATFORM_KEY_SECRET:-}

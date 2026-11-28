@@ -10,7 +10,7 @@ This is the smallest complete app on [`@crm/app-sdk`](../../packages/app-sdk). C
 | `src/main.ts` | container entry point (env, core client, outbox poller) |
 | `src/hello.integration.test.ts` | auth, per-tenant stores, read-only mode, event round trip |
 
-Run locally once core's internal endpoints exist (P5/P8). Until then, set `DEV_DATABASE_URL` so every tenant uses one Postgres:
+In production core decides each workspace's store (`GET /internal/datastores/hello`, P7). Core needs this app's public key in `APP_PUBLIC_KEYS`. For local development without core, set `DEV_DATABASE_URL` so every tenant uses one Postgres:
 
 ```
 CORE_URL=http://localhost:4000 CORE_PUBLIC_KEY="$(cat core.pub)" APP_PRIVATE_KEY="$(cat hello.key)" \

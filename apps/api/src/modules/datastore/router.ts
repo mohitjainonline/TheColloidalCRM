@@ -55,7 +55,7 @@ export class DataRouter implements TenantPools {
     if (c && Date.now() - c.at < (this.d.hooks?.descTtlMs ?? DESC_TTL)) return c.store;
     const store = (await this.d.adminPool.query<Store>(
       `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version, schema_version FROM data_stores
-        WHERE tenant_id=$1 AND status <> 'disconnected' AND secret_enc IS NOT NULL`, [tenantId])).rows[0];
+        WHERE tenant_id=$1 AND app_slug IS NULL AND status <> 'disconnected' AND secret_enc IS NOT NULL`, [tenantId])).rows[0];
     this.descs.set(tenantId, { at: Date.now(), store });
     return store;
   }

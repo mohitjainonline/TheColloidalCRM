@@ -9,6 +9,7 @@ import type { ClientConfig } from 'pg';
 import { connectionConfig, testPostgres, type StoreInput, type TestHooks, type TestResult } from './postgres.js';
 import { provisionStore, type TenantProfile } from './provision.js';
 import { latestSchemaVersion, type DataRouter } from './router.js';
+import { appBySlug, isOffered } from '../marketplace/registry.js';
 
 const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
 const SUPPORTED = ['postgres'] as const; // mysql, mssql, mongo, sheets follow (see docs/byodb-design.md)
@@ -23,7 +24,7 @@ const body = z.object({
   tlsMode: z.enum(['verify', 'require']).default('verify')
 }).strict();
 
-export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; egressIp?: string; hooks?: TestHooks }): Promise<void> {
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; egressIp?: string; hooks?: TestHooks; devApps?: readonly string[] }): Promise<void> {
   const guard = requirePerm('integration.manage');
   // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
   const recent = new Map<string, number[]>();
@@ -49,7 +50,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     egressIp: d.egressIp ?? null,
     supportedEngines: SUPPORTED,
     latestSchemaVersion: await latestSchemaVersion(),
-    store: await withTenant(d.pool, req.user.tid, async (c) => (await c.query(`SELECT ${PUBLIC} FROM data_stores WHERE status <> 'disconnected'`)).rows[0] ?? null)
+    store: await withTenant(d.pool, req.user.tid, async (c) => (await c.query(`SELECT ${PUBLIC} FROM data_stores WHERE app_slug IS NULL AND status <> 'disconnected'`)).rows[0] ?? null)
   }));
 
   app.post('/v1/data-store/test', { preHandler: guard }, async (req) => {
@@ -67,7 +68,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     const id = randomUUID();
     const { schemaVersion } = await provisionStore(await configFor(b), await profileOf(req.user.tid)); // installs/updates the schema in THEIR database
     const row = await withTenant(d.pool, req.user.tid, async (c) => {
-      if ((await c.query(`SELECT 1 FROM data_stores WHERE status <> 'disconnected'`)).rowCount) throw new AppError(409, 'datastore_exists', 'A database is already connected. Disconnect it first.');
+      if ((await c.query(`SELECT 1 FROM data_stores WHERE app_slug IS NULL AND status <> 'disconnected'`)).rowCount) throw new AppError(409, 'datastore_exists', 'A database is already connected. Disconnect it first.');
       const { data, keyVersion } = d.vault.encrypt(JSON.stringify({ user: b.user, password: b.password }), `${req.user.tid}:${id}`);
       const r = (await c.query(
         `INSERT INTO data_stores (id, tenant_id, engine, host, port, database_name, tls_mode, secret_enc, key_version, server_version, schema_version, last_checked_at, created_by)
@@ -84,7 +85,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   app.post('/v1/data-store/check', { preHandler: guard }, async (req) => {
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
     const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
-      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
+      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
     if (!cur) throw notFound('No database is connected');
     const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
     const t = await testPostgres({ host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred }, d.hooks);
@@ -97,7 +98,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   // the business profile (company name, GSTIN, state, currency, timezone, policies) is mirrored into the customer's database; re-copy it after a change
   app.post('/v1/data-store/sync-profile', { preHandler: guard }, async (req) => {
     const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
-      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
+      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
     if (!cur) throw notFound('No database is connected');
     const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
     await provisionStore(await configFor({ host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred }), await profileOf(req.user.tid));
@@ -108,7 +109,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   app.post('/v1/data-store/upgrade', { preHandler: guard }, async (req) => {
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many requests; try again in a few minutes');
     const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
-      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
+      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
     if (!cur) throw notFound('No database is connected');
     const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
     const { schemaVersion } = await provisionStore(await configFor({ host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred }), await profileOf(req.user.tid));
@@ -122,11 +123,62 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
 
   app.delete('/v1/data-store', { preHandler: guard }, async (req, reply) => {
     await withTenant(d.pool, req.user.tid, async (c) => {
-      const r = await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE status <> 'disconnected' RETURNING id`);
+      const r = await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE app_slug IS NULL AND status <> 'disconnected' RETURNING id`);
       if (!r.rowCount) throw notFound('No database is connected');
       await audit(c, req.user.tid, req.user.sub, 'datastore.disconnect', 'data_store', r.rows[0].id);
     });
     d.router.evict(req.user.tid);
+    return reply.status(204).send();
+  });
+
+  // ------------------------------------------------------------------ per-app stores (P7)
+  // An app that runs in its own container may keep this workspace's data in a separate database. The app installs and
+  // upgrades its own (prefixed) tables there through the SDK; nothing is provisioned here. Apps still inside core share
+  // the workspace database (their tables reference each other).
+  const appParam = z.object({ slug: z.string().min(1).max(40) });
+  const containerApp = (slug: string) => {
+    const a = appBySlug(slug);
+    if (!a || !isOffered(slug, d.devApps ?? [])) throw notFound('App not found');
+    if (a.runtime !== 'container') throw new AppError(409, 'app_uses_workspace_store', `${a.name} uses your workspace database until it moves to its own container.`);
+    return a;
+  };
+
+  app.get('/v1/data-stores', { preHandler: guard }, async (req) => {
+    const rows = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(`SELECT app_slug, ${PUBLIC} FROM data_stores WHERE status <> 'disconnected' ORDER BY app_slug NULLS FIRST`)).rows);
+    return { egressIp: d.egressIp ?? null, workspace: rows.find((r) => r.app_slug === null) ?? null, apps: rows.filter((r) => r.app_slug !== null) };
+  });
+
+  app.post('/v1/data-stores/apps/:slug', { preHandler: guard }, async (req, reply) => {
+    const { slug } = appParam.parse(req.params);
+    const a = containerApp(slug);
+    const b = parse(req.body);
+    if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
+    const t: TestResult = await testPostgres(b, d.hooks);
+    if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
+    if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', `This database user needs permission to create tables, so ${a.name} can set itself up.`);
+    const id = randomUUID();
+    const row = await withTenant(d.pool, req.user.tid, async (c) => {
+      if ((await c.query(`SELECT 1 FROM data_stores WHERE app_slug=$1 AND status <> 'disconnected'`, [slug])).rowCount) throw new AppError(409, 'datastore_exists', `${a.name} already has its own database. Disconnect it first.`);
+      const { data, keyVersion } = d.vault.encrypt(JSON.stringify({ user: b.user, password: b.password }), `${req.user.tid}:${id}`);
+      const r = (await c.query(
+        `INSERT INTO data_stores (id, tenant_id, app_slug, engine, host, port, database_name, tls_mode, secret_enc, key_version, server_version, last_checked_at, created_by)
+         VALUES ($1,$2,$3,'postgres',$4,$5,$6,$7,$8,$9,$10,now(),$11) RETURNING app_slug, ${PUBLIC}`,
+        [id, req.user.tid, slug, b.host, b.port, b.database, b.tlsMode, data, keyVersion, t.serverVersion, req.user.sub])).rows[0];
+      await audit(c, req.user.tid, req.user.sub, 'datastore.connect', 'data_store', id, { app: slug, engine: 'postgres', host: b.host, port: b.port, database: b.database });
+      return r;
+    });
+    return reply.status(201).send({ ...row, latencyMs: t.latencyMs });
+  });
+
+  // the app goes back to the workspace database; data already in the separate database stays there (moving it: P30)
+  app.delete('/v1/data-stores/apps/:slug', { preHandler: guard }, async (req, reply) => {
+    const { slug } = appParam.parse(req.params);
+    const done = await withTenant(d.pool, req.user.tid, async (c) => {
+      const r = await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE app_slug=$1 AND status <> 'disconnected' RETURNING id`, [slug]);
+      if (r.rowCount) await audit(c, req.user.tid, req.user.sub, 'datastore.disconnect', 'data_store', r.rows[0].id, { app: slug });
+      return r.rowCount;
+    });
+    if (!done) throw notFound('This app has no database of its own');
     return reply.status(204).send();
   });
 }

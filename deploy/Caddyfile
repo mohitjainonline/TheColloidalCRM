@@ -13,5 +13,8 @@ api.{$DOMAIN} {
 	request_body {
 		max_size 25MB
 	}
+	# core's internal API is for app containers only (internal network); never from the internet
+	@internal path /internal /internal/*
+	respond @internal 404
 	reverse_proxy api:4000
 }

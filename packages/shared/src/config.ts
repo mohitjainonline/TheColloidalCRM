@@ -27,6 +27,7 @@ const schema = z.object({
   CORE_SIGNING_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()), // Ed25519 private key, PEM or base64 of the PEM. Unset = gateway answers 503
   APP_ENDPOINTS: z.string().default(''),   // overrides, 'slug=http://host:port,...'; default for a container app is http://app-<slug>:8080
   GATEWAY_TIMEOUT_MS: z.coerce.number().int().min(100).default(15_000),
+  APP_PUBLIC_KEYS: z.string().default(''),  // app -> core calls: 'slug=<base64 of the app's Ed25519 public key PEM>,...'
   DEV_APPS: z.string().default(''),        // developer-only apps to offer, e.g. 'hello' (never in production)
   // SaaS billing (P6): the PLATFORM's own Razorpay account. All three set = billing on (paid apps need checkout); unset = apps are free (dev, tests)
   RAZORPAY_PLATFORM_KEY_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
