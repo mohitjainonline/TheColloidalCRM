@@ -46,9 +46,13 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 ## C. Apps nikalna (har app ek prompt; har ek me: code `apps/<slug>` me, apna container, apni migrations, SDK se DB access, portable SQL (app-side UUID, `RETURNING`/`similarity()` nahi), events, UI bundle, guide, price, tests)
 - ✅ **P11 (done 2026-11-28, badla hua): Customers core me hi rahega** (user ka faisla: shared master data, sab jagah accessible). Container me nahi nikala; iski jagah apps ke liye `/internal/core/customers` API (SDK `client.customers`, scopes `core:customers_read/_write`) aur `customer.created/updated/deleted` events. Customers ka App Store subscription waisa hi.
 - ✅ **P12 (done 2026-11-28, badla hua): Products bhi core me hi** (user: Customers jaisa). Catalog, price lists aur pricing engine core me; apps ke liye `/internal/core/products` (scopes `core:products_read/_write`, stock columns nahi) aur `/internal/core/pricing/quote` (`core:pricing_read`; customer ki asli price, engine se), `product.created/updated/deleted` events (price change me purani price bhi). SDK: `client.products`, `client.pricing.quote`.
-- **P13: Inventory** (stock levels/movements; Orders ke saath saga)
-- **P14: Orders** (number sequences, status history, idempotency)
-- **P15: Invoices & Ledger** (GST, PDF, payments record, ledger)
+- **P13–P15 (badla, user 2026-11-29): ek "Inventory" container app** = stock + orders + GST invoices + payments record + ledger, ek DB, ek transaction (saga nahi). App Store me Orders aur Invoices alag apps nahi rahenge. Customers/Products core me (API se). Hisse:
+  - **13a** `apps/inventory`: manifest (prefix `inv_`), portable migrations, stock + orders (pricing core quote se, credit limit) + invoices (GST, numbering) + payments/allocations + ledger, apni routes; SDK tests.
+  - **13b** core se business profile ki internal API (seller GSTIN/state invoices ke liye); Inventory ki internal ops (create order, record payment, ledger/outstanding) WhatsApp/AI/payments ke liye.
+  - **13c** UI: orders, invoices, stock screens Inventory app se (gateway ke through).
+  - **13d** core ke WhatsApp bot, AI, Razorpay webhook, workspace counts ko Inventory ki API pe le jana; product.created se stock row.
+  - **13e** App Store: orders+invoices ko inventory me milana, subscriptions migrate, dependencies (WhatsApp/Payments → Inventory).
+  - **13f** deploy (container + keys), purane core routes 410, purana demo data discard (pehle se tay).
 - **P16: Online Payments** (Razorpay connect, payment links, webhook) + setup guide
 - **P17: WhatsApp Business** (Meta webhook, bot, chats) + setup guide
 - **P18: AI Assistant** (BYOAI gateway, proposals) + key setup guide

@@ -69,7 +69,8 @@ The dependency graph is enforced at purchase and cancellation (section 7).
   - **Stock columns are left out for apps:** stock belongs to Inventory.
   - `POST /internal/core/pricing/quote` `{ customerId, lines: [{ productId, qty }] }`, with scope `core:pricing_read`, returns each line priced by core's engine (customer price, customer list, group list, base) or rejected with the reason. Apps must price order lines with it and never trust a price sent by a browser or a message.
   - SDK: `client.products`, `client.pricing.quote`.
-- **For apps that need customer data often** (Orders, WhatsApp): keep a small local copy updated from `customer.*` events, and store the customer id plus a snapshot of what the business rule needs (no foreign key across apps).
+- **Inventory = stock + orders + invoices + payments + ledger, in ONE container app (decided by the user, 2026-11-29).** These are tightly bound: an order reserves stock and becomes an invoice, and a payment settles invoices and moves the ledger. Kept in one app, they share one database and one transaction, so no saga is needed between them. Orders and Invoices stop being separate App Store apps. Customers and Products stay in core and are used through their APIs. Built in stages 13a–13f (`docs/tasks.md`).
+- **For apps that need customer data often** (Inventory, WhatsApp): keep a small local copy updated from `customer.*` events, and store the customer id plus a snapshot of what the business rule needs (no foreign key across apps).
 
 ## 3. App manifest
 
