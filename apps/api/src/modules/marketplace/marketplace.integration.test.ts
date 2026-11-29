@@ -60,8 +60,7 @@ test('NEW WORKSPACE IS EMPTY: no apps at all, and every app route (Customers inc
   const id = randomUUID();
   const refused: [string, string, unknown?][] = [
     ['GET', '/v1/customers'], ['POST', '/v1/customers', { businessName: 'X' }], ['GET', '/v1/customer-groups'], ['GET', '/v1/products'], ['GET', '/v1/price-lists'],
-    ['GET', `/v1/customers/${id}/price`], ['GET', '/v1/orders'], ['POST', `/v1/orders/${id}/invoice`, {}], ['GET', '/v1/invoices'], ['GET', '/v1/payments'],
-    ['GET', `/v1/customers/${id}/ledger`], ['POST', '/v1/inventory/adjust', { productId: id, qty: 1, reason: 'abc' }], ['GET', '/v1/ai/status'],
+    ['GET', `/v1/customers/${id}/price`], ['GET', '/v1/ai/status'],
     ['POST', `/v1/customers/${id}/ai/summary`, {}], ['GET', '/v1/conversations'], ['GET', '/v1/whatsapp/accounts'], ['GET', '/v1/webhooks/endpoints'],
     ['POST', `/v1/invoices/${id}/payment-link`, {}]
   ];
@@ -91,7 +90,7 @@ test('DEPENDENCIES: an app needs its dependencies first; they can come along in 
   const days = (Date.parse(rows[0]!.trialEndsAt!) - Date.now()) / 86_400_000;
   assert.ok(days > 13.9 && days <= 14, `trial ends in ${days} days`);
   assert.deepEqual(await mirror(t), ['customers', 'products', 'inventory']);
-  assert.equal((await call('GET', '/v1/orders', t.accessToken)).statusCode, 200);
+  assert.equal((await call('GET', '/v1/apps/inventory/orders', t.accessToken)).statusCode, 503);   // its container is not running in this test: the gateway answers 503
   assert.deepEqual((await subscribe(t, 'inventory')).json().added, []);   // already on: nothing changes
 
   const blocked = await cancel(t, 'customers');
@@ -199,4 +198,19 @@ test('MIGRATION 015: Orders and Invoices become Inventory with the best status t
     assert.ok(!(await apps(a)).some((x) => x.slug === 'orders' || x.slug === 'invoices'));             // not offered any more
     assert.equal((await subscribe(a, 'orders')).statusCode, 404);
   } finally { await owner.end(); }
+});
+
+test('OLD ROUTES (13f): orders, invoices, payments, ledger and stock answer 410 with the Inventory app address; payment links stay', { skip }, async () => {
+  const t = await newTenant('mk-gone');
+  await subscribe(t, 'inventory', true);
+  const id = randomUUID();
+  for (const [m, url, now] of [['GET', '/v1/orders', '/v1/apps/inventory/orders'], ['POST', '/v1/orders', '/v1/apps/inventory/orders'], ['POST', `/v1/orders/${id}/invoice`, '/v1/apps/inventory/orders/:id/invoice'],
+    ['GET', `/v1/invoices/${id}/pdf`, '/v1/apps/inventory/invoices/:id/pdf'], ['POST', '/v1/payments/manual', '/v1/apps/inventory/payments'], ['GET', `/v1/customers/${id}/ledger`, '/v1/apps/inventory/customers/:id/ledger'],
+    ['POST', '/v1/inventory/adjust', '/v1/apps/inventory/stock/adjust']] as const) {
+    const r = await call(m, url, t.accessToken, m === 'POST' ? {} : undefined);
+    assert.deepEqual([r.statusCode, r.json().error.code], [410, 'moved_to_inventory_app'], `${m} ${url}`);
+    assert.ok(r.json().error.message.includes(now));
+  }
+  assert.equal((await app.inject({ method: 'GET', url: '/v1/orders' })).statusCode, 410);                             // nothing behind it, even without a login
+  assert.notEqual((await call('POST', `/v1/invoices/${id}/payment-link`, t.accessToken, {})).statusCode, 410);        // the Online payments app's route
 });

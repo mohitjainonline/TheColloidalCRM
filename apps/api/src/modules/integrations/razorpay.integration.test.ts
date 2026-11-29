@@ -1,4 +1,4 @@
-// Razorpay adapter, payment links and invoice PDFs. Needs a migrated Postgres (see crm.integration.test.ts header).
+// Razorpay adapter and payment links (invoice PDFs: the Inventory app). Needs a migrated Postgres (see crm.integration.test.ts header).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -55,21 +55,13 @@ async function userWithRole(tenantId: string, role: string, name: string) {
   const l = await app.inject({ method: 'POST', url: '/v1/auth/login', payload: { email, password: PW } });
   return { token: l.json().accessToken as string, userId: u.id as string };
 }
-/** legacy: the invoice is made by core's old billing routes (only the PDF tests, until those routes go in 13f) */
-async function invoiceSetup(name: string, withGateway = true, legacy = false) {
+async function invoiceSetup(name: string, withGateway = true) {
   const t = await newTenant(name);
   const prod = (await call('POST', '/v1/products', t.accessToken, { sku: `R-${randomUUID().slice(0, 6)}`, name: 'Widget', basePrice: 100, taxRate: 18, hsnSac: '1006' })).json();
   const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: `Cust ${name}`, whatsappNumber: `+91${Math.floor(7e9 + Math.random() * 2e9)}`, email: 'secret.person@example.com', paymentTermsDays: 15 })).json();
-  let inv: { id: string; invoice_no: string; total: string };
-  if (legacy) {
-    await call('POST', '/v1/inventory/adjust', t.accessToken, { productId: prod.id, qty: 1000, type: 'opening', reason: 'opening stock' });
-    const order = (await app.inject({ method: 'POST', url: '/v1/orders', payload: { customerId: cust.id, lines: [{ productId: prod.id, qty: 2 }] }, headers: { authorization: `Bearer ${t.accessToken}`, 'idempotency-key': randomUUID() } })).json();
-    inv = (await call('POST', `/v1/orders/${order.id}/invoice`, t.accessToken, {})).json(); // 236.00
-  } else {
-    const order = (await h.invCall('POST', '/orders', t.tenantId, { customerId: cust.id, lines: [{ productId: prod.id, qty: 2 }] })).json();
-    inv = (await h.invCall('POST', `/orders/${order.id}/invoice`, t.tenantId, {})).json(); // 236.00
-    assert.ok(inv.id, JSON.stringify(inv));
-  }
+  const order = (await h.invCall('POST', '/orders', t.tenantId, { customerId: cust.id, lines: [{ productId: prod.id, qty: 2 }] })).json();
+  const inv = (await h.invCall('POST', `/orders/${order.id}/invoice`, t.tenantId, {})).json() as { id: string; invoice_no: string; total: string }; // 236.00
+  assert.ok(inv.id, JSON.stringify(inv));
   const webhookSecret = `whsec_${randomUUID()}`;
   let conn: { id: string } | undefined;
   if (withGateway) {
@@ -271,69 +263,3 @@ test('RAZORPAY WEBHOOK isolation: another tenant\'s invoice/connection cannot be
 const pdfStr = (b: Buffer) => b.toString('latin1');
 const pages = (b: Buffer) => (pdfStr(b).match(/\/Type \/Page(?!s)/g) ?? []).length;
 
-test('PDF: valid document from the invoice snapshot, cached in file storage, stable across re-requests', { skip }, async () => {
-  const s = await invoiceSetup('pdf1', false, true);
-  const r = await call('GET', `/v1/invoices/${s.inv.id}/pdf`, s.t.accessToken);
-  assert.equal(r.statusCode, 200);
-  assert.equal(r.headers['content-type'], 'application/pdf');
-  assert.match(String(r.headers['content-disposition']), new RegExp(`${s.inv.invoice_no}\\.pdf`));
-  assert.equal(r.headers['cache-control'], 'private, no-store');
-  const buf = r.rawPayload;
-  assert.equal(pdfStr(buf).slice(0, 5), '%PDF-');
-  assert.ok(pdfStr(buf).trimEnd().endsWith('%%EOF'));
-  assert.equal(pages(buf), 1);
-  assert.ok(buf.length > 1500);
-
-  const file = (await admin.query(`SELECT f.purpose, f.storage_key, f.mime_type, f.size_bytes, i.pdf_file_id FROM invoices i JOIN files f ON f.id=i.pdf_file_id WHERE i.id=$1`, [s.inv.id])).rows[0];
-  assert.deepEqual([file.purpose, file.mime_type, Number(file.size_bytes)], ['invoice_pdf', 'application/pdf', buf.length]);
-  assert.equal(file.storage_key, `${s.t.tenantId}/invoices/${s.inv.id}.pdf`);
-
-  const again = await call('GET', `/v1/invoices/${s.inv.id}/pdf`, s.t.accessToken);
-  assert.ok(again.rawPayload.equals(buf), 'cached pdf must be byte-identical');
-  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM files WHERE tenant_id=$1 AND purpose='invoice_pdf'`, [s.t.tenantId])).rows[0].n, 1);
-
-  // payments after issue don't alter the issued document
-  await call('POST', '/v1/payments/manual', s.t.accessToken, { customerId: s.cust.id, invoiceId: s.inv.id, amount: 50, method: 'cash' });
-  assert.ok((await call('GET', `/v1/invoices/${s.inv.id}/pdf`, s.t.accessToken)).rawPayload.equals(buf));
-});
-
-test('PDF: parallel first requests are safe; void invoices render fresh (VOID mark) and are not cached; many lines paginate', { skip }, async () => {
-  const s = await invoiceSetup('pdf2', false, true);
-  const rs = await Promise.all([1, 2, 3].map(() => call('GET', `/v1/invoices/${s.inv.id}/pdf`, s.t.accessToken)));
-  assert.ok(rs.every((r) => r.statusCode === 200));
-  assert.ok(rs.every((r) => r.rawPayload.equals(rs[0]!.rawPayload)));
-  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM files WHERE tenant_id=$1 AND purpose='invoice_pdf'`, [s.t.tenantId])).rows[0].n, 1);
-
-  const issued = rs[0]!.rawPayload;
-  await call('POST', `/v1/invoices/${s.inv.id}/void`, s.t.accessToken, { reason: 'issued in error' });
-  const voided = await call('GET', `/v1/invoices/${s.inv.id}/pdf`, s.t.accessToken);
-  assert.equal(voided.statusCode, 200);
-  assert.ok(!voided.rawPayload.equals(issued), 'void invoice must not serve the cached original');
-
-  // 40 distinct lines => more than one page
-  const t = await newTenant('pdf3');
-  const lines: { productId: string; qty: number }[] = [];
-  for (let n = 0; n < 40; n++) {
-    const p = (await call('POST', '/v1/products', t.accessToken, { sku: `L${n}-${randomUUID().slice(0, 4)}`, name: `Line item number ${n} with a reasonably long description`, basePrice: 10 + n, taxRate: 12, hsnSac: '1006', trackStock: false })).json();
-    lines.push({ productId: p.id, qty: 1 });
-  }
-  const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: 'Bulk Buyer' })).json();
-  const order = (await app.inject({ method: 'POST', url: '/v1/orders', payload: { customerId: cust.id, lines }, headers: { authorization: `Bearer ${t.accessToken}`, 'idempotency-key': randomUUID() } })).json();
-  const inv = (await call('POST', `/v1/orders/${order.id}/invoice`, t.accessToken, {})).json();
-  const big = await call('GET', `/v1/invoices/${inv.id}/pdf`, t.accessToken);
-  assert.equal(big.statusCode, 200);
-  assert.ok(pages(big.rawPayload) >= 2, `expected multiple pages, got ${pages(big.rawPayload)}`);
-});
-
-test('PDF access: scoped like invoices; other tenants and roles without invoice.read are refused', { skip }, async () => {
-  const s = await invoiceSetup('pdf4', false, true);
-  const other = await newTenant('pdf4b');
-  const sp = await userWithRole(s.t.tenantId, 'salesperson', 'sp-pdf4');
-  const mgr = await userWithRole(s.t.tenantId, 'sales_manager', 'mgr-pdf4');
-  assert.equal((await call('GET', `/v1/invoices/${s.inv.id}/pdf`, other.accessToken)).statusCode, 404);
-  assert.equal((await call('GET', `/v1/invoices/${s.inv.id}/pdf`, sp.token)).statusCode, 403);
-  assert.equal((await call('GET', `/v1/invoices/${s.inv.id}/pdf`, mgr.token)).statusCode, 200);
-  assert.equal((await call('GET', `/v1/invoices/${randomUUID()}/pdf`, s.t.accessToken)).statusCode, 404);
-  assert.equal((await call('GET', `/v1/invoices/not-a-uuid/pdf`, s.t.accessToken)).statusCode, 400);
-  assert.equal((await app.inject({ method: 'GET', url: `/v1/invoices/${s.inv.id}/pdf` })).statusCode, 401);
-});

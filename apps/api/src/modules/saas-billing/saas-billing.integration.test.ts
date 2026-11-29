@@ -172,8 +172,7 @@ test('UNPAID TRIAL END: read-only at once (even before the job runs), and apps t
   await new Promise((r) => setTimeout(r, 10));
   // the gate cache was emptied by the subscribe above; first request reads the expired trial
   assert.equal((await call('POST', '/v1/customers', t.accessToken, { businessName: 'X' })).json().error.code, 'app_read_only');
-  assert.equal((await call('POST', '/v1/orders', t.accessToken, { customerId: randomUUID(), lines: [] })).json().error.code, 'app_read_only');   // Orders depends on Customers
-  assert.equal((await call('GET', '/v1/orders', t.accessToken)).statusCode, 200);
+  assert.equal((await call('GET', '/v1/marketplace/apps', t.accessToken)).json().data.find((a: { slug: string }) => a.slug === 'inventory').access, 'read_only');   // Inventory depends on Customers
   await billing.runLifecycle();
   assert.equal((await row(t, 'customers')).status, 'read_only');
   assert.equal((await row(t, 'inventory')).status, 'trial');   // its own subscription is untouched

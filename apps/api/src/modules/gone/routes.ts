@@ -1,0 +1,35 @@
+import type { FastifyInstance } from 'fastify';
+
+/**
+ * Core's old order, invoice, payment, ledger and stock routes (13f). Those live in the Inventory app now, reached through
+ * the gateway at /v1/apps/inventory/... (and its screens in the app). The old addresses answer 410 Gone with the new one,
+ * so an old integration fails clearly instead of reading stale data. Payment links (/v1/invoices/:id/payment-link and
+ * /payment-requests) stay in core: they belong to the Online payments app.
+ */
+const GONE: [method: 'GET' | 'POST', path: string, now: string][] = [
+  ['POST', '/v1/orders', '/v1/apps/inventory/orders'],
+  ['GET', '/v1/orders', '/v1/apps/inventory/orders'],
+  ['GET', '/v1/orders/:id', '/v1/apps/inventory/orders/:id'],
+  ['POST', '/v1/orders/:id/approve', '/v1/apps/inventory/orders/:id/approve'],
+  ['POST', '/v1/orders/:id/cancel', '/v1/apps/inventory/orders/:id/cancel'],
+  ['POST', '/v1/orders/:id/status', '/v1/apps/inventory/orders/:id/status'],
+  ['POST', '/v1/orders/:id/invoice', '/v1/apps/inventory/orders/:id/invoice'],
+  ['GET', '/v1/invoices', '/v1/apps/inventory/invoices'],
+  ['GET', '/v1/invoices/:id', '/v1/apps/inventory/invoices/:id'],
+  ['GET', '/v1/invoices/:id/pdf', '/v1/apps/inventory/invoices/:id/pdf'],
+  ['POST', '/v1/invoices/:id/void', '/v1/apps/inventory/invoices/:id/void'],
+  ['POST', '/v1/payments/manual', '/v1/apps/inventory/payments'],
+  ['GET', '/v1/payments', '/v1/apps/inventory/payments'],
+  ['GET', '/v1/customers/:id/ledger', '/v1/apps/inventory/customers/:id/ledger'],
+  ['GET', '/v1/customers/:id/outstanding', '/v1/apps/inventory/customers/:id/outstanding'],
+  ['POST', '/v1/inventory/adjust', '/v1/apps/inventory/stock/adjust'],
+  ['GET', '/v1/inventory/:productId/movements', '/v1/apps/inventory/stock/:productId/movements']
+];
+
+export async function goneRoutes(app: FastifyInstance): Promise<void> {
+  for (const [method, path, now] of GONE) {
+    app.route({ method, url: path, handler: async (_req, reply) => reply.status(410).send({
+      error: { code: 'moved_to_inventory_app', message: `This moved to the Inventory app. Use ${now} instead.` }
+    }) });
+  }
+}

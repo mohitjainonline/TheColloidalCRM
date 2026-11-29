@@ -11,9 +11,7 @@ import { identityRoutes } from './modules/identity/routes.js';
 import { crmRoutes } from './modules/crm/routes.js';
 import { catalogRoutes } from './modules/catalog/routes.js';
 import { pricingRoutes } from './modules/pricing/routes.js';
-import { inventoryRoutes } from './modules/inventory/routes.js';
-import { orderRoutes } from './modules/orders/routes.js';
-import { billingRoutes } from './modules/billing/routes.js';
+import { goneRoutes } from './modules/gone/routes.js';
 import { connectionRoutes } from './modules/integrations/routes.js';
 import { whatsappRoutes } from './modules/whatsapp/routes.js';
 import { MetaGraphSender, type WhatsAppSender } from './modules/whatsapp/meta.js';
@@ -42,7 +40,7 @@ import { HostedStores } from './modules/datastore/hosted.js';
 import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
 import type { FetchLike } from './modules/ai/types.js';
-import { createStorage, type StoragePort } from '@crm/ports';
+import type { StoragePort } from '@crm/ports';
 import { gatewayWebhookRoutes, type GatewayRegistry } from './modules/integrations/gateway.js';
 import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
 
@@ -71,7 +69,7 @@ export interface Deps {
   dataStoreHooks?: DataStoreHooks; // tests only
   webhookLookup?: (host: string) => Promise<string[]>; // tests only: replaces real DNS when validating webhook URLs
   razorpay?: RazorpayApi;       // outbound Razorpay API client (default: real HTTP client)
-  storage?: StoragePort;        // file storage (default: from STORAGE_DRIVER config)
+  storage?: StoragePort;        // file storage (unused since 13f: invoice PDFs are made by the Inventory app)
   gateways?: GatewayRegistry;   // payment gateway adapters (none registered by default)
   appFetch?: typeof fetch;      // HTTP client the apps gateway uses to reach app containers (tests only)
   platformRazorpay?: PlatformRazorpay; // the platform's Razorpay client for SaaS billing (tests inject a fake)
@@ -79,7 +77,7 @@ export interface Deps {
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, gateways, whatsappSender, razorpay, storage, aiFetch, aiSleep, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, gateways, whatsappSender, razorpay, aiFetch, aiSleep, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -156,9 +154,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   await crmRoutes(app, router, pool);
   await catalogRoutes(app, router);
   await pricingRoutes(app, router);
-  await inventoryRoutes(app, router);
-  await orderRoutes(app, router);
-  await billingRoutes(app, router, storage ?? createStorage(config));
+  await goneRoutes(app);   // old order / invoice / payment / stock routes: 410, they live in the Inventory app (13f)
   await paymentLinkRoutes(app, { pool: router, control: pool, vault, razorpay: razorpay ?? new RazorpayHttpApi(), inventory });
   await connectionRoutes(app, pool, vault, gate);
   await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory });

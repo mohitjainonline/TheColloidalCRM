@@ -15,19 +15,13 @@ export const accessFor = (s: SubStatus | undefined): Access | null =>
  * Routes not listed are core (auth, workspace, business profile, connections, data store, marketplace).
  */
 const ROUTES: [RegExp, string][] = [
-  [/^\/v1\/inventory(\/|$)/, 'inventory'],
   [/^\/v1\/(whatsapp|conversations)(\/|$)/, 'whatsapp'],
   [/^\/v1\/ai(\/|$)/, 'ai'],
   [/^\/v1\/customers\/:[^/]+\/ai(\/|$)/, 'ai'],
   [/^\/v1\/webhooks(\/|$)/, 'webhooks'],
   [/^\/v1\/invoices\/:[^/]+\/payment-(link|requests)$/, 'payments'],
-  // core's old order / invoice / payment routes belong to the Inventory app (they go in 13f)
-  [/^\/v1\/orders\/:[^/]+\/invoice$/, 'inventory'],
-  [/^\/v1\/customers\/:[^/]+\/(ledger|outstanding)$/, 'inventory'],
-  [/^\/v1\/(invoices|payments)(\/|$)/, 'inventory'],
   [/^\/v1\/customers\/:[^/]+\/prices?$/, 'products'],
   [/^\/v1\/(customer-prices|price-lists|products)(\/|$)/, 'products'],
-  [/^\/v1\/orders(\/|$)/, 'inventory'],
   [/^\/v1\/(customers|customer-groups)(\/|$)/, 'customers']
 ];
 export const appForRoute = (pattern: string) => ROUTES.find(([re]) => re.test(pattern))?.[1];

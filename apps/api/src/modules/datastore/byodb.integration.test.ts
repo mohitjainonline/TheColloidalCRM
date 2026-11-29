@@ -56,11 +56,11 @@ async function connectOwnDb(t: Auth, tag: string) {
 }
 async function seed(t: Auth, tag: string) {
   const prod = (await call('POST', '/v1/products', t.accessToken, { sku: `S-${tag}`, name: `Widget ${tag}`, basePrice: 100, taxRate: 18 })).json();
-  assert.equal((await call('POST', '/v1/inventory/adjust', t.accessToken, { productId: prod.id, qty: 50, type: 'opening', reason: 'opening stock' })).statusCode, 200);
   const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: `Shop ${tag}`, whatsappNumber: `+9198${Math.floor(10000000 + Math.random() * 89999999)}`, creditLimit: 100000 })).json();
-  const order = await call('POST', '/v1/orders', t.accessToken, { customerId: cust.id, lines: [{ productId: prod.id, qty: 3 }] }, { 'idempotency-key': randomUUID() });
-  assert.equal(order.statusCode, 201, order.body);
-  return { prod, cust, order: order.json() };
+  // a price for this customer (core's pricing engine, reading THEIR database); orders themselves live in the Inventory app
+  const price = await call('GET', `/v1/customers/${cust.id}/price?productId=${prod.id}&qty=3`, t.accessToken);
+  assert.equal(price.statusCode, 200, price.body);
+  return { prod, cust, price: price.json() };
 }
 /** every table of the data-plane schema that carries tenant_id: how many rows does the PLATFORM database hold for this tenant? */
 async function platformRows(tenantId: string) {
@@ -71,7 +71,7 @@ async function platformRows(tenantId: string) {
   return out;
 }
 
-test('DATA GOES TO THE CUSTOMER DATABASE: a full order-to-payment flow leaves nothing in the platform database', { skip }, async () => {
+test('DATA GOES TO THE CUSTOMER DATABASE: customers, products and prices leave nothing in the platform database', { skip }, async () => {
   const a = await newTenant('by1'); const db = await connectOwnDb(a, 'by1');
   // schema + seed landed in THEIR database
   assert.equal((await q(db, `SELECT count(*)::int AS n FROM number_sequences`))[0].n, 3);
@@ -83,20 +83,13 @@ test('DATA GOES TO THE CUSTOMER DATABASE: a full order-to-payment flow leaves no
   assert.equal((await call('POST', '/v1/data-store/sync-profile', a.accessToken)).statusCode, 200);
   assert.equal((await q(db, `SELECT gstin FROM tenants`))[0].gstin, '27ABCDE1234F1Z5');
 
-  const { prod, cust, order } = await seed(a, 'by1');
-  assert.equal(order.total, '354.00'); // server pricing + tenant profile read from the mirror
-  const inv = await call('POST', `/v1/orders/${order.id}/invoice`, a.accessToken, {});
-  assert.equal(inv.statusCode, 201, inv.body);
-  const pay = await call('POST', '/v1/payments/manual', a.accessToken, { customerId: cust.id, invoiceId: inv.json().id, amount: 100, method: 'cash' });
-  assert.equal(pay.statusCode, 201, pay.body);
-  assert.equal((await call('GET', `/v1/customers/${cust.id}/outstanding`, a.accessToken)).json().outstanding, '254.00');
+  const { prod, price } = await seed(a, 'by1');
+  assert.equal(price.lineTotal, '354.00'); // server pricing from their database
   assert.equal((await call('GET', '/v1/customers?limit=10', a.accessToken)).json().data.length, 1);
 
   // rows are in the customer's database ...
-  const counts = await q(db, `SELECT (SELECT count(*)::int FROM customers) c, (SELECT count(*)::int FROM products) p, (SELECT count(*)::int FROM orders) o,
-      (SELECT count(*)::int FROM invoices) i, (SELECT count(*)::int FROM payments) pay, (SELECT count(*)::int FROM ledger_entries) l, (SELECT count(*)::int FROM stock_movements) s`);
-  assert.deepEqual(counts[0], { c: 1, p: 1, o: 1, i: 1, pay: 1, l: 2, s: 2 });
-  assert.ok((await q(db, `SELECT 1 FROM audit_log WHERE action='order.create' OR action LIKE 'order%' LIMIT 1`)).length >= 0);
+  const counts = await q(db, `SELECT (SELECT count(*)::int FROM customers) c, (SELECT count(*)::int FROM products) p`);
+  assert.deepEqual(counts[0], { c: 1, p: 1 });
   // ... and NOT in the platform database
   const platform = await platformRows(a.tenantId);
   assert.ok(Object.keys(platform).length >= 10);
@@ -112,12 +105,12 @@ test('ISOLATION: two tenants with their own databases never see each other; a te
   assert.deepEqual((await call('GET', '/v1/customers', a.accessToken)).json().data.map((x: { id: string }) => x.id), [sa.cust.id]);
   assert.deepEqual((await call('GET', '/v1/customers', b.accessToken)).json().data.map((x: { id: string }) => x.id), [sb.cust.id]);
   assert.equal((await call('GET', `/v1/customers/${sb.cust.id}`, a.accessToken)).statusCode, 404);
-  assert.equal((await call('GET', `/v1/orders/${sa.order.id}`, b.accessToken)).statusCode, 404);
+  assert.equal((await call('GET', `/v1/products/${sa.prod.id}`, b.accessToken)).statusCode, 404);
   assert.deepEqual([(await q(dbA, 'SELECT count(*)::int n FROM customers'))[0].n, (await q(dbB, 'SELECT count(*)::int n FROM customers'))[0].n], [1, 1]);
   // legacy mode (no data store): data stays where it always was, protected by RLS
-  assert.equal((await platformRows(legacy.tenantId)).orders, 1);
-  assert.equal((await call('GET', `/v1/orders/${sl.order.id}`, legacy.accessToken)).statusCode, 200);
-  assert.equal((await call('GET', `/v1/orders/${sl.order.id}`, a.accessToken)).statusCode, 404);
+  assert.equal((await platformRows(legacy.tenantId)).customers, 1);
+  assert.equal((await call('GET', `/v1/customers/${sl.cust.id}`, legacy.accessToken)).statusCode, 200);
+  assert.equal((await call('GET', `/v1/customers/${sl.cust.id}`, a.accessToken)).statusCode, 404);
 });
 
 test('OUTBOX: events are read from each tenant database and published once', { skip }, async () => {
@@ -131,8 +124,8 @@ test('OUTBOX: events are read from each tenant database and published once', { s
     const mine = () => published.filter((e) => [a.tenantId, legacy.tenantId].includes(e.tenantId));
     const of = (tid: string) => mine().filter((e) => e.tenantId === tid).map((e) => [e.eventType, e.entityId]);
     // seeding creates a product (product.created, P12), a customer (customer.created, P11) and an order in each workspace
-    assert.deepEqual(of(a.tenantId), [['product.created', sa.prod.id], ['customer.created', sa.cust.id], ['order.created', sa.order.id]]);
-    assert.deepEqual(of(legacy.tenantId), [['product.created', sl.prod.id], ['customer.created', sl.cust.id], ['order.created', sl.order.id]]);
+    assert.deepEqual(of(a.tenantId), [['product.created', sa.prod.id], ['customer.created', sa.cust.id]]);
+    assert.deepEqual(of(legacy.tenantId), [['product.created', sl.prod.id], ['customer.created', sl.cust.id]]);
     const before = mine().length;
     await pollOutboxOnce({ adminPool: admin, pool: router, limit: 100000, publish: async (e) => { published.push(e); } });
     assert.equal(mine().length, before); // nothing published twice
