@@ -78,13 +78,14 @@ export async function createAppServer(o: AppServerOptions): Promise<FastifyInsta
     return { status: await consumeOnce(await req.store(), { ...e, payload: e.payload ?? null }, handler) };
   });
 
-  // other apps, through core: the token names the calling app and carries exactly the scope of this operation
+  // other apps or core: the token names the caller and carries exactly the scope of this operation
   app.post('/_api/:name', async (req) => {
     const { name } = req.params as { name: string };
     const op = manifest.provides.find((p) => p.name === name);
     const handler = o.api?.[name];
     if (!op || !handler) throw new HttpError(404, 'not_found', 'No such operation');
-    if (!req.ctx.caller.startsWith('app:')) throw new HttpError(403, 'forbidden', 'Only other apps call this, through the platform.');
+    // other apps (through core's internal API), or core itself for the modules still inside it; never a person directly
+    if (!req.ctx.caller.startsWith('app:') && req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform and other apps call this.');
     if (!req.ctx.scopes.includes(op.scope)) throw new HttpError(403, 'forbidden_scope', `Needs ${op.scope}`);
     if (req.ctx.mode === 'read_only' && op.write) throw new HttpError(403, 'app_read_only', `${manifest.name} is read-only until the subscription is renewed.`);
     return handler(req);

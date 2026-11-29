@@ -3,7 +3,8 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HttpError, StoreManager, createAppServer, requirePerm, type CoreClient, type KeyInput, type StoreResolver } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
-import { actorOf, can, notFound, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
+import { actorOf, businessDay, can, notFound, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
+import { customerSummary, invoicesFor } from './reports.js';
 import { changeStatus, createOrder, listOrders, loadOrder, outstanding } from './orders.js';
 import { createInvoiceForOrder, invoiceContext, listInvoices, loadInvoice, voidInvoice } from './invoices.js';
 import { ledger, listPayments, recordPayment } from './payments.js';
@@ -79,6 +80,39 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         return (await req.store()).tx((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2), method: 'gateway', currency: b.currency,
           provider: b.provider, providerRef: b.providerRef, paidAt: b.paidAt ? new Date(b.paidAt) : null, strict: false, timezone: ws.timezone }));
       },
+      // an order's status, moved by another app (e.g. an AI proposal a person confirmed); the person is named in uid
+      change_order_status: async (req) => {
+        const b = z.object({ orderId: uuid, to: z.enum(['confirmed', 'processing', 'dispatched', 'delivered', 'completed', 'cancelled']), reason: z.string().max(500).optional() }).parse(req.body);
+        const a: Actor = { tenantId: req.ctx.tenantId, userId: req.ctx.userId ?? null, perms: ['*'] };
+        return (await req.store()).tx((t) => changeStatus(t, a, b.orderId, b.to, { reason: b.reason }));
+      },
+      recent_orders: async (req) => {
+        const b = z.object({ customerId: uuid.optional(), orderNo: z.string().trim().min(1).max(40).optional(), limit: z.number().int().min(1).max(50).default(5) }).parse(req.body ?? {});
+        return { data: await (await req.store()).tx(({ db }) => listOrders(db, { customerId: b.customerId, orderNo: b.orderNo, limit: b.limit, offset: 0 })) };
+      },
+      // what a person (or the AI assistant) wants to know about one customer
+      customer_summary: async (req) => {
+        const { customerId } = z.object({ customerId: uuid }).parse(req.body);
+        const [c, ws] = await Promise.all([core.customers.get(req.ctx.tenantId, customerId), core.workspace.get(req.ctx.tenantId)]);
+        return (await req.store()).tx(async ({ db }) => ({ customerId, ...(await customerSummary(db, customerId, c.opening_balance, businessDay(ws.timezone))) }));
+      },
+      list_invoices: async (req) => {
+        const b = z.object({ customerId: uuid.optional(), status: z.enum(['issued', 'partially_paid', 'paid', 'void', 'unpaid', 'overdue']).optional(), limit: z.number().int().min(1).max(100).default(25) }).parse(req.body ?? {});
+        const ws = b.status === 'overdue' ? await core.workspace.get(req.ctx.tenantId) : null;
+        return { data: await (await req.store()).tx(({ db }) => invoicesFor(db, { ...b, today: ws ? businessDay(ws.timezone) : undefined })) };
+      },
+      // what a payment link needs: how much is still due on one invoice
+      get_invoice: async (req) => {
+        const { invoiceId } = z.object({ invoiceId: uuid }).parse(req.body);
+        const inv = await (await req.store()).tx(({ db }) => loadInvoice(db, invoiceId));
+        if (!inv) throw notFound('Invoice');
+        const due = parseScaled(String(inv.total), 2) - parseScaled(String(inv.amount_paid), 2);
+        return { invoiceId, invoiceNo: inv.invoice_no, customerId: inv.customer_id, status: inv.status, total: inv.total, amountPaid: inv.amount_paid, due: formatScaled(due, 2), currency: 'INR' };
+      },
+      counts: async (req) => (await req.store()).tx(async ({ db }) => ({
+        orders: Number((await db.query<{ n: string }>('SELECT count(*) AS n FROM inv_orders'))[0]!.n),
+        invoices: Number((await db.query<{ n: string }>(`SELECT count(*) AS n FROM inv_invoices WHERE type = 'invoice'`))[0]!.n)
+      })),
       outstanding: async (req) => {
         const { customerId } = z.object({ customerId: uuid }).parse(req.body);
         const c = await core.customers.get(req.ctx.tenantId, customerId);

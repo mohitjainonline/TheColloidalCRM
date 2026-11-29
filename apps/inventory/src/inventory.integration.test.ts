@@ -200,3 +200,28 @@ test('CHANNELS AND EVENTS: a WhatsApp order is placed once per message; events g
   const types = new Set(published.map((e) => e.type));
   for (const t of ['order.created', 'order.status_changed', 'invoice.created', 'payment.received']) assert.ok(types.has(t), `${t} published`);
 });
+
+test('OPERATIONS FOR CORE AND APPS: summary, overdue invoices, one invoice, counts, status change, order lookup; never for a person directly', { skip: !hasDatabase }, async () => {
+  const fromCore = (scope: string, uid?: string) => signToken(coreKeys.privateKey, { iss: 'core', aud: 'inventory', sub: 'core', tid: T, uid, scopes: [scope], mode: 'full' });
+  const op = (name: string, scope: string, payload: unknown, uid?: string) => app.inject({ method: 'POST', url: `/_api/${name}`, headers: { [INTERNAL_HEADER]: fromCore(scope, uid) }, payload: payload as object });
+  const c = cust({ payment_terms_days: 0, opening_balance: '100.00' }); const p = prod({ name: 'Paint 1L', base_price: '200.00' });
+  const o = (await order(c.id as string, [{ productId: p.id as string, qty: 5 }])).json();                          // 1000 + 180 = 1180
+  const inv = (await call('POST', `/orders/${o.id}/invoice`, 'boss', {})).json();
+  const s = (await op('customer_summary', 'inventory:read', { customerId: c.id })).json();
+  assert.deepEqual([s.outstanding, s.overdue, s.recentOrders.length, s.topProducts90d[0].product, s.topProducts90d[0].qty], ['1280.00', '0.00', 1, 'Paint 1L', '5.000']);
+  const one = (await op('get_invoice', 'inventory:read', { invoiceId: inv.id })).json();
+  assert.deepEqual([one.invoiceNo, one.due, one.customerId], [inv.invoice_no, '1180.00', c.id]);
+  const unpaid = (await op('list_invoices', 'inventory:read', { customerId: c.id, status: 'unpaid' })).json().data;
+  assert.deepEqual(unpaid.map((x: { id: string; due: string }) => [x.id, x.due]), [[inv.id, '1180.00']]);
+  assert.deepEqual((await op('list_invoices', 'inventory:read', { customerId: c.id, status: 'overdue' })).json().data, []);   // due today, not yet overdue
+  const found = (await op('recent_orders', 'inventory:read', { orderNo: o.order_no.toLowerCase() })).json().data;
+  assert.deepEqual(found.map((x: { id: string }) => x.id), [o.id]);
+  const counts = (await op('counts', 'inventory:read', {})).json();
+  assert.ok(counts.orders >= 1 && counts.invoices >= 1);
+  const moved = (await op('change_order_status', 'inventory:update_order', { orderId: o.id, to: 'processing' }, BOSS)).json();
+  assert.equal(moved.status, 'processing');
+  // the scope must match the operation, and a person cannot call operations at all
+  assert.equal((await op('change_order_status', 'inventory:read', { orderId: o.id, to: 'dispatched' })).json().error.code, 'forbidden_scope');
+  const person = await app.inject({ method: 'POST', url: '/_api/counts', headers: as('boss'), payload: {} });
+  assert.equal(person.statusCode, 403);
+});

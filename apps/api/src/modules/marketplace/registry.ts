@@ -36,7 +36,12 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     description: 'Products with tax rates, price lists and special prices per customer. Every order uses the right price automatically.',
     adds: ['Products page', 'Price lists', 'Customer-specific prices'] },
   { slug: 'inventory', runtime: 'core', permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read'],
-    emits: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received'], consumes: ['product.created'], name: 'Inventory', icon: '📦', tagline: 'Know what you have in stock.', setup: 'none', dependsOn: ['products'], priceMonthlyInr: 299, trialDays: 14,
+    emits: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received'], consumes: ['product.created'],
+    // same as apps/inventory/src/manifest.ts (operations for WhatsApp, AI, payments and core)
+    provides: [{ name: 'create_order', scope: 'inventory:create_order', write: true }, { name: 'change_order_status', scope: 'inventory:update_order', write: true },
+      { name: 'record_payment', scope: 'inventory:record_payment', write: true }, { name: 'outstanding', scope: 'inventory:read' }, { name: 'recent_orders', scope: 'inventory:read' },
+      { name: 'customer_summary', scope: 'inventory:read' }, { name: 'list_invoices', scope: 'inventory:read' }, { name: 'get_invoice', scope: 'inventory:read' }, { name: 'counts', scope: 'inventory:read' }],
+    name: 'Inventory', icon: '📦', tagline: 'Know what you have in stock.', setup: 'none', dependsOn: ['products'], priceMonthlyInr: 299, trialDays: 14,
     description: 'Tracks stock for every product. Orders reserve stock, and you are warned before you sell what you do not have.',
     adds: ['Inventory page to add and remove stock', 'Stock check on every order', 'Stock history for each product'] },
   { slug: 'orders', runtime: 'core', name: 'Orders', icon: '🧾', tagline: 'Take and track every order.', setup: 'none', dependsOn: ['customers', 'products'], priceMonthlyInr: 299, trialDays: 14,

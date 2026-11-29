@@ -13,10 +13,17 @@ export const manifest = defineManifest({
   tablePrefix: 'inv_',
   engines: ['postgres'],
   permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read'],
+  // operations for other apps and for core (WhatsApp ordering, AI assistant, online payments, workspace counts)
   provides: [
     { name: 'create_order', scope: 'inventory:create_order', write: true },
+    { name: 'change_order_status', scope: 'inventory:update_order', write: true },
     { name: 'record_payment', scope: 'inventory:record_payment', write: true },
-    { name: 'outstanding', scope: 'inventory:read' }
+    { name: 'outstanding', scope: 'inventory:read' },
+    { name: 'recent_orders', scope: 'inventory:read' },
+    { name: 'customer_summary', scope: 'inventory:read' },
+    { name: 'list_invoices', scope: 'inventory:read' },
+    { name: 'get_invoice', scope: 'inventory:read' },
+    { name: 'counts', scope: 'inventory:read' }
   ],
   events: { emits: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received'], consumes: ['product.created'] },
   ui: { bundle: '/ui/app.js', nav: [{ label: 'Orders', path: '/orders', icon: '🧾' }, { label: 'Invoices & payments', path: '/invoices', icon: '💰' }, { label: 'Stock', path: '/stock', icon: '📦' }] },

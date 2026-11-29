@@ -78,6 +78,11 @@ The dependency graph is enforced at purchase and cancellation (section 7).
     - The image is `apps/inventory/Dockerfile` (adds pdfkit): 26.5 MB RAM idle, healthy under the compose hardening.
     - Tests: 6 integration tests against a scratch database with a fake core.
     - Not yet live: core still serves the old routes until 13e/13f.
+  - **13b, built 2026-11-29:** operations for other apps and for core.
+    - The app's `provides`: `create_order`, `change_order_status`, `record_payment`, `outstanding`, `recent_orders` (also by order number), `customer_summary` (balance, overdue, recent orders, top products of 90 days, as core's AI used), `list_invoices` (with `unpaid` / `overdue`), `get_invoice` (amount still due, for payment links) and `counts`.
+    - The SDK's `/_api` now also accepts core itself as the caller; the scopes are still checked.
+    - Core gained `modules/apps-clients/inventory.ts` (`InventoryClient`). It signs as core for one workspace with exactly the operation's scope, and only for workspaces that have the Inventory app. The registry lists the same `provides`.
+    - Tested end to end with the real core and the real app (`inventory-client.integration.test.ts`): a WhatsApp order priced by core's engine (dealer price list), an interstate IGST invoice with the seller taken from the business profile, a gateway payment recorded once, then the summary, counts and status change.
 - **For apps that need customer data often** (Inventory, WhatsApp): keep a small local copy updated from `customer.*` events, and store the customer id plus a snapshot of what the business rule needs (no foreign key across apps).
 
 ## 3. App manifest

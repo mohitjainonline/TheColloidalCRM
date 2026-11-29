@@ -24,8 +24,9 @@ export async function loadOrder(db: Db, orderId: string) {
   return o;
 }
 
-export async function listOrders(db: Db, q: { customerId?: string; status?: string; limit: number; offset: number }) {
+export async function listOrders(db: Db, q: { customerId?: string; status?: string; orderNo?: string; limit: number; offset: number }) {
   const vals: unknown[] = []; const where: string[] = [];
+  if (q.orderNo) { vals.push(q.orderNo.toUpperCase()); where.push(`upper(order_no) = $${vals.length}`); }
   if (q.customerId) { vals.push(q.customerId); where.push(`customer_id = $${vals.length}`); }
   if (q.status) { vals.push(q.status); where.push(`status = $${vals.length}`); }
   return db.query(`SELECT id, order_no, customer_id, customer_name, source, status, approval_status, payment_status, fulfilment_status, total, created_at
