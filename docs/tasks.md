@@ -52,7 +52,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
   - ✅ **13c (done 2026-11-29)** UI: orders, invoices, stock screens Inventory app se (gateway ke through). Payment link button 13d/P16 me (Payments app ka kaam).
   - ✅ **13d (done 2026-11-29)** core ke WhatsApp bot, AI, Razorpay webhook, workspace counts ko Inventory ki API pe le jana; product.created se stock row.
   - ✅ **13e (done 2026-11-29)** App Store: orders+invoices ko inventory me milana, subscriptions migrate, dependencies (WhatsApp/Payments → Inventory).
-  - **13f** deploy (container + keys), purane core routes 410, purana demo data discard (pehle se tay).
+  - ✅ **13f (done and live 2026-11-29)** deploy (container + keys), purane core routes 410, purana demo data abhi core tables me rakha hai (kahin dikhta nahi; kehne par delete).
 - **P16: Online Payments** (Razorpay connect, payment links, webhook) + setup guide
 - **P17: WhatsApp Business** (Meta webhook, bot, chats) + setup guide
 - **P18: AI Assistant** (BYOAI gateway, proposals) + key setup guide
