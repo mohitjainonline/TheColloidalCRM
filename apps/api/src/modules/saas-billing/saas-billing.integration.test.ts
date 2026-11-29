@@ -167,7 +167,7 @@ test('FAILED RENEWAL: grace for 7 days (not extended by retries), then read-only
 
 test('UNPAID TRIAL END: read-only at once (even before the job runs), and apps that depend on it turn read-only too', { skip }, async () => {
   const t = await newTenant('bl4');
-  assert.deepEqual((await sub(t, 'orders', true)).json().added, ['customers', 'products', 'orders']);
+  assert.deepEqual((await sub(t, 'inventory', true)).json().added, ['customers', 'products', 'inventory']);
   await admin.query(`UPDATE app_subscriptions SET trial_ends_at = now() - interval '1 minute' WHERE tenant_id=$1 AND app_slug='customers'`, [t.tenantId]);
   await new Promise((r) => setTimeout(r, 10));
   // the gate cache was emptied by the subscribe above; first request reads the expired trial
@@ -176,7 +176,7 @@ test('UNPAID TRIAL END: read-only at once (even before the job runs), and apps t
   assert.equal((await call('GET', '/v1/orders', t.accessToken)).statusCode, 200);
   await billing.runLifecycle();
   assert.equal((await row(t, 'customers')).status, 'read_only');
-  assert.equal((await row(t, 'orders')).status, 'trial');   // its own subscription is untouched
+  assert.equal((await row(t, 'inventory')).status, 'trial');   // its own subscription is untouched
 });
 
 test('CANCEL A PAID APP: Razorpay stops at cycle end; the app runs until the paid period ends, then it is off', { skip }, async () => {
@@ -199,7 +199,7 @@ test('CANCEL A PAID APP: Razorpay stops at cycle end; the app runs until the pai
 
 test('CHECKOUT RULES: dependencies first, owners only, billing off -> clear message', { skip }, async () => {
   const t = await newTenant('bl6');
-  assert.equal((await call('POST', '/v1/billing/apps/orders/checkout', t.accessToken)).json().error.code, 'app_dependency_missing');
+  assert.equal((await call('POST', '/v1/billing/apps/inventory/checkout', t.accessToken)).json().error.code, 'app_dependency_missing');
   assert.equal((await call('POST', '/v1/billing/apps/hello/checkout', t.accessToken)).statusCode, 404);
   const email = `sp-bl6-${run}@t.example`;
   const uid = (await admin.query('INSERT INTO users (email, password_hash, full_name) VALUES ($1,$2,$3) RETURNING id', [email, await hashPassword(PW), 'sp'])).rows[0].id;

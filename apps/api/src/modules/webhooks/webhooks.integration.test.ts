@@ -6,6 +6,7 @@ import { createPool, withTenant, type Pool } from '@crm/db';
 import { SecretVault, loadConfig } from '@crm/shared';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../app.js';
+import type { EventBus } from '../bus/bus.js';
 import { hashPassword } from '../identity/password.js';
 import { MAX_ATTEMPTS, deliverDue, enqueueEvent } from './delivery.js';
 import type { Send } from './safety.js';
@@ -15,6 +16,7 @@ const skip = enabled ? false : 'no database configured';
 const run = Date.now().toString(36);
 const PW = 'correct-horse-battery';
 
+let bus: EventBus;
 let app: FastifyInstance; let admin: Pool; let tpool: Pool; let vault: SecretVault;
 before(async () => {
   if (!enabled) return;
@@ -23,7 +25,7 @@ before(async () => {
   admin = createPool(config.DATABASE_ADMIN_URL!, 4);
   tpool = createPool(config.DATABASE_URL, 4);
   const lookup = async (h: string) => (h.startsWith('evil') ? ['10.0.0.7'] : ['93.184.216.34']);
-  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, webhookLookup: lookup });
+  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, webhookLookup: lookup, exposeBus: (b) => { bus = b; } });
 });
 after(async () => { if (app) await app.close(); if (admin) await admin.end(); if (tpool) await tpool.end(); });
 
@@ -187,4 +189,21 @@ test('CATALOG: lists what exists, what is planned, and live connection counts; a
   cat = (await call('GET', '/v1/integrations/catalog', t.accessToken)).json().data;
   assert.deepEqual([by('ai').connected, by('webhooks').connected], [1, 1]);
   assert.equal((await call('GET', '/v1/integrations/catalog', await salesperson(t.tenantId, 'sp-wh5'))).statusCode, 403);
+});
+
+test('APP EVENTS: an order or payment from the Inventory app reaches the workspace webhooks once; internal and core events do not go twice', { skip }, async () => {
+  const t = await newTenant('wh-app');
+  const ep = await mkEndpoint(t, { events: ['order.created', 'payment.received'] });
+  const orderId = randomUUID(), eventId = randomUUID();
+  const ev = { eventId, tenantId: t.tenantId, type: 'order.created', payload: { orderId, orderNo: 'ORD-00001', total: '118.00' } };
+  await bus.publish('inventory', [ev]);
+  await bus.publish('inventory', [ev]);                                                                  // the app's outbox retried
+  await bus.publish('inventory', [{ eventId: randomUUID(), tenantId: t.tenantId, type: 'stock.adjusted', payload: {} }]);   // not a public event
+  await bus.publish('core', [{ eventId: randomUUID(), tenantId: t.tenantId, type: 'payment.received', payload: {} }]);       // core's own: the worker fans those out
+  const rows = await rowsOf(ep.id);
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].event_type, rows[0].payload.data.entity_id, rows[0].payload.data.orderNo], ['order.created', orderId, 'ORD-00001']);
+  const other = await newTenant('wh-app2');
+  const ep2 = await mkEndpoint(other, { events: ['*'] });
+  assert.equal((await rowsOf(ep2.id)).length, 0);                                                        // another workspace never sees it
 });

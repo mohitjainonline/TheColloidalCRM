@@ -100,6 +100,14 @@ The dependency graph is enforced at purchase and cancellation (section 7).
     - `product.created` from core (payload `entityId`) creates the product's stock row in the app.
     - Tests: `test-support/core-with-inventory.ts` runs core together with the real Inventory app. The WhatsApp, AI, assistant and Razorpay suites now go through it. The invoice PDF tests still use core's old billing routes until those are removed in 13f.
     - Live: nothing changes until 13e/13f (the Inventory container is not deployed yet).
+  - **13e, built 2026-11-29:** one Inventory app in the App Store.
+    - Registry: `inventory` is `runtime: 'container'` with its own menu (Orders, Invoices & payments, Stock) and depends on Customers and Products. The Orders and Invoices & ledger apps are gone from the catalogue. Online payments and WhatsApp now depend on Inventory.
+    - Migration 015: a workspace that had Orders or Invoices gets Inventory with the best status it had (never worse than its own Inventory); the old subscriptions are cancelled and the old apps marked inactive. No money is involved: platform billing was never switched on.
+    - Price stays the placeholder 299 per month (the user decides prices; it now covers what was three apps).
+    - Core's old order, invoice and payment routes are gated by the Inventory app until 13f removes them.
+    - Web: the menu entries come from the app; the old pages (`/app/orders`, `/app/invoices`, `/app/inventory`) redirect into the app; the home page links follow; the Products page no longer shows core's stock column.
+    - Shell bridge: `crm.ready` now includes the workspace's `apps`, and `crm.action(name, args)` runs a few named actions of other apps that the shell allows per app (`FRAME_ACTIONS`). The only one: `payment_link` from Inventory, which needs the Online payments app and calls core's payment-link route with the person's own login. So the "Payment link" button stays.
+    - Webhooks: events from container apps (Inventory's `order.created`, `order.status_changed`, `invoice.created`, `payment.received`) also reach the workspace's webhook endpoints (`EventBus` relay, `webhookRelay`), once per event id.
 - **For apps that need customer data often** (Inventory, WhatsApp): keep a small local copy updated from `customer.*` events, and store the customer id plus a snapshot of what the business rule needs (no foreign key across apps).
 
 ## 3. App manifest

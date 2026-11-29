@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { withTx, type Pool } from '@crm/db';
+import { withTenant, withTx, type Pool } from '@crm/db';
 import type { SecretVault } from '@crm/shared';
 import { httpsSend, type Send } from './safety.js';
 
@@ -26,6 +26,19 @@ export async function enqueueEvent(c: PoolClient, tenantId: string, ev: { id: st
       [tenantId, e.id, ev.id, ev.type, JSON.stringify(envelope)]);
   }
   return eps.length;
+}
+
+/**
+ * Events from apps in their own containers (e.g. the Inventory app's order.created) reach the workspace's webhook endpoints
+ * the same way core's own events do. Only the public event types, only with the Webhooks app on. Idempotent per event id.
+ */
+export function webhookRelay(pool: Pool, has: (tenantId: string, slug: string) => Promise<boolean>) {
+  return async (_source: string, e: { eventId: string; tenantId: string; type: string; payload: unknown }) => {
+    if (!(EVENT_TYPES as readonly string[]).includes(e.type) || !(await has(e.tenantId, 'webhooks'))) return;
+    const p = (e.payload && typeof e.payload === 'object' ? e.payload : {}) as Record<string, unknown>;
+    const entityId = (p.orderId ?? p.invoiceId ?? p.paymentId ?? p.entityId ?? null) as string | null;
+    await withTenant(pool, e.tenantId, (c) => enqueueEvent(c, e.tenantId, { id: e.eventId, type: e.type, entityId, payload: p }));
+  };
 }
 
 export interface DeliverDeps { adminPool: Pool; vault: SecretVault; send?: Send; limit?: number; timeoutMs?: number; endpointId?: string /* tests: only this endpoint */ }

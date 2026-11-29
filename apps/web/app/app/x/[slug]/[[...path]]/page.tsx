@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { apiRaw, perms } from '../../../../../lib/api';
-import { FRAME_METHODS, FRAME_PROTOCOL, buildSrcdoc, safeAppPath } from '../../../../../lib/appFrame';
+import { FRAME_ACTIONS, FRAME_METHODS, FRAME_PROTOCOL, buildSrcdoc, safeAppPath } from '../../../../../lib/appFrame';
 import { Empty, NeedsApp, openProtected, useToast, useWorkspace } from '../../../../ui';
 
 /** /app/x/<slug>/<path...>: an app's own UI (container apps), in a sandboxed frame with the crm bridge (lib/appFrame.ts). */
@@ -12,7 +12,7 @@ export default function AppPage() {
 }
 
 function AppFrame({ slug, path }: { slug: string; path: string }) {
-  const { plugins, ws } = useWorkspace();
+  const { plugins, ws, has } = useWorkspace();
   const toast = useToast();
   const router = useRouter();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -45,9 +45,9 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
     const onMessage = async (e: MessageEvent) => {
       const win = frame.current?.contentWindow;
       if (!win || e.source !== win || !e.data || e.data.crm !== FRAME_PROTOCOL) return;
-      const m = e.data as { type: string; id?: number; path?: unknown; method?: string; body?: unknown; text?: string; bad?: boolean };
+      const m = e.data as { type: string; id?: number; path?: unknown; method?: string; body?: unknown; text?: string; bad?: boolean; name?: string; args?: unknown };
       const reply = (msg: Record<string, unknown>) => win.postMessage({ crm: FRAME_PROTOCOL, ...msg }, '*');
-      if (m.type === 'hello') reply({ type: 'init', ctx: { app: { slug, name: app?.name ?? slug }, path: pathRef.current, perms: perms(), workspace: ws?.name ?? '' } });
+      if (m.type === 'hello') reply({ type: 'init', ctx: { app: { slug, name: app?.name ?? slug }, path: pathRef.current, perms: perms(), workspace: ws?.name ?? '', apps: ws?.apps ?? [] } });
       else if (m.type === 'api') {
         const p = safeAppPath(m.path); const method = String(m.method ?? 'GET').toUpperCase();
         if (!p || !FRAME_METHODS.has(method)) return reply({ type: 'api:result', id: m.id, status: 400, data: { error: { code: 'bad_request', message: 'Not allowed' } } });
@@ -56,6 +56,13 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
       } else if (m.type === 'navigate') {
         const p = safeAppPath(m.path);
         if (p) { pathRef.current = p; router.push(`/app/x/${slug}${p === '/' ? '' : p}`); }
+      } else if (m.type === 'action') {
+        // a named action of another app, allowed for this app only (lib/appFrame.ts FRAME_ACTIONS), with the person's own login
+        const a = typeof m.name === 'string' && Object.hasOwn(FRAME_ACTIONS, m.name) ? FRAME_ACTIONS[m.name]! : undefined;
+        const c = a && a.from === slug && has(a.needs) && m.args && typeof m.args === 'object' ? a.call(m.args as Record<string, unknown>) : null;
+        if (!c) return reply({ type: 'api:result', id: m.id, status: 403, data: { error: { code: 'forbidden', message: 'Not allowed' } } });
+        const r = await apiRaw(c.path, { method: 'POST', body: c.body });
+        reply({ type: 'api:result', id: m.id, status: r.status, data: r.data });
       } else if (m.type === 'open') {
         // a file of this app (e.g. an invoice PDF): fetched by the shell with the login token, shown in a new tab
         const p = safeAppPath(m.path);
@@ -64,7 +71,7 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
     };
     addEventListener('message', onMessage);
     return () => removeEventListener('message', onMessage);
-  }, [slug, app?.name, ws?.name, router, toast]);
+  }, [slug, app?.name, ws?.name, ws?.apps, has, router, toast]);
 
   if (!app?.ui) return <Empty icon="🧩" title="Nothing to show" text="This app has no screen of its own." />;
   if (error) return <Empty icon={app.icon} title={app.name} text={error} />;

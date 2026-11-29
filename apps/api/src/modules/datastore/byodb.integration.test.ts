@@ -200,24 +200,18 @@ test('WHATSAPP: inbound messages, replies and delivery receipts use the tenant d
 test('APPS + BYODB: switching an app changes the copy in the customer database too, and fails cleanly when that database is down', { skip }, async () => {
   const a = await newTenant('by6'); const db = await connectOwnDb(a, 'by6');
   const plugins = async () => (await q(db, `SELECT settings->'plugins' AS p FROM tenants`))[0].p as string[];
-  assert.ok((await plugins()).includes('inventory')); // test environment starts workspaces with every app
+  assert.ok((await plugins()).includes('webhooks')); // test environment starts workspaces with every app
 
-  assert.equal((await call('POST', '/v1/marketplace/apps/inventory/cancel', a.accessToken, {})).statusCode, 200);
-  assert.ok(!(await plugins()).includes('inventory'));
-  // the stock rule is read from THEIR database: orders now ignore stock
-  const prod = (await call('POST', '/v1/products', a.accessToken, { sku: 'S6', name: 'Thing', basePrice: 100, taxRate: 18 })).json();
-  const cust = (await call('POST', '/v1/customers', a.accessToken, { businessName: 'Buyer 6', creditLimit: 100000 })).json();
-  const o = await call('POST', '/v1/orders', a.accessToken, { customerId: cust.id, lines: [{ productId: prod.id, qty: 5 }] }, { 'idempotency-key': randomUUID() });
-  assert.equal(o.statusCode, 201, o.body);
-  assert.equal((await q(db, 'SELECT count(*)::int n FROM stock_movements'))[0].n, 0);
+  assert.equal((await call('POST', '/v1/marketplace/apps/webhooks/cancel', a.accessToken, {})).statusCode, 200);
+  assert.ok(!(await plugins()).includes('webhooks'));
 
   // database down: the change is refused and the platform copy is put back, so the two never disagree
   await owner.query(`ALTER ROLE ${ROLE} NOLOGIN`);
   await owner.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1`, [db]);
-  const down = await call('POST', '/v1/marketplace/apps/inventory/subscribe', a.accessToken, {});
+  const down = await call('POST', '/v1/marketplace/apps/webhooks/subscribe', a.accessToken, {});
   assert.deepEqual([down.statusCode, down.json().error.code], [503, 'datastore_unavailable']);
   await owner.query(`ALTER ROLE ${ROLE} LOGIN`);
-  assert.equal((await call('GET', '/v1/marketplace/apps', a.accessToken)).json().data.find((p: { slug: string }) => p.slug === 'inventory').installed, false); // still off, as in their database
-  assert.equal((await call('POST', '/v1/marketplace/apps/inventory/subscribe', a.accessToken, {})).statusCode, 200);
-  assert.ok((await plugins()).includes('inventory'));
+  assert.equal((await call('GET', '/v1/marketplace/apps', a.accessToken)).json().data.find((p: { slug: string }) => p.slug === 'webhooks').installed, false); // still off, as in their database
+  assert.equal((await call('POST', '/v1/marketplace/apps/webhooks/subscribe', a.accessToken, {})).statusCode, 200);
+  assert.ok((await plugins()).includes('webhooks'));
 });

@@ -5,6 +5,7 @@ const root = document.getElementById('app');
 const ctx = await crm.ready;
 const perms = new Set(ctx.perms || []);
 const can = (p) => perms.has('*') || perms.has(p);
+const hasApp = (slug) => (ctx.apps || []).includes(slug);
 
 // ------------------------------------------------------------------ small helpers
 const h = (tag, attrs = {}, ...kids) => {
@@ -155,6 +156,7 @@ async function invoicesPage() {
         h('td', {}, overdue(i) ? h('span', { class: 'badge bad' }, `Overdue · ${day(i.due_date)}`) : day(i.due_date)),
         h('td', {}, h('div', { class: 'row', style: 'justify-content:flex-end' },
           can('payment.record') && open(i) ? h('button', { class: 'primary small', onclick: () => recordPayment(i) }, 'Record payment') : null,
+          hasApp('payments') && can('payment.record') && open(i) ? h('button', { class: 'small', onclick: () => paymentLink(i) }, 'Payment link') : null,
           can('invoice.write') && open(i) && Number(i.amount_paid) === 0 ? h('button', { class: 'small', onclick: () => voidInvoice(i) }, 'Cancel') : null,
           h('button', { class: 'small', onclick: () => crm.open(`/invoices/${i.id}/pdf`) }, 'PDF'))))))),
       shown.length === 0 ? h('p', { class: 'muted', style: 'padding:16px' }, 'Nothing here.') : null)];
@@ -176,6 +178,16 @@ function recordPayment(i) {
   const close = modal(`Record payment · ${i.invoice_no}`, h('div', {},
     h('p', { class: 'muted', style: 'margin-top:0' }, `${i.customer_name} still owes `, h('b', {}, money(i.balance)), ' on this invoice.'),
     field('Amount received (₹)', amount, 'Change it if they paid only part.'), field('How did they pay?', method), field('Reference', reference), err), [save]);
+}
+
+// a Razorpay link from the Online payments app (asked through the shell); the payment is recorded here once Razorpay confirms it
+async function paymentLink(i) {
+  const r = await crm.action('payment_link', { invoiceId: i.id });
+  if (r.status !== 201) return crm.toast(errText(r), true);
+  const url = r.data.short_url;
+  const box = h('input', { value: url, readonly: true, style: 'width:100%', onfocus: (e) => e.target.select() });
+  modal(`Payment link · ${i.invoice_no}`, h('div', {}, h('p', {}, 'Send this link to your customer. The payment is recorded here automatically once they pay.'), box),
+    [h('button', { onclick: async () => { try { await navigator.clipboard.writeText(url); crm.toast('Link copied'); } catch { box.focus(); crm.toast('Select the link and copy it', true); } } }, 'Copy link')]);
 }
 
 async function voidInvoice(i) {

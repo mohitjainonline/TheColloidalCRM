@@ -11,8 +11,8 @@ export default function Home() {
     { done: ws.profileComplete, title: 'Add your business details', text: 'Your name and GST number appear on every invoice.', href: '/app/settings', cta: 'Add details', show: can('settings.manage') },
     { done: (c?.products ?? 0) > 0, title: 'Add your first product', text: 'What you sell, with its price and GST rate.', href: '/app/products', cta: 'Add a product', show: has('products') && can('product.write') },
     { done: (c?.customers ?? 0) > 0, title: 'Add your first customer', text: 'The businesses you sell to.', href: '/app/customers', cta: 'Add a customer', show: has('customers') && can('customer.write') },
-    { done: (c?.orders ?? 0) > 0, title: 'Create your first order', text: 'Pick a customer and the products they want. Prices are worked out for you.', href: '/app/orders', cta: 'Create an order', show: has('orders') && can('order.create') },
-    { done: (c?.invoices ?? 0) > 0, title: 'Send your first invoice', text: 'Turn an order into a GST invoice and record the payment when it arrives.', href: '/app/orders', cta: 'Open orders', show: has('invoices') && can('invoice.write') }
+    { done: (c?.orders ?? 0) > 0, title: 'Create your first order', text: 'Pick a customer and the products they want. Prices are worked out for you.', href: '/app/x/inventory/orders', cta: 'Create an order', show: has('inventory') && can('order.create') },
+    { done: (c?.invoices ?? 0) > 0, title: 'Send your first invoice', text: 'Turn an order into a GST invoice and record the payment when it arrives.', href: '/app/x/inventory/orders', cta: 'Open orders', show: has('inventory') && can('invoice.write') }
   ].filter((s) => s.show);
   const doneN = steps.filter((s) => s.done).length;
   const next = steps.findIndex((s) => !s.done);
@@ -36,8 +36,8 @@ export default function Home() {
     {c && ws.apps.length > 0 && doneN === steps.length && <div className="grid" style={{ marginBottom: 16 }}>
       <Link href="/app/customers" className="card stat"><div className="n">{c.customers}</div><div className="l">Customers</div></Link>
       <Link href="/app/products" className="card stat"><div className="n">{c.products}</div><div className="l">Products</div></Link>
-      <Link href="/app/orders" className="card stat"><div className="n">{c.orders}</div><div className="l">Orders</div></Link>
-      <Link href="/app/invoices" className="card stat"><div className="n">{c.invoices}</div><div className="l">Invoices</div></Link>
+      {has('inventory') && <><Link href="/app/x/inventory/orders" className="card stat"><div className="n">{c.orders}</div><div className="l">Orders</div></Link>
+      <Link href="/app/x/inventory/invoices" className="card stat"><div className="n">{c.invoices}</div><div className="l">Invoices</div></Link></>}
     </div>}
     {offered.length > 0 && can('plugin.manage') && <>
       <h2 style={{ marginTop: 24 }}>Add more when you need it</h2>

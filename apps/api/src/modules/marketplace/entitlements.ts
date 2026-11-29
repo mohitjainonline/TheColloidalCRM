@@ -21,12 +21,13 @@ const ROUTES: [RegExp, string][] = [
   [/^\/v1\/customers\/:[^/]+\/ai(\/|$)/, 'ai'],
   [/^\/v1\/webhooks(\/|$)/, 'webhooks'],
   [/^\/v1\/invoices\/:[^/]+\/payment-(link|requests)$/, 'payments'],
-  [/^\/v1\/orders\/:[^/]+\/invoice$/, 'invoices'],
-  [/^\/v1\/customers\/:[^/]+\/(ledger|outstanding)$/, 'invoices'],
-  [/^\/v1\/(invoices|payments)(\/|$)/, 'invoices'],
+  // core's old order / invoice / payment routes belong to the Inventory app (they go in 13f)
+  [/^\/v1\/orders\/:[^/]+\/invoice$/, 'inventory'],
+  [/^\/v1\/customers\/:[^/]+\/(ledger|outstanding)$/, 'inventory'],
+  [/^\/v1\/(invoices|payments)(\/|$)/, 'inventory'],
   [/^\/v1\/customers\/:[^/]+\/prices?$/, 'products'],
   [/^\/v1\/(customer-prices|price-lists|products)(\/|$)/, 'products'],
-  [/^\/v1\/orders(\/|$)/, 'orders'],
+  [/^\/v1\/orders(\/|$)/, 'inventory'],
   [/^\/v1\/(customers|customer-groups)(\/|$)/, 'customers']
 ];
 export const appForRoute = (pattern: string) => ROUTES.find(([re]) => re.test(pattern))?.[1];

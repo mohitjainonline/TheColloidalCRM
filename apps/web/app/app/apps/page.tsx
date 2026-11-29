@@ -6,7 +6,7 @@ import { Modal, PageHead, useToast, useWorkspace, type PluginRow } from '../../u
 import { AiPanel, AppDatabasePanel, RazorpayPanel, WebhooksPanel, WhatsAppPanel } from '../integrations/panels';
 
 const SETUP: Record<string, (p: { onChange: () => void }) => JSX.Element> = { ai: AiPanel, whatsapp: WhatsAppPanel, payments: RazorpayPanel, webhooks: WebhooksPanel };
-const OPEN: Record<string, string> = { customers: '/app/customers', products: '/app/products', orders: '/app/orders', invoices: '/app/invoices', inventory: '/app/inventory', whatsapp: '/app/chats', ai: '/app/assistant', webhooks: '/app/tools' };
+const OPEN: Record<string, string> = { customers: '/app/customers', products: '/app/products', inventory: '/app/x/inventory/orders', whatsapp: '/app/chats', ai: '/app/assistant', webhooks: '/app/tools' };
 const openHref = (p: PluginRow) => OPEN[p.slug] ?? (p.ui ? `/app/x/${p.slug}` : null);
 const date = (v: string | null) => (v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
 const linkBtn = { textDecoration: 'none', padding: '6px 12px', borderRadius: 9, border: '1px solid var(--line)' } as const;

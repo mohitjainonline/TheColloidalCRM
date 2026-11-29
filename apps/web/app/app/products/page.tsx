@@ -28,7 +28,6 @@ export default function Products() {
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   }
   const add = can('product.write') ? <button className="primary" onClick={() => open('new')}>+ Add product</button> : null;
-  const stock = has('inventory');
 
   return (<>
     <PageHead title="Products" sub="What you sell, with its price and GST rate." actions={add} />
@@ -37,11 +36,10 @@ export default function Products() {
     ) : (<>
       <p><input className="search" placeholder="Search by name or code" value={q} onChange={(e) => setQ(e.target.value)} /></p>
       <div className="card tablewrap" style={{ padding: 0 }}><table>
-        <thead><tr><th>Product</th><th className="num">Price</th><th className="num">GST</th>{stock && <th className="num">In stock</th>}</tr></thead>
+        <thead><tr><th>Product</th><th className="num">Price</th><th className="num">GST</th></tr></thead>
         <tbody>{rows.map((p) => <tr key={p.id} className={can('product.write') ? 'click' : ''} onClick={() => can('product.write') && open(p)}>
           <td><b>{p.name}</b><div className="muted" style={{ fontSize: '.85rem' }}>{p.sku}</div></td>
-          <td className="num">{money(p.base_price)}</td><td className="num">{Number(p.tax_rate)}%</td>
-          {stock && <td className="num">{p.track_stock ? <span className={Number(p.available) <= 0 ? 'badge bad' : ''}>{Number(p.available)}</span> : '—'}</td>}</tr>)}</tbody></table>
+          <td className="num">{money(p.base_price)}</td><td className="num">{Number(p.tax_rate)}%</td></tr>)}</tbody></table>
         {rows.length === 0 && <p className="muted" style={{ padding: 18 }}>No product matches “{q}”.</p>}</div>
     </>)}
     {edit && <Modal title={edit === 'new' ? 'Add a product' : 'Edit product'} onClose={() => setEdit(null)}

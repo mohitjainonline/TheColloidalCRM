@@ -22,6 +22,7 @@ import { razorpayAdapter, RazorpayHttpApi, type RazorpayApi } from './modules/in
 import { AiGateway } from './modules/ai/gateway.js';
 import { aiRoutes, assistantRoutes } from './modules/ai/routes.js';
 import { webhookRoutes } from './modules/webhooks/routes.js';
+import { webhookRelay } from './modules/webhooks/delivery.js';
 import { dataStoreRoutes } from './modules/datastore/routes.js';
 import { DataRouter } from './modules/datastore/router.js';
 import { EntitlementGate } from './modules/marketplace/entitlements.js';
@@ -165,7 +166,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
   await gatewayRoutes(app, { gate, devApps, signingKey, ...appTarget });
-  const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
+  const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget, relay: webhookRelay(pool, (t, s) => gate.has(t, s)) });
   exposeBus?.(bus);
   await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, bus, signingKey, devApps, data: router, control: pool, ...appTarget });
   await integrationCatalogRoutes(app, pool);

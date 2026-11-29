@@ -9,11 +9,10 @@ import '../crm.css';
 type Item = { href: string; label: string; icon: string; perm?: string; app?: string };
 const SELL: Item[] = [
   { href: '/app', label: 'Home', icon: '🏠' }, { href: '/app/customers', label: 'Customers', icon: '👥', perm: 'customer.read', app: 'customers' },
-  { href: '/app/products', label: 'Products', icon: '🏷️', perm: 'product.read', app: 'products' }, { href: '/app/orders', label: 'Orders', icon: '🧾', perm: 'order.read', app: 'orders' },
-  { href: '/app/invoices', label: 'Invoices & payments', icon: '💰', perm: 'invoice.read', app: 'invoices' }
+  { href: '/app/products', label: 'Products', icon: '🏷️', perm: 'product.read', app: 'products' }
 ];
+// Orders, Invoices & payments and Stock come from the Inventory app's own menu (its container, shown in a frame)
 const APPS: Item[] = [
-  { href: '/app/inventory', label: 'Inventory', icon: '📦', perm: 'inventory.read', app: 'inventory' },
   { href: '/app/chats', label: 'WhatsApp chats', icon: '💬', perm: 'comms.read', app: 'whatsapp' },
   { href: '/app/assistant', label: 'AI assistant', icon: '✨', perm: 'ai.use', app: 'ai' },
   { href: '/app/tools', label: 'Connected tools', icon: '🔌', perm: 'integration.manage', app: 'webhooks' }

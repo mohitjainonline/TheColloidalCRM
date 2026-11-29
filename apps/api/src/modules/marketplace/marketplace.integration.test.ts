@@ -46,17 +46,15 @@ const subscribe = (t: Auth, slug: string, withDependencies?: boolean) => call('P
 const cancel = (t: Auth, slug: string) => call('POST', `/v1/marketplace/apps/${slug}/cancel`, t.accessToken, {});
 const apps = async (t: Auth) => (await call('GET', '/v1/marketplace/apps', t.accessToken)).json().data as AppRow[];
 const mirror = async (t: Auth) => (await admin.query(`SELECT settings->'plugins' AS p FROM tenants WHERE id=$1`, [t.tenantId])).rows[0].p as string[];
-const order = (t: Auth, customerId: string, productId: string, qty: number) =>
-  call('POST', '/v1/orders', t.accessToken, { customerId, lines: [{ productId, qty }] }, { 'idempotency-key': randomUUID() });
 
 test('NEW WORKSPACE IS EMPTY: no apps at all, and every app route (Customers included) is refused on the server', { skip }, async () => {
   const t = await newTenant('mk1');
   const w = (await call('GET', '/v1/workspace', t.accessToken)).json();
   assert.deepEqual([w.apps, w.profileComplete, w.dataStore.connected], [[], false, false]);
   const list = await apps(t);
-  assert.deepEqual(list.map((a) => a.slug), ['customers', 'products', 'inventory', 'orders', 'invoices', 'payments', 'whatsapp', 'ai', 'webhooks']);
+  assert.deepEqual(list.map((a) => a.slug), ['customers', 'products', 'inventory', 'payments', 'whatsapp', 'ai', 'webhooks']);
   assert.ok(list.every((a) => !a.installed && a.status === null));
-  assert.deepEqual(list.find((a) => a.slug === 'orders')!.missingDependencies, ['customers', 'products']);
+  assert.deepEqual(list.find((a) => a.slug === 'inventory')!.missingDependencies, ['customers', 'products']);
   assert.equal((await admin.query('SELECT count(*)::int n FROM app_subscriptions WHERE tenant_id=$1', [t.tenantId])).rows[0].n, 0);
 
   const id = randomUUID();
@@ -81,36 +79,36 @@ test('NEW WORKSPACE IS EMPTY: no apps at all, and every app route (Customers inc
 
 test('DEPENDENCIES: an app needs its dependencies first; they can come along in one step; a used app cannot be cancelled', { skip }, async () => {
   const t = await newTenant('mk2');
-  const no = await subscribe(t, 'orders');
+  const no = await subscribe(t, 'inventory');
   assert.deepEqual([no.statusCode, no.json().error.code], [409, 'app_dependency_missing']);
-  assert.match(no.json().error.message, /Orders needs Customers and Products/);
-  assert.equal((await subscribe(t, 'payments')).json().error.message, 'Online payments needs Customers, Products, Orders and Invoices & ledger. Add them first.');
+  assert.match(no.json().error.message, /Inventory needs Customers and Products/);
+  assert.equal((await subscribe(t, 'payments')).json().error.message, 'Online payments needs Customers, Products and Inventory. Add them first.');
 
-  const yes = await subscribe(t, 'orders', true);
-  assert.deepEqual([yes.statusCode, yes.json().added], [200, ['customers', 'products', 'orders']]);
+  const yes = await subscribe(t, 'inventory', true);
+  assert.deepEqual([yes.statusCode, yes.json().added], [200, ['customers', 'products', 'inventory']]);
   const rows = (await apps(t)).filter((a) => a.installed);
-  assert.deepEqual(rows.map((a) => [a.slug, a.status, a.access]), [['customers', 'trial', 'full'], ['products', 'trial', 'full'], ['orders', 'trial', 'full']]);
+  assert.deepEqual(rows.map((a) => [a.slug, a.status, a.access]), [['customers', 'trial', 'full'], ['products', 'trial', 'full'], ['inventory', 'trial', 'full']]);
   const days = (Date.parse(rows[0]!.trialEndsAt!) - Date.now()) / 86_400_000;
   assert.ok(days > 13.9 && days <= 14, `trial ends in ${days} days`);
-  assert.deepEqual(await mirror(t), ['customers', 'products', 'orders']);
+  assert.deepEqual(await mirror(t), ['customers', 'products', 'inventory']);
   assert.equal((await call('GET', '/v1/orders', t.accessToken)).statusCode, 200);
-  assert.deepEqual((await subscribe(t, 'orders')).json().added, []);   // already on: nothing changes
+  assert.deepEqual((await subscribe(t, 'inventory')).json().added, []);   // already on: nothing changes
 
   const blocked = await cancel(t, 'customers');
-  assert.deepEqual([blocked.statusCode, blocked.json().error.code, blocked.json().error.message], [409, 'app_has_dependents', 'Orders uses Customers. Turn it off first.']);
+  assert.deepEqual([blocked.statusCode, blocked.json().error.code, blocked.json().error.message], [409, 'app_has_dependents', 'Inventory uses Customers. Turn it off first.']);
   const sp = await salesperson(t.tenantId, 'sp-mk2');
-  assert.equal((await call('POST', '/v1/marketplace/apps/invoices/subscribe', sp, {})).statusCode, 403);   // only people who manage apps
+  assert.equal((await call('POST', '/v1/marketplace/apps/inventory/subscribe', sp, {})).statusCode, 403);   // only people who manage apps
   assert.equal((await subscribe(t, 'nonsense')).statusCode, 404);
-  assert.equal((await call('POST', '/v1/marketplace/apps/orders/subscribe', t.accessToken, { extra: 1 })).statusCode, 400);
+  assert.equal((await call('POST', '/v1/marketplace/apps/inventory/subscribe', t.accessToken, { extra: 1 })).statusCode, 400);
 
-  assert.deepEqual((await cancel(t, 'orders')).json(), { slug: 'orders', cancelled: true, endsAt: null });
-  assert.deepEqual((await cancel(t, 'orders')).json(), { slug: 'orders', cancelled: false, endsAt: null });   // already off
+  assert.deepEqual((await cancel(t, 'inventory')).json(), { slug: 'inventory', cancelled: true, endsAt: null });
+  assert.deepEqual((await cancel(t, 'inventory')).json(), { slug: 'inventory', cancelled: false, endsAt: null });   // already off
   assert.equal((await cancel(t, 'customers')).statusCode, 200);
   assert.deepEqual(await mirror(t), ['products']);
   assert.equal((await call('GET', '/v1/customers', t.accessToken)).json().error.code, 'app_not_subscribed');
   const audits = (await admin.query(`SELECT action, after_data->>'slug' AS slug FROM audit_log WHERE tenant_id=$1 AND action LIKE 'app.%' ORDER BY created_at, id`, [t.tenantId])).rows;
   assert.equal(audits.filter((a) => a.action === 'app.subscribe').length, 3);
-  assert.deepEqual(audits.filter((a) => a.action === 'app.cancel').map((a) => a.slug).sort(), ['customers', 'orders']);
+  assert.deepEqual(audits.filter((a) => a.action === 'app.cancel').map((a) => a.slug).sort(), ['customers', 'inventory']);
 });
 
 test('CANCEL KEEPS DATA: subscribing again brings everything back, as active (no second trial)', { skip }, async () => {
@@ -137,30 +135,7 @@ test('READ-ONLY (lapsed subscription): reads work, writes are refused, backgroun
   assert.deepEqual([renew.statusCode, renew.json().error.code], [409, 'app_renewal_needed']);
 });
 
-test('INVENTORY APP: without it orders ignore stock; with it stock is enforced; turning it off keeps the data', { skip }, async () => {
-  const t = await newTenant('mk5');
-  await subscribe(t, 'orders', true);
-  const prod = (await call('POST', '/v1/products', t.accessToken, { sku: 'W1', name: 'Widget', basePrice: 100, taxRate: 18 })).json();
-  const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: 'Sharma Traders', creditLimit: 1000000 })).json();
-
-  const o1 = await order(t, cust.id, prod.id, 5);
-  assert.equal(o1.statusCode, 201, o1.body);
-  assert.deepEqual((await admin.query(`SELECT (SELECT count(*)::int FROM stock_movements WHERE tenant_id=$1) AS moves, (SELECT COALESCE(sum(reserved),0)::int FROM stock_levels WHERE tenant_id=$1) AS reserved`, [t.tenantId])).rows[0], { moves: 0, reserved: 0 });
-  assert.equal((await call('POST', `/v1/orders/${o1.json().id}/cancel`, t.accessToken, { reason: 'test cancel' })).statusCode, 200);
-
-  assert.deepEqual((await subscribe(t, 'inventory')).json().added, ['inventory']);
-  assert.equal((await call('POST', '/v1/inventory/adjust', t.accessToken, { productId: prod.id, qty: 10, type: 'opening', reason: 'opening stock' })).statusCode, 200);
-  assert.equal((await order(t, cust.id, prod.id, 50)).json().error.code, 'insufficient_stock');
-  assert.equal((await order(t, cust.id, prod.id, 4)).statusCode, 201);
-
-  assert.equal((await cancel(t, 'inventory')).statusCode, 200);
-  assert.equal((await call('GET', `/v1/inventory/${prod.id}/movements`, t.accessToken)).statusCode, 403);
-  assert.equal((await order(t, cust.id, prod.id, 50)).statusCode, 201);
-  assert.equal(Number((await admin.query(`SELECT on_hand FROM stock_levels WHERE tenant_id=$1 AND product_id=$2`, [t.tenantId, prod.id])).rows[0].on_hand), 10);
-  assert.equal((await subscribe(t, 'inventory')).statusCode, 200);
-  assert.ok((await call('GET', `/v1/inventory/${prod.id}/movements`, t.accessToken)).json().data.length >= 1);
-  assert.equal((await cancel(t, 'products')).json().error.code, 'app_has_dependents');   // Orders and Inventory use it
-});
+// Stock rules (off by default, reserve, release, never oversell) are the Inventory app's own: apps/inventory tests.
 
 test('WHATSAPP APP: connecting needs the app; turning it off stops inbound processing', { skip }, async () => {
   const t = await newTenant('mk6');
@@ -183,13 +158,10 @@ test('WHATSAPP APP: connecting needs the app; turning it off stops inbound proce
   assert.equal((await admin.query(`SELECT count(*)::int n FROM messages WHERE tenant_id=$1 AND direction='in'`, [t.tenantId])).rows[0].n, 1);
 });
 
-test('BUSINESS PROFILE: invoices need it; GSTIN is validated; progress is reported', { skip }, async () => {
+test('BUSINESS PROFILE: GSTIN is validated; progress is reported; only admins change it', { skip }, async () => {
   const t = await newTenant('mk7');
-  await subscribe(t, 'invoices', true);
-  const prod = (await call('POST', '/v1/products', t.accessToken, { sku: 'P', name: 'Thing', basePrice: 100, taxRate: 18 })).json();
-  const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: 'Buyer', creditLimit: 100000 })).json();
-  const o = (await order(t, cust.id, prod.id, 1)).json();
-  assert.equal((await call('POST', `/v1/orders/${o.id}/invoice`, t.accessToken, {})).json().error.code, 'seller_state_missing');
+  await subscribe(t, 'inventory', true);
+  // invoices refused without it: apps/inventory tests (seller_state_missing)
 
   assert.equal((await call('PATCH', '/v1/business-profile', t.accessToken, { gstin: '27ABC' })).statusCode, 400);
   assert.equal((await call('PATCH', '/v1/business-profile', t.accessToken, { nothing: 1 })).statusCode, 400);
@@ -197,7 +169,6 @@ test('BUSINESS PROFILE: invoices need it; GSTIN is validated; progress is report
   assert.equal(p.statusCode, 200, p.body);
   assert.deepEqual([p.json().legalName, p.json().gstin], ['Acme Traders Pvt Ltd', '27ABCDE1234F1Z5']);
   assert.equal((await call('GET', '/v1/workspace', t.accessToken)).json().profileComplete, true);
-  assert.equal((await call('POST', `/v1/orders/${o.id}/invoice`, t.accessToken, {})).statusCode, 201);
   assert.equal((await call('PATCH', '/v1/business-profile', await salesperson(t.tenantId, 'sp-mk7'), { legalName: 'Hacked' })).statusCode, 403);
 });
 
@@ -207,4 +178,25 @@ test('CONCURRENT SUBSCRIBES: the same app requested twice at once is added once'
   assert.ok(rs.every((r) => r.statusCode === 200), rs.map((r) => r.body).join());
   assert.equal(rs.filter((r) => r.json().added.length === 1).length, 1);
   assert.equal((await admin.query('SELECT count(*)::int n FROM app_subscriptions WHERE tenant_id=$1', [t.tenantId])).rows[0].n, 1);
+});
+
+test('MIGRATION 015: Orders and Invoices become Inventory with the best status the workspace had; the old apps end', { skip: enabled && process.env.DATABASE_OWNER_URL ? false : 'no owner database' }, async () => {
+  const { readFile } = await import('node:fs/promises');
+  const sql = await readFile(new URL('../../../../../db/migrations/015_orders_invoices_into_inventory.sql', import.meta.url), 'utf8');
+  const owner = createPool(process.env.DATABASE_OWNER_URL!, 1);
+  try {
+    const a = await newTenant('mk-m1'), b = await newTenant('mk-m2');
+    const put = (t: Auth, slug: string, status: string) => admin.query(
+      `INSERT INTO app_subscriptions (tenant_id, app_slug, status, source) VALUES ($1,$2,$3,'legacy') ON CONFLICT (tenant_id, app_slug) DO UPDATE SET status=EXCLUDED.status`, [t.tenantId, slug, status]);
+    await put(a, 'orders', 'trial'); await put(a, 'invoices', 'active');                                // a: no Inventory yet
+    await put(b, 'orders', 'active'); await put(b, 'inventory', 'read_only');                           // b: Inventory, but worse
+    await owner.query(sql);
+    const subs = async (t: Auth) => Object.fromEntries((await admin.query(`SELECT app_slug, status FROM app_subscriptions WHERE tenant_id=$1`, [t.tenantId])).rows.map((r) => [r.app_slug, r.status]));
+    assert.deepEqual(await subs(a), { orders: 'cancelled', invoices: 'cancelled', inventory: 'active' });
+    assert.deepEqual(await subs(b), { orders: 'cancelled', inventory: 'active' });
+    assert.deepEqual(await mirror(a), ['inventory']);
+    assert.equal((await owner.query(`SELECT count(*)::int n FROM apps WHERE slug IN ('orders','invoices') AND is_active`)).rows[0].n, 0);
+    assert.ok(!(await apps(a)).some((x) => x.slug === 'orders' || x.slug === 'invoices'));             // not offered any more
+    assert.equal((await subscribe(a, 'orders')).statusCode, 404);
+  } finally { await owner.end(); }
 });
