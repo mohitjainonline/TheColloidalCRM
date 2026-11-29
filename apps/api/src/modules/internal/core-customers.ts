@@ -10,7 +10,7 @@ import type { AppCaller } from './auth.js';
 
 /**
  * Customers for apps in their own containers (Customers stays in core as shared master data, decided 2026-11-28).
- *   GET    /internal/core/customers          ?q=&groupId=&ids=a,b&whatsapp=+91...&limit=&offset=   scope core:customers_read
+ *   GET    /internal/core/customers          ?q=&groupId=&ids=a,b&whatsapp=+91...&assignedTo=&limit=&offset=   scope core:customers_read
  *   GET    /internal/core/customers/:id                                                          scope core:customers_read
  *   POST   /internal/core/customers          same body as the user API                           scope core:customers_write
  *   PATCH  /internal/core/customers/:id                                                          scope core:customers_write
@@ -25,6 +25,7 @@ const listQ = z.object({
   q: z.string().max(100).optional(), groupId: uuid.optional(),
   ids: z.string().max(4000).optional().transform((v) => (v ? v.split(',').filter(Boolean) : undefined)).pipe(z.array(uuid).max(100).optional()),
   whatsapp: z.string().regex(/^\+[1-9]\d{7,14}$/).optional(),
+  assignedTo: uuid.optional(),   // only customers assigned to this person (record-level access in apps)
   limit: z.coerce.number().int().min(1).max(100).default(25), offset: z.coerce.number().int().min(0).default(0)
 });
 

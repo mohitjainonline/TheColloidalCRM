@@ -70,6 +70,14 @@ The dependency graph is enforced at purchase and cancellation (section 7).
   - `POST /internal/core/pricing/quote` `{ customerId, lines: [{ productId, qty }] }`, with scope `core:pricing_read`, returns each line priced by core's engine (customer price, customer list, group list, base) or rejected with the reason. Apps must price order lines with it and never trust a price sent by a browser or a message.
   - SDK: `client.products`, `client.pricing.quote`.
 - **Inventory = stock + orders + invoices + payments + ledger, in ONE container app (decided by the user, 2026-11-29).** These are tightly bound: an order reserves stock and becomes an invoice, and a payment settles invoices and moves the ledger. Kept in one app, they share one database and one transaction, so no saga is needed between them. Orders and Invoices stop being separate App Store apps. Customers and Products stay in core and are used through their APIs. Built in stages 13a–13f (`docs/tasks.md`).
+  - **13a, built 2026-11-29:** `apps/inventory` (prefix `inv_`, portable migrations).
+    - The order, stock, invoice, payment and ledger rules are ported from core unchanged: server-side pricing, idempotency, credit/approval policy, guarded stock updates, GST split from snapshots, payment allocation oldest-first with advances, gateway dedupe, void. Customers, products, prices and the business profile come from core's internal API, fetched before the transaction opens.
+    - Core gained `GET /internal/core/workspace` (`core:workspace_read`), `opening_balance` in customer rows, and `assignedTo` on the customer list.
+    - **Stock tracking is a setting, off by default.** Before, orders touched stock only when the Inventory app was added; now one app holds both, so a business that only wants orders is not blocked.
+    - Internal ops for other apps: `create_order` (one per channel message), `record_payment` (gateway, never refused), `outstanding`.
+    - The image is `apps/inventory/Dockerfile` (adds pdfkit): 26.5 MB RAM idle, healthy under the compose hardening.
+    - Tests: 6 integration tests against a scratch database with a fake core.
+    - Not yet live: core still serves the old routes until 13e/13f.
 - **For apps that need customer data often** (Inventory, WhatsApp): keep a small local copy updated from `customer.*` events, and store the customer id plus a snapshot of what the business rule needs (no foreign key across apps).
 
 ## 3. App manifest

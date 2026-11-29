@@ -13,22 +13,23 @@ const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL;
 const skip = enabled ? false : 'no database configured';
 const run = Date.now().toString(36);
 const PW = 'correct-horse-battery';
-const coreKeys = generateKeyPair(), ordersKeys = generateKeyPair(), stockKeys = generateKeyPair();
+const coreKeys = generateKeyPair(), ordersKeys = generateKeyPair(), stockKeys = generateKeyPair(), invKeys = generateKeyPair();
 const b64 = (pem: string) => Buffer.from(pem).toString('base64');
 
-let core: FastifyInstance; let admin: Pool; let orders: CoreClient; let stock: CoreClient;
+let core: FastifyInstance; let admin: Pool; let orders: CoreClient; let stock: CoreClient; let inventory: CoreClient;
 
 before(async () => {
   if (!enabled) return;
   const base = loadConfig();
   admin = createPool(base.DATABASE_ADMIN_URL!, 4);
   const config = { ...base, DEV_APPS: 'demo-stock,demo-orders', CORE_SIGNING_KEY: coreKeys.privateKey,
-    APP_PUBLIC_KEYS: `demo-orders=${b64(ordersKeys.publicKey)},demo-stock=${b64(stockKeys.publicKey)}` };
+    APP_PUBLIC_KEYS: `demo-orders=${b64(ordersKeys.publicKey)},demo-stock=${b64(stockKeys.publicKey)},inventory=${b64(invKeys.publicKey)}` };
   core = await buildApp({ config, pool: createPool(config.DATABASE_URL, 6), adminPool: admin, otpSender: { async send() {} } });
   await core.listen({ port: 0, host: '127.0.0.1' });
   const coreUrl = `http://127.0.0.1:${(core.server.address() as AddressInfo).port}`;
   orders = new CoreClient({ coreUrl, appSlug: 'demo-orders', privateKey: ordersKeys.privateKey });
   stock = new CoreClient({ coreUrl, appSlug: 'demo-stock', privateKey: stockKeys.privateKey });
+  inventory = new CoreClient({ coreUrl, appSlug: 'inventory', privateKey: invKeys.privateKey });
 });
 after(async () => { if (core) await core.close(); if (admin) await admin.end(); });
 
@@ -87,4 +88,14 @@ test('CORE PRODUCTS RULES: only workspaces with the Products app', { skip }, asy
   const gone = await workspace('cp4');
   await admin.query(`UPDATE app_subscriptions SET status='cancelled' WHERE tenant_id=$1 AND app_slug='products'`, [gone.tenantId]);
   assert.equal(await code(orders.products.list(gone.tenantId)), 'app_not_subscribed');
+});
+
+test('CORE WORKSPACE (P13a): the Inventory app reads the business profile and order settings; apps without the scope cannot', { skip }, async () => {
+  const t = await workspace('cp5');
+  assert.equal((await call('PATCH', '/v1/business-profile', t.accessToken, { legalName: 'Asha Traders', gstin: '27ABCDE1234F1Z5' })).statusCode, 200);
+  const w = await inventory.workspace.get(t.tenantId);
+  assert.deepEqual([w.legalName, w.gstin, w.stateCode, w.timezone, w.currency, w.settings.creditPolicy, w.settings.allowBackorder], ['Asha Traders', '27ABCDE1234F1Z5', '27', 'Asia/Kolkata', 'INR', 'flag', false]);
+  assert.equal(await code(stock.workspace.get(t.tenantId)), 'forbidden_scope');
+  const c = (await call('POST', '/v1/customers', t.accessToken, { businessName: 'Opening' })).json();
+  assert.equal((await inventory.customers.get(t.tenantId, c.id)).opening_balance, '0.00');   // the ledger needs it
 });

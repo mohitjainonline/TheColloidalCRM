@@ -1,0 +1,223 @@
+import { fileURLToPath } from 'node:url';
+import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { HttpError, StoreManager, createAppServer, requirePerm, type CoreClient, type KeyInput, type StoreResolver } from '@crm/app-sdk';
+import { manifest } from './manifest.js';
+import { actorOf, can, notFound, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
+import { changeStatus, createOrder, listOrders, loadOrder, outstanding } from './orders.js';
+import { createInvoiceForOrder, invoiceContext, listInvoices, loadInvoice, voidInvoice } from './invoices.js';
+import { ledger, listPayments, recordPayment } from './payments.js';
+import { adjustStock, ensureLevel, level, movements } from './stock.js';
+import { formatScaled, parseScaled } from './money.js';
+import { renderInvoicePdf } from './pdf.js';
+
+export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url));
+export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
+
+const uuid = z.string().uuid();
+const page = z.object({ limit: z.coerce.number().int().min(1).max(100).default(25), offset: z.coerce.number().int().min(0).default(0) });
+const lineIn = z.object({ productId: uuid, qty: z.coerce.number().positive().max(999_999_999) });
+const orderIn = z.object({ customerId: uuid, lines: z.array(lineIn).min(1).max(200), shippingCharge: z.coerce.number().min(0).max(999_999_999).optional(), notes: z.string().max(2000).optional() }).strict();
+const money = z.union([z.string().regex(/^\d+(\.\d{1,2})?$/), z.number().positive()]);
+const paymentIn = z.object({
+  customerId: uuid, invoiceId: uuid.nullable().optional(), amount: money,
+  method: z.enum(['manual', 'bank_transfer', 'cash', 'cheque']).default('manual'), reference: z.string().max(100).optional(), paidAt: z.string().datetime().optional()
+}).strict();
+
+export function buildStores(resolver: StoreResolver, maxStores?: number): StoreManager {
+  return new StoreManager({ manifest, resolver, migrationsDir: MIGRATIONS_DIR, maxStores });
+}
+
+/**
+ * The Inventory app: stock + orders + GST invoices + payments + customer ledger, in one container and one database.
+ * People reach it through core's gateway (/v1/apps/inventory/*); other apps through core's internal API (provides).
+ */
+export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; logger?: boolean }) {
+  const { core, stores } = o;
+
+  /** Customers a person may see: all with customer.all, otherwise those assigned to them (from core). */
+  const visibleCustomers = async (a: Actor): Promise<Set<string> | null> => {
+    if (!a.userId || can(a, 'customer.all')) return null;
+    const ids = new Set<string>();
+    for (let offset = 0; offset < 2000; offset += 100) {
+      const batch = await core.customers.list(a.tenantId, { assignedTo: a.userId, limit: 100, offset });
+      batch.forEach((c) => ids.add(c.id));
+      if (batch.length < 100) break;
+    }
+    return ids;
+  };
+  const customerVisible = async (a: Actor, customerId: string) => {
+    if (!a.userId || can(a, 'customer.all')) return true;
+    const c = await core.customers.get(a.tenantId, customerId).catch(() => null);
+    return !!c && seesCustomer(a, c.assigned_user_id);
+  };
+  const orderFor = async (req: FastifyRequest, a: Actor) => {
+    const { id } = z.object({ id: uuid }).parse(req.params);
+    const s = await req.store();
+    const ord = await s.tx(({ db }) => loadOrder(db, id));
+    if (!ord || !(await customerVisible(a, ord.customer_id as string))) throw notFound('Order');
+    return { s, ord, id };
+  };
+
+  return createAppServer({
+    manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: UI_DIR,
+    events: {
+      // a new product gets its stock row right away (stock is also created on first use)
+      'product.created': async ({ db }, e) => { await ensureLevel(db, (e.payload as { productId: string }).productId); }
+    },
+    api: {
+      // WhatsApp ordering and other channels: the order is placed for the customer (no person acting)
+      create_order: async (req) => {
+        const b = z.object({ customerId: uuid, lines: z.array(lineIn).min(1).max(200), source: z.enum(['whatsapp', 'api']), externalRef: z.string().max(200), notes: z.string().max(2000).optional() }).parse(req.body);
+        const a: Actor = { tenantId: req.ctx.tenantId, userId: null, perms: ['customer.all'] };
+        return createOrder(core, await req.store(), a, { customerId: b.customerId, lines: b.lines, source: b.source, externalRef: b.externalRef, notes: b.notes }, `${b.source}:${b.externalRef}`);
+      },
+      // a verified gateway payment (Online payments app): the money really arrived, so it is never refused
+      record_payment: async (req) => {
+        const b = z.object({ customerId: uuid, invoiceId: uuid.nullable().optional(), amount: money, currency: z.string().length(3).default('INR'), provider: z.string().max(100), providerRef: z.string().max(200), paidAt: z.string().datetime().optional() }).parse(req.body);
+        const ws = await core.workspace.get(req.ctx.tenantId);
+        return (await req.store()).tx((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2), method: 'gateway', currency: b.currency,
+          provider: b.provider, providerRef: b.providerRef, paidAt: b.paidAt ? new Date(b.paidAt) : null, strict: false, timezone: ws.timezone }));
+      },
+      outstanding: async (req) => {
+        const { customerId } = z.object({ customerId: uuid }).parse(req.body);
+        const c = await core.customers.get(req.ctx.tenantId, customerId);
+        const owed = await (await req.store()).tx(({ db }) => outstanding(db, customerId, c.opening_balance));
+        return { customerId, outstanding: formatScaled(owed, 2) };
+      }
+    },
+    routes: (app) => {
+      // ---------------------------------------------------------------- orders
+      app.get('/orders', async (req) => {
+        requirePerm(req.ctx, 'order.read');
+        const q = page.extend({ customerId: uuid.optional(), status: z.string().max(30).optional() }).parse(req.query);
+        const vis = await visibleCustomers(actorOf(req.ctx));
+        if (vis && q.customerId && !vis.has(q.customerId)) return { data: [] };
+        const rows = await (await req.store()).tx(({ db }) => listOrders(db, q));
+        return { data: vis ? rows.filter((r) => vis.has((r as { customer_id: string }).customer_id)) : rows };
+      });
+      app.get('/orders/:id', async (req) => { requirePerm(req.ctx, 'order.read'); return (await orderFor(req, actorOf(req.ctx))).ord; });
+      app.post('/orders', async (req, reply) => {
+        requirePerm(req.ctx, 'order.create');
+        const key = req.headers['idempotency-key'];
+        if (typeof key !== 'string' || key.length < 8 || key.length > 200) throw new HttpError(400, 'idempotency_key_required', 'Send an Idempotency-Key header (8-200 characters)');
+        const a = actorOf(req.ctx);
+        const r = await createOrder(core, await req.store(), a, { ...orderIn.parse(req.body), source: can(a, 'order.approve') ? 'crm_admin' : 'crm_sales' }, key);
+        return reply.code(r.replayed ? 200 : 201).header('idempotent-replay', String(r.replayed)).send(r.order);
+      });
+      const move = (to: string, perm: string) => async (req: FastifyRequest) => {
+        requirePerm(req.ctx, perm);
+        const a = actorOf(req.ctx);
+        const { s, id } = await orderFor(req, a);
+        const body = z.object({ reason: z.string().trim().min(3).max(500).optional() }).parse(req.body ?? {});
+        return s.tx((t) => changeStatus(t, a, id, to, body));
+      };
+      app.post('/orders/:id/approve', move('confirmed', 'order.approve'));
+      app.post('/orders/:id/cancel', move('cancelled', 'order.cancel'));
+      app.post('/orders/:id/status', async (req) => {
+        requirePerm(req.ctx, 'order.update');
+        const { to } = z.object({ to: z.enum(['processing', 'dispatched', 'delivered', 'completed']) }).parse(req.body);
+        const a = actorOf(req.ctx); const { s, id } = await orderFor(req, a);
+        return s.tx((t) => changeStatus(t, a, id, to));
+      });
+
+      // ---------------------------------------------------------------- invoices
+      app.post('/orders/:id/invoice', async (req, reply) => {
+        requirePerm(req.ctx, 'invoice.write');
+        const a = actorOf(req.ctx); const { s, ord, id } = await orderFor(req, a);
+        const b = z.object({ placeOfSupply: z.string().regex(/^\d{2}$/).optional() }).parse(req.body ?? {});
+        const ctx = await invoiceContext(core, a.tenantId, ord.customer_id as string);
+        return reply.code(201).send(await s.tx((t) => createInvoiceForOrder(t, a, id, ctx, b)));
+      });
+      app.get('/invoices', async (req) => {
+        requirePerm(req.ctx, 'invoice.read');
+        const q = page.extend({ customerId: uuid.optional(), status: z.string().max(30).optional() }).parse(req.query);
+        const vis = await visibleCustomers(actorOf(req.ctx));
+        const rows = await (await req.store()).tx(({ db }) => listInvoices(db, q));
+        return { data: vis ? rows.filter((r) => vis.has((r as { customer_id: string }).customer_id)) : rows };
+      });
+      const invoiceFor = async (req: FastifyRequest) => {
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        const s = await req.store();
+        const inv = await s.tx(({ db }) => loadInvoice(db, id));
+        if (!inv || !(await customerVisible(actorOf(req.ctx), inv.customer_id as string))) throw notFound('Invoice');
+        return { s, inv, id };
+      };
+      app.get('/invoices/:id', async (req) => { requirePerm(req.ctx, 'invoice.read'); return (await invoiceFor(req)).inv; });
+      app.post('/invoices/:id/void', async (req) => {
+        requirePerm(req.ctx, 'invoice.write');
+        const { s, id } = await invoiceFor(req);
+        const { reason } = z.object({ reason: z.string().trim().min(3).max(500) }).parse(req.body);
+        const ws = await core.workspace.get(req.ctx.tenantId);
+        return s.tx((t) => voidInvoice(t, id, reason, ws.timezone));
+      });
+      app.get('/invoices/:id/pdf', async (req, reply) => {
+        requirePerm(req.ctx, 'invoice.read');
+        const { inv } = await invoiceFor(req);
+        const pdf = await renderInvoicePdf(inv as unknown as Parameters<typeof renderInvoicePdf>[0]);
+        return reply.type('application/pdf').header('content-disposition', `attachment; filename="${String(inv.invoice_no).replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`).send(pdf);
+      });
+
+      // ---------------------------------------------------------------- payments and ledger
+      app.post('/payments', async (req, reply) => {
+        requirePerm(req.ctx, 'payment.record');
+        const b = paymentIn.parse(req.body); const a = actorOf(req.ctx);
+        if (!(await customerVisible(a, b.customerId))) throw notFound('Customer');
+        const ws = await core.workspace.get(a.tenantId);
+        const r = await (await req.store()).tx((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2),
+          method: b.method, currency: ws.currency, providerRef: b.reference ?? null, provider: b.reference ? 'manual' : null, recordedBy: a.userId, paidAt: b.paidAt ? new Date(b.paidAt) : null, strict: true, timezone: ws.timezone }));
+        return reply.code(201).send(r);
+      });
+      app.get('/payments', async (req) => {
+        requirePerm(req.ctx, 'payment.read');
+        const q = page.extend({ customerId: uuid.optional() }).parse(req.query);
+        const vis = await visibleCustomers(actorOf(req.ctx));
+        const rows = await (await req.store()).tx(({ db }) => listPayments(db, q));
+        return { data: vis ? rows.filter((r) => vis.has((r as { customer_id: string }).customer_id)) : rows };
+      });
+      const customerLedger = async (req: FastifyRequest) => {
+        requirePerm(req.ctx, 'ledger.read');
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        const a = actorOf(req.ctx);
+        const c = await core.customers.get(a.tenantId, id).catch(() => null);
+        if (!c || !seesCustomer(a, c.assigned_user_id)) throw notFound('Customer');
+        return { c, s: await req.store() };
+      };
+      app.get('/customers/:id/ledger', async (req) => {
+        const { c, s } = await customerLedger(req);
+        return s.tx(async ({ db }) => ({ customerId: c.id, openingBalance: c.opening_balance, outstanding: formatScaled(await outstanding(db, c.id, c.opening_balance), 2), entries: await ledger(db, c.id) }));
+      });
+      app.get('/customers/:id/outstanding', async (req) => {
+        const { c, s } = await customerLedger(req);
+        return { customerId: c.id, outstanding: formatScaled(await s.tx(({ db }) => outstanding(db, c.id, c.opening_balance)), 2) };
+      });
+
+      // ---------------------------------------------------------------- stock
+      app.get('/stock/:productId', async (req) => {
+        requirePerm(req.ctx, 'inventory.read');
+        const { productId } = z.object({ productId: uuid }).parse(req.params);
+        return (await req.store()).tx(({ db }) => level(db, productId));
+      });
+      app.get('/stock/:productId/movements', async (req) => {
+        requirePerm(req.ctx, 'inventory.read');
+        const { productId } = z.object({ productId: uuid }).parse(req.params);
+        return { data: await (await req.store()).tx(({ db }) => movements(db, productId)) };
+      });
+      app.post('/stock/adjust', async (req) => {
+        requirePerm(req.ctx, 'inventory.write');
+        const b = z.object({ productId: uuid, qty: z.coerce.number().refine((v) => v !== 0, 'qty cannot be 0'), type: z.enum(['adjustment', 'opening']).default('adjustment'), reason: z.string().trim().min(3).max(500) }).strict().parse(req.body);
+        await core.products.get(req.ctx.tenantId, b.productId).catch(() => { throw notFound('Product'); });
+        return (await req.store()).tx(({ db }) => adjustStock(db, req.ctx.userId ?? null, b.productId, String(b.qty), b.type, b.reason));
+      });
+
+      // ---------------------------------------------------------------- settings
+      app.get('/settings', async (req) => ({ stockTracking: await (await req.store()).tx(({ db }) => stockTrackingOn(db)) }));
+      app.put('/settings', async (req) => {
+        requirePerm(req.ctx, 'settings.manage');
+        const b = z.object({ stockTracking: z.boolean() }).strict().parse(req.body);
+        await (await req.store()).tx(({ db }) => setSetting(db, 'stock_tracking', String(b.stockTracking)));
+        return b;
+      });
+    }
+  });
+}

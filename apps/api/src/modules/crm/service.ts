@@ -38,7 +38,7 @@ const COLS = { businessName: 'business_name', groupId: 'group_id', priceListId: 
   paymentTermsDays: 'payment_terms_days' };
 
 export const CUSTOMER_SELECT = `id, code, business_name, group_id, price_list_id, assigned_user_id, whatsapp_number, email, gstin,
-  credit_limit, credit_policy, payment_terms_days, status, created_at, updated_at`;
+  credit_limit, credit_policy, payment_terms_days, opening_balance, status, created_at, updated_at`;
 
 /** Who made a change: a person (user id) or an app in its own container (no user, the app named in the audit). */
 export interface Actor { userId: string | null; app?: string }
