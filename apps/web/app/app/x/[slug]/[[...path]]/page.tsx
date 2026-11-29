@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { apiRaw, perms } from '../../../../../lib/api';
 import { FRAME_METHODS, FRAME_PROTOCOL, buildSrcdoc, safeAppPath } from '../../../../../lib/appFrame';
-import { Empty, NeedsApp, useToast, useWorkspace } from '../../../../ui';
+import { Empty, NeedsApp, openProtected, useToast, useWorkspace } from '../../../../ui';
 
 /** /app/x/<slug>/<path...>: an app's own UI (container apps), in a sandboxed frame with the crm bridge (lib/appFrame.ts). */
 export default function AppPage() {
@@ -56,6 +56,10 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
       } else if (m.type === 'navigate') {
         const p = safeAppPath(m.path);
         if (p) { pathRef.current = p; router.push(`/app/x/${slug}${p === '/' ? '' : p}`); }
+      } else if (m.type === 'open') {
+        // a file of this app (e.g. an invoice PDF): fetched by the shell with the login token, shown in a new tab
+        const p = safeAppPath(m.path);
+        if (p) openProtected(`/v1/apps/${slug}${p}`).catch(() => toast('Could not open the file', true));
       } else if (m.type === 'toast' && typeof m.text === 'string') toast(m.text, !!m.bad);
     };
     addEventListener('message', onMessage);

@@ -3,12 +3,12 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HttpError, StoreManager, createAppServer, requirePerm, type CoreClient, type KeyInput, type StoreResolver } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
-import { actorOf, businessDay, can, notFound, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
+import { actorOf, businessDay, can, inList, notFound, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
 import { customerSummary, invoicesFor } from './reports.js';
 import { changeStatus, createOrder, listOrders, loadOrder, outstanding } from './orders.js';
 import { createInvoiceForOrder, invoiceContext, listInvoices, loadInvoice, voidInvoice } from './invoices.js';
 import { ledger, listPayments, recordPayment } from './payments.js';
-import { adjustStock, ensureLevel, level, movements } from './stock.js';
+import { adjustStock, ensureLevel, level, levels, movements } from './stock.js';
 import { formatScaled, parseScaled } from './money.js';
 import { renderInvoicePdf } from './pdf.js';
 
@@ -133,10 +133,12 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
       app.get('/orders/:id', async (req) => { requirePerm(req.ctx, 'order.read'); return (await orderFor(req, actorOf(req.ctx))).ord; });
       app.post('/orders', async (req, reply) => {
         requirePerm(req.ctx, 'order.create');
-        const key = req.headers['idempotency-key'];
+        // the key comes as a header, or in the body from the app's own screen (the shell's bridge sends no headers)
+        const { idempotencyKey, ...body } = (req.body ?? {}) as Record<string, unknown>;
+        const key = req.headers['idempotency-key'] ?? idempotencyKey;
         if (typeof key !== 'string' || key.length < 8 || key.length > 200) throw new HttpError(400, 'idempotency_key_required', 'Send an Idempotency-Key header (8-200 characters)');
         const a = actorOf(req.ctx);
-        const r = await createOrder(core, await req.store(), a, { ...orderIn.parse(req.body), source: can(a, 'order.approve') ? 'crm_admin' : 'crm_sales' }, key);
+        const r = await createOrder(core, await req.store(), a, { ...orderIn.parse(body), source: can(a, 'order.approve') ? 'crm_admin' : 'crm_sales' }, key);
         return reply.code(r.replayed ? 200 : 201).header('idempotent-replay', String(r.replayed)).send(r.order);
       });
       const move = (to: string, perm: string) => async (req: FastifyRequest) => {
@@ -242,6 +244,27 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const b = z.object({ productId: uuid, qty: z.coerce.number().refine((v) => v !== 0, 'qty cannot be 0'), type: z.enum(['adjustment', 'opening']).default('adjustment'), reason: z.string().trim().min(3).max(500) }).strict().parse(req.body);
         await core.products.get(req.ctx.tenantId, b.productId).catch(() => { throw notFound('Product'); });
         return (await req.store()).tx(({ db }) => adjustStock(db, req.ctx.userId ?? null, b.productId, String(b.qty), b.type, b.reason));
+      });
+
+      // ---------------------------------------------------------------- lookups for the app's own screens
+      // The screen runs in the shell's sandbox and can reach only this app, so customers and products (core's master data)
+      // are looked up here, with the same record-level access as everywhere else.
+      app.get('/lookup/customers', async (req) => {
+        requirePerm(req.ctx, 'order.read');
+        const q = z.object({ q: z.string().trim().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
+        const a = actorOf(req.ctx);
+        const rows = await core.customers.list(a.tenantId, { q: q.q || undefined, limit: q.limit, assignedTo: a.userId && !can(a, 'customer.all') ? a.userId : undefined });
+        return { data: rows.filter((c) => c.status !== 'archived').map((c) => ({ id: c.id, code: c.code, business_name: c.business_name })) };
+      });
+      // products with their stock: the order form (what can be sold) and the Stock screen (what is on hand)
+      app.get('/lookup/products', async (req) => {
+        if (!can(actorOf(req.ctx), 'order.read')) requirePerm(req.ctx, 'inventory.read');
+        const q = z.object({ q: z.string().trim().max(100).optional(), active: z.enum(['true', 'false']).optional(), limit: z.coerce.number().int().min(1).max(100).default(100) }).parse(req.query);
+        const rows = await core.products.list(req.ctx.tenantId, { q: q.q || undefined, active: q.active === undefined ? undefined : q.active === 'true', limit: q.limit });
+        const s = await req.store();
+        const [stock, tracking] = await s.tx(async ({ db }) => [await levels(db, rows.map((p) => p.id)), await stockTrackingOn(db)] as const);
+        return { stockTracking: tracking, data: rows.map((p) => ({ id: p.id, sku: p.sku, name: p.name, uom: p.uom, base_price: p.base_price, tax_rate: p.tax_rate,
+          track_stock: p.track_stock, is_active: p.is_active, ...(stock.get(p.id) ?? { onHand: '0.000', reserved: '0.000', available: '0.000' }) })) };
       });
 
       // ---------------------------------------------------------------- settings

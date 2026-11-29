@@ -54,8 +54,9 @@ before(async () => {
     if (u.pathname === '/internal/core/pricing/quote') { const b = JSON.parse(body); if (!customers.has(b.customerId)) return send(404, { error: { code: 'not_found', message: 'Customer not found' } }); return send(200, { lines: b.lines.map((l: { productId: string; qty: number }) => quote(l.productId, l.qty)) }); }
     const m = /^\/internal\/core\/customers\/(.+)$/.exec(u.pathname);
     if (m) return customers.has(m[1]!) ? send(200, customers.get(m[1]!)) : send(404, { error: { code: 'not_found', message: 'Customer not found' } });
-    if (u.pathname === '/internal/core/customers') { const a = u.searchParams.get('assignedTo'); return send(200, { data: [...customers.values()].filter((c) => !a || c.assigned_user_id === a) }); }
-    if (u.pathname === '/internal/core/products') { const ids = (u.searchParams.get('ids') ?? '').split(','); return send(200, { data: [...products.values()].filter((p) => ids.includes(p.id as string)) }); }
+    const q = (u.searchParams.get('q') ?? '').toLowerCase(); const matches = (s: unknown) => !q || String(s).toLowerCase().includes(q);
+    if (u.pathname === '/internal/core/customers') { const a = u.searchParams.get('assignedTo'); return send(200, { data: [...customers.values()].filter((c) => (!a || c.assigned_user_id === a) && matches(c.business_name)) }); }
+    if (u.pathname === '/internal/core/products') { const ids = u.searchParams.get('ids')?.split(','); return send(200, { data: [...products.values()].filter((p) => (!ids || ids.includes(p.id as string)) && matches(p.name)) }); }
     const pm = /^\/internal\/core\/products\/(.+)$/.exec(u.pathname);
     if (pm) return products.has(pm[1]!) ? send(200, products.get(pm[1]!)) : send(404, { error: { code: 'not_found', message: 'Product not found' } });
     send(404, { error: { code: 'not_found', message: u.pathname } });
@@ -224,4 +225,30 @@ test('OPERATIONS FOR CORE AND APPS: summary, overdue invoices, one invoice, coun
   assert.equal((await op('change_order_status', 'inventory:read', { orderId: o.id, to: 'dispatched' })).json().error.code, 'forbidden_scope');
   const person = await app.inject({ method: 'POST', url: '/_api/counts', headers: as('boss'), payload: {} });
   assert.equal(person.statusCode, 403);
+});
+
+test('SCREENS: lookups through the app (record-level access), order key in the body, invoice list with names and balance', { skip: !hasDatabase }, async () => {
+  const tag = uuidv7().slice(-6);
+  const mine = cust({ business_name: `Lookup Mine ${tag}`, assigned_user_id: SALES }); const theirs = cust({ business_name: `Lookup Theirs ${tag}`, assigned_user_id: 'x' });
+  const p = prod({ name: `Lookup Paint ${tag}`, base_price: '50.00' });
+  const names = async (who: 'boss' | 'sales') => (await call('GET', `/lookup/customers?q=${tag}`, who)).json().data.map((c: { business_name: string }) => c.business_name).sort();
+  assert.deepEqual(await names('boss'), [mine.business_name, theirs.business_name].sort());
+  assert.deepEqual(await names('sales'), [mine.business_name]);
+
+  await call('POST', '/stock/adjust', 'boss', { productId: p.id, qty: 7, type: 'opening', reason: 'opening count' });
+  const lp = (await call('GET', `/lookup/products?q=${tag}`, 'sales')).json();
+  assert.deepEqual(lp.data.map((x: { name: string; onHand: string; available: string }) => [x.name, x.onHand, x.available]), [[p.name, '7.000', '7.000']]);
+  assert.equal(typeof lp.stockTracking, 'boolean');
+
+  // the screen sends its idempotency key in the body (the shell's bridge sends no headers): a retry gives the same order
+  const key = uuidv7();
+  const a = await call('POST', '/orders', 'boss', { customerId: mine.id, lines: [{ productId: p.id, qty: 2 }], idempotencyKey: key });
+  const b = await call('POST', '/orders', 'boss', { customerId: mine.id, lines: [{ productId: p.id, qty: 2 }], idempotencyKey: key });
+  assert.deepEqual([a.statusCode, b.statusCode, b.json().id], [201, 200, a.json().id]);
+  assert.equal((await call('POST', '/orders', 'boss', { customerId: mine.id, lines: [{ productId: p.id, qty: 2 }] })).statusCode, 400);
+
+  const inv = (await call('POST', `/orders/${a.json().id}/invoice`, 'boss', {})).json();
+  await call('POST', '/payments', 'boss', { customerId: mine.id, invoiceId: inv.id, amount: '18.00', method: 'cash' });
+  const row = (await call('GET', '/invoices?limit=100', 'boss')).json().data.find((r: { id: string }) => r.id === inv.id);
+  assert.deepEqual([row.customer_name, row.total, row.balance, row.buyer_snapshot], [mine.business_name, '118.00', '100.00', undefined]);   // 50 x 2 + 18% GST
 });

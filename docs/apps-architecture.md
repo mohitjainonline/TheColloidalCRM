@@ -83,6 +83,13 @@ The dependency graph is enforced at purchase and cancellation (section 7).
     - The SDK's `/_api` now also accepts core itself as the caller; the scopes are still checked.
     - Core gained `modules/apps-clients/inventory.ts` (`InventoryClient`). It signs as core for one workspace with exactly the operation's scope, and only for workspaces that have the Inventory app. The registry lists the same `provides`.
     - Tested end to end with the real core and the real app (`inventory-client.integration.test.ts`): a WhatsApp order priced by core's engine (dealer price list), an interstate IGST invoice with the seller taken from the business profile, a gateway payment recorded once, then the summary, counts and status change.
+  - **13c, built 2026-11-29:** the app's own screens (`apps/inventory/ui/app.js`, plain JS, shown by the shell in its sandboxed frame).
+    - Orders (list, new order with customer and product pickers and stock hints, view, approve, cancel, next status, create invoice), Invoices & payments (filter, amount to collect, overdue, record payment, cancel an unpaid invoice, PDF), Stock (levels, add/remove, history, the "Check stock on orders" setting).
+    - The frame can reach only this app, so the app gained `GET /lookup/customers` (core's customers, only those assigned to the person without `customer.all`) and `GET /lookup/products` (core's products with this app's stock levels).
+    - `POST /orders` also takes the idempotency key as `idempotencyKey` in the body, because the bridge sends no headers. One key per open form, so a double click never makes two orders.
+    - `GET /invoices` now includes the buyer's name (from the invoice snapshot) and the balance.
+    - The shell's bridge gained `crm.open(path)`: the shell downloads one of the app's files (GET, with the login token) and opens it in a new tab (used for invoice PDFs).
+    - Not here yet: the "Payment link" button (it belongs to the Payments app; comes with 13d/P16). The old core pages stay in use until 13e switches the menu.
 - **For apps that need customer data often** (Inventory, WhatsApp): keep a small local copy updated from `customer.*` events, and store the customer id plus a snapshot of what the business rule needs (no foreign key across apps).
 
 ## 3. App manifest

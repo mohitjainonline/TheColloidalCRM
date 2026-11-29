@@ -21,8 +21,13 @@ export async function listInvoices(db: Db, q: { customerId?: string; status?: st
   const vals: unknown[] = []; const where: string[] = [];
   if (q.customerId) { vals.push(q.customerId); where.push(`customer_id = $${vals.length}`); }
   if (q.status) { vals.push(q.status); where.push(`status = $${vals.length}`); }
-  return db.query(`SELECT id, invoice_no, order_id, customer_id, status, issue_date, due_date, total, amount_paid FROM inv_invoices
+  const rows = await db.query<Record<string, unknown> & { customer_id: string; buyer_snapshot: unknown; total: string; amount_paid: string }>(`SELECT id, invoice_no, order_id, customer_id, status, issue_date, due_date, total, amount_paid, buyer_snapshot FROM inv_invoices
      ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY issue_date DESC, invoice_no DESC LIMIT ${q.limit} OFFSET ${q.offset}`, vals);
+  // the buyer's name as printed on the invoice, and what is still to be paid
+  return rows.map(({ buyer_snapshot, ...r }) => {
+    const b = (typeof buyer_snapshot === 'string' ? JSON.parse(buyer_snapshot) : buyer_snapshot) as { name?: string } | null;
+    return { ...r, customer_name: b?.name ?? '', balance: formatScaled(parseScaled(String(r.total), 2) - parseScaled(String(r.amount_paid), 2), 2) };
+  });
 }
 
 /** What an invoice needs from core, fetched before the transaction (no lock held during HTTP calls). */

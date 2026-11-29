@@ -11,6 +11,7 @@
  *   crm.navigate('/greetings/42')       -> the shell's address bar follows (deep links work)
  *   crm.onPath((path) => ...)           -> called when the person goes back/forward
  *   crm.toast('Saved') / crm.toast('Failed', true)
+ *   crm.open('/invoices/42/pdf')       -> the shell downloads one of the app's files (GET) and opens it in a new tab
  */
 export const FRAME_PROTOCOL = 1;
 
@@ -29,6 +30,7 @@ const BOOTSTRAP = `(() => {
     ready,
     api: (path, opts = {}) => new Promise((resolve) => { const id = ++seq; waiting.set(id, resolve); post({ type: 'api', id, path, method: opts.method || 'GET', body: opts.body }); }),
     navigate: (path) => post({ type: 'navigate', path }),
+    open: (path) => post({ type: 'open', path }),
     onPath: (f) => { pathListeners.push(f); },
     toast: (text, bad) => post({ type: 'toast', text: String(text).slice(0, 300), bad: !!bad })
   });

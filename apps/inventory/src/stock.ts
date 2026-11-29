@@ -1,5 +1,5 @@
 import { HttpError, type Db } from '@crm/app-sdk';
-import { id, now } from './common.js';
+import { id, inList, now } from './common.js';
 import { formatScaled, parseScaled } from './money.js';
 
 /**
@@ -68,6 +68,15 @@ export async function level(db: Db, productId: string) {
   const r = (await db.query<{ on_hand: string; reserved: string }>('SELECT on_hand::text, reserved::text FROM inv_stock_levels WHERE product_id = $1', [productId]))[0];
   const onHand = r?.on_hand ?? '0.000', reserved = r?.reserved ?? '0.000';
   return { productId, onHand, reserved, available: formatScaled(parseScaled(onHand, 3) - parseScaled(reserved, 3), 3) };
+}
+
+/** Levels of many products at once (missing rows read as zero). */
+export async function levels(db: Db, productIds: string[]) {
+  const out = new Map<string, { onHand: string; reserved: string; available: string }>();
+  if (!productIds.length) return out;
+  const rows = await db.query<{ product_id: string; on_hand: string; reserved: string }>(`SELECT product_id, on_hand::text, reserved::text FROM inv_stock_levels WHERE product_id IN (${inList(productIds.length)})`, productIds);
+  for (const r of rows) out.set(r.product_id, { onHand: r.on_hand, reserved: r.reserved, available: formatScaled(parseScaled(r.on_hand, 3) - parseScaled(r.reserved, 3), 3) });
+  return out;
 }
 
 export async function movements(db: Db, productId: string, limit = 100) {
