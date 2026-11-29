@@ -1,6 +1,21 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { formatScaled } from '../pricing/money.js';
-import { InvalidSignature, type GatewayEvent, type PaymentGatewayAdapter } from './gateway.js';
+import { formatScaled } from './money.js';
+
+/** What a payment gateway adapter does: verify the signature over the RAW body, then translate the payload to neutral events. */
+export class InvalidSignature extends Error {}
+export interface GatewayEvent {
+  eventId: string;                 // provider's unique event id (dedupe key)
+  type: 'captured' | 'failed' | 'link_expired' | 'link_cancelled';
+  providerPaymentId: string | null; // null for pure link-status events
+  amount: string;                  // major units, e.g. "236.00"
+  currency: string;
+  invoiceId: string | null;        // our invoice id echoed back through provider metadata
+  linkId?: string | null;          // provider payment-link id (ties the event to a payment_requests row)
+  linkFinal?: boolean;             // true when the link is now fully paid
+}
+export interface PaymentGatewayAdapter {
+  parse(rawBody: string, headers: Record<string, string | string[] | undefined>, secrets: Record<string, string>): GatewayEvent[];
+}
 
 /**
  * Razorpay connector. Contract checked against Razorpay's docs (webhook validation, Payment Links API, payment-link webhook payloads):

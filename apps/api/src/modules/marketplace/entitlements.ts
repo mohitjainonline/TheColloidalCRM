@@ -19,7 +19,6 @@ const ROUTES: [RegExp, string][] = [
   [/^\/v1\/ai(\/|$)/, 'ai'],
   [/^\/v1\/customers\/:[^/]+\/ai(\/|$)/, 'ai'],
   [/^\/v1\/webhooks(\/|$)/, 'webhooks'],
-  [/^\/v1\/invoices\/:[^/]+\/payment-(link|requests)$/, 'payments'],
   [/^\/v1\/customers\/:[^/]+\/prices?$/, 'products'],
   [/^\/v1\/(customer-prices|price-lists|products)(\/|$)/, 'products'],
   [/^\/v1\/(customers|customer-groups)(\/|$)/, 'customers']

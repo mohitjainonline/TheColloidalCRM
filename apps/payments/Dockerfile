@@ -1,0 +1,17 @@
+# Online payments app container. Build context = repo root; needs the base images first (scripts/build-apps.sh payments).
+FROM crm-app-base-build AS build
+WORKDIR /app
+COPY apps/payments ./apps/payments
+RUN npx tsc -b apps/payments
+
+FROM crm-app-base
+WORKDIR /app/apps/payments
+COPY --chown=node apps/payments/package.json ./package.json
+COPY --chown=node --from=build /app/apps/payments/dist ./dist
+COPY --chown=node apps/payments/migrations ./migrations
+COPY --chown=node apps/payments/ui ./ui
+USER node
+ENV PORT=8080
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8080/_health >/dev/null || exit 1
+CMD ["node", "dist/main.js"]

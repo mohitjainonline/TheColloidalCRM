@@ -43,6 +43,9 @@ export interface CoreWorkspace {
   settings: { creditPolicy: 'block' | 'approval' | 'flag'; orderApprovalThreshold: string | null; allowBackorder: boolean };
 }
 
+/** A connected account of the workspace (e.g. its Razorpay keys), decrypted by core for the one app allowed to use it. Never log it. */
+export interface CoreConnection { id: string; provider: string; label: string | null; config: Record<string, unknown>; secrets: Record<string, string> }
+
 export interface CustomerInput {
   businessName: string; code?: string; groupId?: string | null; priceListId?: string | null; assignedUserId?: string | null; whatsappNumber?: string | null;
   email?: string | null; gstin?: string | null; creditLimit?: number | null; creditPolicy?: 'block' | 'approval' | 'flag' | null; paymentTermsDays?: number | null;
@@ -91,6 +94,15 @@ export class CoreClient {
   readonly pricing = {
     quote: (tenantId: string, customerId: string, lines: { productId: string; qty: number }[]) =>
       this.request<{ lines: QuoteLine[] }>('/internal/core/pricing/quote', tenantId, 'POST', { customerId, lines }).then((r) => r.lines)
+  };
+
+  /**
+   * The workspace's connected accounts of one kind (permission core:payment_connections_read for 'payment'). Fetch when
+   * needed, keep only in memory, never log. `id` narrows to one connection (disconnected ones are never returned).
+   */
+  readonly connections = {
+    list: (tenantId: string, kind: 'payment', id?: string) =>
+      this.request<{ data: CoreConnection[] }>(`/internal/core/connections/${kind}${id ? `?id=${encodeURIComponent(id)}` : ''}`, tenantId, 'GET').then((r) => r.data)
   };
 
   /** Calls another app's internal API, e.g. call('inventory', '/reserve', { tenantId, method: 'POST', body }). */

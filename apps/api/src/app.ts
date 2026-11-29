@@ -15,8 +15,6 @@ import { goneRoutes } from './modules/gone/routes.js';
 import { connectionRoutes } from './modules/integrations/routes.js';
 import { whatsappRoutes } from './modules/whatsapp/routes.js';
 import { MetaGraphSender, type WhatsAppSender } from './modules/whatsapp/meta.js';
-import { paymentLinkRoutes } from './modules/billing/paymentLinks.js';
-import { razorpayAdapter, RazorpayHttpApi, type RazorpayApi } from './modules/integrations/razorpay.js';
 import { AiGateway } from './modules/ai/gateway.js';
 import { aiRoutes, assistantRoutes } from './modules/ai/routes.js';
 import { webhookRoutes } from './modules/webhooks/routes.js';
@@ -41,7 +39,7 @@ import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.j
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
 import type { FetchLike } from './modules/ai/types.js';
 import type { StoragePort } from '@crm/ports';
-import { gatewayWebhookRoutes, type GatewayRegistry } from './modules/integrations/gateway.js';
+import { paymentWebhookRoutes } from './modules/integrations/gateway.js';
 import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
@@ -68,16 +66,14 @@ export interface Deps {
   aiSleep?: (ms: number) => Promise<void>;
   dataStoreHooks?: DataStoreHooks; // tests only
   webhookLookup?: (host: string) => Promise<string[]>; // tests only: replaces real DNS when validating webhook URLs
-  razorpay?: RazorpayApi;       // outbound Razorpay API client (default: real HTTP client)
   storage?: StoragePort;        // file storage (unused since 13f: invoice PDFs are made by the Inventory app)
-  gateways?: GatewayRegistry;   // payment gateway adapters (none registered by default)
   appFetch?: typeof fetch;      // HTTP client the apps gateway uses to reach app containers (tests only)
   platformRazorpay?: PlatformRazorpay; // the platform's Razorpay client for SaaS billing (tests inject a fake)
   exposeBilling?: (b: BillingService) => void; // tests only: run the billing lifecycle on this app's own instance
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, gateways, whatsappSender, razorpay, aiFetch, aiSleep, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, whatsappSender, aiFetch, aiSleep, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -85,7 +81,9 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   });
 
   await app.register(helmet);
-  await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  // per client IP. Not for core's internal API: every app container calls it from ONE address for all workspaces, it is
+  // reachable only on the internal network (the public proxy refuses /internal/*), and every call is signed by the app's key
+  await app.register(rateLimit, { max: 300, timeWindow: '1 minute', allowList: (req) => req.url.startsWith('/internal/') });
   await app.register(jwt, { secret: config.JWT_SECRET });
 
   app.setErrorHandler((err, req, reply) => {
@@ -155,7 +153,6 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   await catalogRoutes(app, router);
   await pricingRoutes(app, router);
   await goneRoutes(app);   // old order / invoice / payment / stock routes: 410, they live in the Inventory app (13f)
-  await paymentLinkRoutes(app, { pool: router, control: pool, vault, razorpay: razorpay ?? new RazorpayHttpApi(), inventory });
   await connectionRoutes(app, pool, vault, gate);
   await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory });
   await marketplaceRoutes(app, { pool, marketplace });
@@ -176,7 +173,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
     sender: whatsappSender ?? (config.META_APP_SECRET ? new MetaGraphSender(config.META_GRAPH_VERSION) : undefined),
     appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN, gate, inventory
   });
-  await gatewayWebhookRoutes(app, { pool: router, adminPool, vault, gate, gateways: gateways ?? { razorpay: razorpayAdapter }, inventory });
+  // payment gateways' webhook: the public address stays here, the work is done by the Online payments app (P16)
+  await paymentWebhookRoutes(app, { adminPool, gate, signingKey, ...appTarget });
 
   return app;
 }

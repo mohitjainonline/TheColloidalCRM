@@ -29,10 +29,19 @@ services:
       <<: *app-env
       APP_PRIVATE_KEY: ${APP_KEY_HELLO:-}
 
-  # each extracted app (P11-P19) adds a service like this, without a profile:
-  # app-customers:
-  #   <<: *app
-  #   image: crm-app-customers
-  #   environment:
-  #     <<: *app-env
-  #     APP_PRIVATE_KEY: ${APP_KEY_CUSTOMERS:-}
+  # Inventory: orders, GST invoices, payments, ledger and stock (stage 13). Needs HOSTED_DB_ENABLED=true on api and worker
+  # for workspaces without a database of their own.
+  app-inventory:
+    <<: *app
+    image: crm-app-inventory
+    environment:
+      <<: *app-env
+      APP_PRIVATE_KEY: ${APP_KEY_INVENTORY:-}
+
+  # Online payments: Razorpay payment links and the payment webhook (P16); core forwards the webhook to it
+  app-payments:
+    <<: *app
+    image: crm-app-payments
+    environment:
+      <<: *app-env
+      APP_PRIVATE_KEY: ${APP_KEY_PAYMENTS:-}

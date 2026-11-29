@@ -73,6 +73,6 @@ export const FRAME_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const FRAME_ACTIONS: Record<string, { from: string; needs: string; call: (args: Record<string, unknown>) => { path: string; body: unknown } | null }> = {
-  // Inventory's invoice screen: a Razorpay payment link (the Online payments app, still in core)
-  payment_link: { from: 'inventory', needs: 'payments', call: (a) => (typeof a.invoiceId === 'string' && UUID.test(a.invoiceId) ? { path: `/v1/invoices/${a.invoiceId}/payment-link`, body: {} } : null) }
+  // Inventory's invoice screen: a Razorpay payment link (the Online payments app, its own container since P16)
+  payment_link: { from: 'inventory', needs: 'payments', call: (a) => (typeof a.invoiceId === 'string' && UUID.test(a.invoiceId) ? { path: `/v1/apps/payments/invoices/${a.invoiceId}/link`, body: {} } : null) }
 };

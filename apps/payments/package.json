@@ -1,0 +1,12 @@
+{
+  "name": "@crm/app-payments",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Online payments app: payment links at the workspace's own Razorpay account, and verified payments recorded in the Inventory app.",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": { "@crm/app-sdk": "*", "zod": "^3.23.8" }
+}

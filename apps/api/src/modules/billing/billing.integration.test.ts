@@ -6,7 +6,7 @@ import type { Pool } from '@crm/db';
 import type { FastifyInstance } from 'fastify';
 import { coreWithInventory, inventoryTestsEnabled, type CoreWithInventory } from '../../test-support/core-with-inventory.js';
 import { hashPassword } from '../identity/password.js';
-import { InvalidSignature, type GatewayRegistry } from '../integrations/gateway.js';
+import { fileURLToPath } from 'node:url';
 
 const enabled = inventoryTestsEnabled;
 const skip = enabled ? false : 'no database configured';
@@ -19,9 +19,11 @@ let admin: Pool;
 let h: CoreWithInventory;
 
 /** Test-only adapter: HMAC-SHA256(rawBody, webhookSecret) in x-test-signature. Real providers get their own adapter later. */
-const testGateway: GatewayRegistry = {
+/** the Online payments app's own error class, so it answers 401 for a bad signature (apps/payments/src/razorpay.ts) */
+let InvalidSignature: new () => Error;
+const testGateway = {
   razorpay: {
-    parse(raw, headers, secrets) {
+    parse(raw: string, headers: Record<string, string | undefined>, secrets: Record<string, string>) {
       const expected = createHmac('sha256', secrets.webhookSecret ?? '').update(raw).digest('hex');
       if (headers['x-test-signature'] !== expected) throw new InvalidSignature();
       const b = JSON.parse(raw);
@@ -32,7 +34,8 @@ const testGateway: GatewayRegistry = {
 
 before(async () => {
   if (!enabled) return;
-  h = await coreWithInventory({ gateways: testGateway });
+  InvalidSignature = (await import(fileURLToPath(new URL('../../../../payments/dist/razorpay.js', import.meta.url)))).InvalidSignature;
+  h = await coreWithInventory({ payments: { adapters: testGateway } });
   app = h.core; admin = h.admin;
 });
 after(async () => { if (h) await h.close(); });

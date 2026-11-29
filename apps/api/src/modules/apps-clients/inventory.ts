@@ -1,8 +1,4 @@
-import type { KeyObject } from 'node:crypto';
-import { INTERNAL_HEADER, signToken } from '@crm/app-sdk';
-import { AppError } from '@crm/shared';
-import { callApp, type AppTarget } from '../gateway/gateway.js';
-import type { EntitlementGate } from '../marketplace/entitlements.js';
+import { callAppOp, type AppOpDeps } from './app-op.js';
 
 /**
  * How core's own modules (WhatsApp bot, AI assistant, payment links and the Razorpay webhook, workspace counts) use the
@@ -14,20 +10,10 @@ export interface OrderRow { id: string; order_no: string; customer_id: string; c
 /** What core's modules use (tests may pass a fake). */
 export type Inventory = Pick<InventoryClient, 'createOrder' | 'changeOrderStatus' | 'recordPayment' | 'outstanding' | 'recentOrders' | 'customerSummary' | 'listInvoices' | 'getInvoice' | 'counts'>;
 export class InventoryClient {
-  constructor(private d: AppTarget & { gate: EntitlementGate; signingKey?: KeyObject }) {}
+  constructor(private d: AppOpDeps) {}
 
-  private async op<T>(tenantId: string, name: string, scope: string, body: unknown, userId?: string): Promise<T> {
-    if (!this.d.signingKey) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
-    const access = await this.d.gate.access(tenantId, 'inventory');
-    if (!access) throw new AppError(403, 'app_not_subscribed', 'Add the "Inventory" app first (App Store).');
-    const res = await callApp(this.d, 'inventory', `/_api/${name}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', [INTERNAL_HEADER]: signToken(this.d.signingKey, { iss: 'core', aud: 'inventory', sub: 'core', tid: tenantId, uid: userId, scopes: [scope], mode: access }, 60) },
-      body: new TextEncoder().encode(JSON.stringify(body ?? {}))
-    });
-    const data = await res.json().catch(() => ({})) as T & { error?: { code?: string; message?: string } };
-    if (!res.ok) throw new AppError(res.status, data.error?.code ?? 'inventory_error', data.error?.message ?? `Inventory answered ${res.status}`);
-    return data;
+  private op<T>(tenantId: string, name: string, _scope: string, body: unknown, userId?: string): Promise<T> {
+    return callAppOp<T>(this.d, 'inventory', name, tenantId, body, userId);
   }
 
   /** A channel order (WhatsApp, API): one per (source, externalRef), priced and checked by the app. */

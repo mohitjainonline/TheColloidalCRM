@@ -3,8 +3,7 @@ import type { FastifyInstance } from 'fastify';
 /**
  * Core's old order, invoice, payment, ledger and stock routes (13f). Those live in the Inventory app now, reached through
  * the gateway at /v1/apps/inventory/... (and its screens in the app). The old addresses answer 410 Gone with the new one,
- * so an old integration fails clearly instead of reading stale data. Payment links (/v1/invoices/:id/payment-link and
- * /payment-requests) stay in core: they belong to the Online payments app.
+ * so an old integration fails clearly instead of reading stale data. Payment links moved to the Online payments app (P16).
  */
 const GONE: [method: 'GET' | 'POST', path: string, now: string][] = [
   ['POST', '/v1/orders', '/v1/apps/inventory/orders'],
@@ -23,13 +22,16 @@ const GONE: [method: 'GET' | 'POST', path: string, now: string][] = [
   ['GET', '/v1/customers/:id/ledger', '/v1/apps/inventory/customers/:id/ledger'],
   ['GET', '/v1/customers/:id/outstanding', '/v1/apps/inventory/customers/:id/outstanding'],
   ['POST', '/v1/inventory/adjust', '/v1/apps/inventory/stock/adjust'],
-  ['GET', '/v1/inventory/:productId/movements', '/v1/apps/inventory/stock/:productId/movements']
+  ['GET', '/v1/inventory/:productId/movements', '/v1/apps/inventory/stock/:productId/movements'],
+  // P16: payment links are the Online payments app's (its own container)
+  ['POST', '/v1/invoices/:id/payment-link', '/v1/apps/payments/invoices/:id/link'],
+  ['GET', '/v1/invoices/:id/payment-requests', '/v1/apps/payments/invoices/:id/requests']
 ];
 
 export async function goneRoutes(app: FastifyInstance): Promise<void> {
   for (const [method, path, now] of GONE) {
     app.route({ method, url: path, handler: async (_req, reply) => reply.status(410).send({
-      error: { code: 'moved_to_inventory_app', message: `This moved to the Inventory app. Use ${now} instead.` }
+      error: { code: now.startsWith('/v1/apps/payments') ? 'moved_to_payments_app' : 'moved_to_inventory_app', message: `This moved to the ${now.startsWith('/v1/apps/payments') ? 'Online payments' : 'Inventory'} app. Use ${now} instead.` }
     }) });
   }
 }

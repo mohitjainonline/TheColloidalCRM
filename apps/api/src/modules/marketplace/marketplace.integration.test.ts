@@ -62,7 +62,7 @@ test('NEW WORKSPACE IS EMPTY: no apps at all, and every app route (Customers inc
     ['GET', '/v1/customers'], ['POST', '/v1/customers', { businessName: 'X' }], ['GET', '/v1/customer-groups'], ['GET', '/v1/products'], ['GET', '/v1/price-lists'],
     ['GET', `/v1/customers/${id}/price`], ['GET', '/v1/ai/status'],
     ['POST', `/v1/customers/${id}/ai/summary`, {}], ['GET', '/v1/conversations'], ['GET', '/v1/whatsapp/accounts'], ['GET', '/v1/webhooks/endpoints'],
-    ['POST', `/v1/invoices/${id}/payment-link`, {}]
+    ['GET', '/v1/apps/payments/requests'], ['GET', '/v1/apps/inventory/orders']
   ];
   for (const [m, url, body] of refused) {
     const r = await call(m as 'GET' | 'POST', url, t.accessToken, body);
@@ -200,7 +200,7 @@ test('MIGRATION 015: Orders and Invoices become Inventory with the best status t
   } finally { await owner.end(); }
 });
 
-test('OLD ROUTES (13f): orders, invoices, payments, ledger and stock answer 410 with the Inventory app address; payment links stay', { skip }, async () => {
+test('OLD ROUTES (13f): orders, invoices, payments, ledger and stock answer 410 with the Inventory app address; payment links point to the Online payments app', { skip }, async () => {
   const t = await newTenant('mk-gone');
   await subscribe(t, 'inventory', true);
   const id = randomUUID();
@@ -212,5 +212,5 @@ test('OLD ROUTES (13f): orders, invoices, payments, ledger and stock answer 410 
     assert.ok(r.json().error.message.includes(now));
   }
   assert.equal((await app.inject({ method: 'GET', url: '/v1/orders' })).statusCode, 410);                             // nothing behind it, even without a login
-  assert.notEqual((await call('POST', `/v1/invoices/${id}/payment-link`, t.accessToken, {})).statusCode, 410);        // the Online payments app's route
+  assert.equal((await call('POST', `/v1/invoices/${id}/payment-link`, t.accessToken, {})).json().error.code, 'moved_to_payments_app');   // P16: its own app
 });
