@@ -3,7 +3,7 @@ import { AppError } from '@crm/shared';
 import { quoteLine } from '../pricing/service.js';
 import type { PriceQuote } from '../pricing/engine.js';
 import { formatScaled, parseScaled } from '../pricing/money.js';
-import { createOrder } from '../orders/service.js';
+import type { Inventory } from '../apps-clients/inventory.js';
 
 /**
  * Deterministic WhatsApp ordering bot (commands, no AI yet). It ONLY ever talks to the customer identified by the
@@ -21,6 +21,7 @@ export interface BotInput {
   state: BotState;
   text: string;
   messageId: string;            // inbound wamid, used for idempotent order creation
+  inventory: Pick<Inventory, 'createOrder' | 'recentOrders'>;   // orders live in the Inventory app
 }
 export interface BotOutput { replies: string[]; state: BotState; orderId?: string }
 
@@ -110,21 +111,16 @@ export async function runBot(i: BotInput): Promise<BotOutput> {
     return reply(`Your cart:\n${[...rows, ...problems].join('\n')}\nTotal (incl. GST): ${money(cur, formatScaled(total, 2))}\nSend "confirm" to place the order.`);
   }
 
-  // ---- place the order (same createOrder as the CRM: server pricing, stock, credit, idempotency)
+  // ---- place the order in the Inventory app (server pricing, stock, credit; one order per WhatsApp message id)
   if (cmd === 'confirm' || cmd === 'order') {
     if (!state.cart.length) return reply('Your cart is empty. Try "price <item>" first.');
-    await c.query('SAVEPOINT wa_order'); // a refused order must not roll back the conversation log itself
     try {
-      const { order } = await createOrder(
-        c, { tenantId, userId: null, perms: ['customer.all'] },
-        { customerId: customer.id, lines: state.cart.map((x) => ({ productId: x.productId, qty: x.qty })), source: 'whatsapp', externalRef: i.messageId },
-        `wa:${i.messageId}`);
-      await c.query('RELEASE SAVEPOINT wa_order');
+      const { order } = await i.inventory.createOrder(tenantId,
+        { customerId: customer.id, lines: state.cart.map((x) => ({ productId: x.productId, qty: Number(x.qty) })), source: 'whatsapp', externalRef: i.messageId });
       state.cart = [];
       const waiting = order.status === 'pending_approval' ? '\nIt is waiting for approval from our team.' : '';
       return { replies: [`Order ${order.order_no} received ✅\nTotal: ${money(cur, order.total)}${waiting}\nSend "status" to track it.`], state, orderId: order.id };
     } catch (e) {
-      await c.query('ROLLBACK TO SAVEPOINT wa_order');
       if (e instanceof AppError) {
         if (e.code === 'insufficient_stock' || e.status === 400) return reply(`We couldn't place the order: ${e.message}. Please adjust your cart.`);
         return reply("We couldn't place this order right now. Our team will contact you shortly.");
@@ -134,8 +130,9 @@ export async function runBot(i: BotInput): Promise<BotOutput> {
   }
 
   if (cmd === 'status' || cmd === 'orders') {
-    const rows = (await c.query<{ order_no: string; status: string; total: string }>(
-      `SELECT order_no, status, total::text FROM orders WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 3`, [customer.id])).rows;
+    let rows: { order_no: string; status: string; total: string }[];
+    try { rows = await i.inventory.recentOrders(tenantId, { customerId: customer.id, limit: 3 }); }
+    catch (e) { if (e instanceof AppError) return reply("We couldn't look up your orders right now. Please try again later."); throw e; }
     return reply(rows.length ? `Recent orders:\n${rows.map((r) => `${r.order_no}: ${r.status.replace('_', ' ')} – ${money(cur, r.total)}`).join('\n')}` : 'You have no orders yet.');
   }
 

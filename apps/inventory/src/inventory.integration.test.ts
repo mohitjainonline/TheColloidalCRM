@@ -192,7 +192,7 @@ test('CHANNELS AND EVENTS: a WhatsApp order is placed once per message; events g
   // product.created from core creates the stock row
   const np = prod({});
   const ev = await app.inject({ method: 'POST', url: '/_events', headers: { [INTERNAL_HEADER]: coreToken(coreKeys.privateKey, { app: 'inventory', tenantId: T }) },
-    payload: { eventId: uuidv7(), tenantId: T, type: 'product.created', source: 'core', payload: { productId: np.id } } });
+    payload: { eventId: uuidv7(), tenantId: T, type: 'product.created', source: 'core', payload: { entityId: np.id, sku: np.sku } } });   // as core's bridge sends it
   assert.equal(ev.json().status, 'processed');
   assert.equal((await call('GET', `/stock/${np.id}`, 'boss')).json().onHand, '0.000');
 

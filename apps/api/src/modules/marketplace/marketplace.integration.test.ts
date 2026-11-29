@@ -198,7 +198,6 @@ test('BUSINESS PROFILE: invoices need it; GSTIN is validated; progress is report
   assert.deepEqual([p.json().legalName, p.json().gstin], ['Acme Traders Pvt Ltd', '27ABCDE1234F1Z5']);
   assert.equal((await call('GET', '/v1/workspace', t.accessToken)).json().profileComplete, true);
   assert.equal((await call('POST', `/v1/orders/${o.id}/invoice`, t.accessToken, {})).statusCode, 201);
-  assert.equal((await call('GET', '/v1/workspace', t.accessToken)).json().counts.invoices, 1);
   assert.equal((await call('PATCH', '/v1/business-profile', await salesperson(t.tenantId, 'sp-mk7'), { legalName: 'Hacked' })).statusCode, 403);
 });
 

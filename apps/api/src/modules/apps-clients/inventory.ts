@@ -10,6 +10,9 @@ import type { EntitlementGate } from '../marketplace/entitlements.js';
  * for ONE workspace with exactly the scope of the operation, and goes only to a workspace that has the Inventory app.
  */
 export interface OrderLineInput { productId: string; qty: number }
+export interface OrderRow { id: string; order_no: string; customer_id: string; customer_name: string; status: string; total: string; created_at: string }
+/** What core's modules use (tests may pass a fake). */
+export type Inventory = Pick<InventoryClient, 'createOrder' | 'changeOrderStatus' | 'recordPayment' | 'outstanding' | 'recentOrders' | 'customerSummary' | 'listInvoices' | 'getInvoice' | 'counts'>;
 export class InventoryClient {
   constructor(private d: AppTarget & { gate: EntitlementGate; signingKey?: KeyObject }) {}
 
@@ -28,8 +31,8 @@ export class InventoryClient {
   }
 
   /** A channel order (WhatsApp, API): one per (source, externalRef), priced and checked by the app. */
-  createOrder(tenantId: string, i: { customerId: string; lines: OrderLineInput[]; source: 'whatsapp' | 'api'; externalRef: string; notes?: string }) {
-    return this.op<{ order: Record<string, unknown> & { id: string; order_no: string; status: string; total: string }; replayed: boolean }>(tenantId, 'create_order', 'inventory:create_order', i);
+  createOrder(tenantId: string, i: { customerId: string; lines: OrderLineInput[]; source: 'whatsapp' | 'api' | 'crm_sales'; externalRef: string; notes?: string }, userId?: string) {
+    return this.op<{ order: Record<string, unknown> & { id: string; order_no: string; status: string; total: string }; replayed: boolean }>(tenantId, 'create_order', 'inventory:create_order', i, userId);
   }
   changeOrderStatus(tenantId: string, i: { orderId: string; to: string; reason?: string }, userId?: string) {
     return this.op<Record<string, unknown>>(tenantId, 'change_order_status', 'inventory:update_order', i, userId);
@@ -40,7 +43,7 @@ export class InventoryClient {
   }
   outstanding(tenantId: string, customerId: string) { return this.op<{ customerId: string; outstanding: string }>(tenantId, 'outstanding', 'inventory:read', { customerId }); }
   recentOrders(tenantId: string, q: { customerId?: string; orderNo?: string; limit?: number }) {
-    return this.op<{ data: { id: string; order_no: string; customer_id: string; customer_name: string; status: string; total: string; created_at: string }[] }>(tenantId, 'recent_orders', 'inventory:read', q).then((r) => r.data);
+    return this.op<{ data: OrderRow[] }>(tenantId, 'recent_orders', 'inventory:read', q).then((r) => r.data);
   }
   customerSummary(tenantId: string, customerId: string) {
     return this.op<{ customerId: string; outstanding: string; overdue: string; recentOrders: unknown[]; topProducts90d: { product: string; qty: string }[] }>(tenantId, 'customer_summary', 'inventory:read', { customerId });

@@ -30,6 +30,7 @@ import { Marketplace } from './modules/marketplace/service.js';
 import { marketplaceRoutes } from './modules/marketplace/routes.js';
 import { workspaceRoutes } from './modules/workspace/routes.js';
 import { gatewayRoutes, loadSigningKey, parseEndpoints } from './modules/gateway/gateway.js';
+import { InventoryClient } from './modules/apps-clients/inventory.js';
 import { BillingService, billingConfig } from './modules/saas-billing/service.js';
 import { RazorpayPlatformHttp, type PlatformRazorpay } from './modules/saas-billing/razorpay.js';
 import { saasBillingRoutes } from './modules/saas-billing/routes.js';
@@ -147,20 +148,22 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   exposeBilling?.(billing);
   // hosted (platform starter) stores for container apps of workspaces without a database of their own
   const hosted = new HostedStores({ adminPool, vault, config: { enabled: config.HOSTED_DB_ENABLED, ownerUrl: config.DATABASE_OWNER_URL, host: config.HOSTED_DB_HOST, port: config.HOSTED_DB_PORT, limitMb: config.HOSTED_DB_LIMIT_MB } });
+  // the Inventory app (orders, invoices, payments, stock): core's own modules call it through the gateway
+  const signingKey = loadSigningKey(config.CORE_SIGNING_KEY);
+  const appTarget = { endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS, fetch: appFetch };
+  const inventory = new InventoryClient({ gate, signingKey, ...appTarget });
   await crmRoutes(app, router, pool);
   await catalogRoutes(app, router);
   await pricingRoutes(app, router);
   await inventoryRoutes(app, router);
   await orderRoutes(app, router);
   await billingRoutes(app, router, storage ?? createStorage(config));
-  await paymentLinkRoutes(app, { pool: router, control: pool, vault, razorpay: razorpay ?? new RazorpayHttpApi() });
+  await paymentLinkRoutes(app, { pool: router, control: pool, vault, razorpay: razorpay ?? new RazorpayHttpApi(), inventory });
   await connectionRoutes(app, pool, vault, gate);
-  await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks });
+  await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory });
   await marketplaceRoutes(app, { pool, marketplace });
   await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
-  const signingKey = loadSigningKey(config.CORE_SIGNING_KEY);
-  const appTarget = { endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS, fetch: appFetch };
   await gatewayRoutes(app, { gate, devApps, signingKey, ...appTarget });
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
@@ -169,14 +172,14 @@ export async function buildApp({ config, pool, adminPool, otpSender, gateways, w
   await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks, devApps, hosted });
   await webhookRoutes(app, { pool, vault, lookup: webhookLookup });
   const aiGateway = new AiGateway({ pool, vault, fetchImpl: aiFetch, sleep: aiSleep });
-  await aiRoutes(app, { pool, data: router, gateway: aiGateway });
-  await assistantRoutes(app, { pool: router, gateway: aiGateway });
+  await aiRoutes(app, { pool, data: router, gateway: aiGateway, inventory });
+  await assistantRoutes(app, { pool: router, gateway: aiGateway, inventory });
   await whatsappRoutes(app, {
     pool, data: router, adminPool, vault,
     sender: whatsappSender ?? (config.META_APP_SECRET ? new MetaGraphSender(config.META_GRAPH_VERSION) : undefined),
-    appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN, gate
+    appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN, gate, inventory
   });
-  await gatewayWebhookRoutes(app, { pool: router, adminPool, vault, gate, gateways: gateways ?? { razorpay: razorpayAdapter } });
+  await gatewayWebhookRoutes(app, { pool: router, adminPool, vault, gate, gateways: gateways ?? { razorpay: razorpayAdapter }, inventory });
 
   return app;
 }

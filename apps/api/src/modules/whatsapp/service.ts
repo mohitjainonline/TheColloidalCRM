@@ -3,8 +3,9 @@ import { withTenant, type DataPool, type Pool } from '@crm/db';
 import { emptyState, runBot, type BotState } from './bot.js';
 import type { InboundMessage, StatusUpdate } from './meta.js';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
+import type { Inventory } from '../apps-clients/inventory.js';
 
-export interface IngestDeps { pool: DataPool; adminPool: Pool; gate?: EntitlementGate }
+export interface IngestDeps { pool: DataPool; adminPool: Pool; gate?: EntitlementGate; inventory: Pick<Inventory, 'createOrder' | 'recentOrders'> }
 
 const PROVIDER = 'meta_whatsapp';
 
@@ -83,7 +84,7 @@ export async function ingestInbound(d: IngestDeps, m: InboundMessage): Promise<{
       return { result: 'unsupported_type', tenantId: account.tenant_id };
     }
 
-    const out = await runBot({ c, tenantId: account.tenant_id, customer, state: conv.state?.cart ? conv.state : emptyState(), text, messageId: m.id });
+    const out = await runBot({ c, tenantId: account.tenant_id, customer, state: conv.state?.cart ? conv.state : emptyState(), text, messageId: m.id, inventory: d.inventory });
     for (const r of out.replies) await queue(c, account.tenant_id, conv.id, r);
     await c.query('UPDATE conversations SET state=$2 WHERE id=$1', [conv.id, JSON.stringify(out.state)]);
     return { result: out.orderId ? 'order_created' : 'handled', tenantId: account.tenant_id };

@@ -8,6 +8,7 @@ import { syncMirror } from '../datastore/sync.js';
 import type { TestHooks } from '../datastore/postgres.js';
 import { APPS } from '../marketplace/registry.js';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
+import type { Inventory } from '../apps-clients/inventory.js';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const profileBody = z.object({
@@ -22,7 +23,7 @@ const profileBody = z.object({
   }).strict().nullable().optional()
 }).strict().refine((v) => Object.keys(v).length > 0, 'Nothing to update');
 
-export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adminPool: Pool; data: DataPool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks }): Promise<void> {
+export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adminPool: Pool; data: DataPool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; inventory: Pick<Inventory, 'counts'> }): Promise<void> {
   const sync = (tid: string) => syncMirror({ adminPool: d.adminPool, vault: d.vault, hooks: d.hooks }, tid);
   const COLS = 'legal_name, display_name, gstin, state, address, settings';
   const snapshot = async (tid: string) => (await d.adminPool.query(`SELECT ${COLS} FROM tenants WHERE id=$1`, [tid])).rows[0]!;
@@ -72,11 +73,14 @@ export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adm
     ]);
     let counts: { customers: number; products: number; orders: number; invoices: number } | null = null;
     try { // a customer database that is down must not break the whole app shell
-      counts = await withTenant(d.data, tid, async (c) => (await c.query(
-        `SELECT (SELECT count(*)::int FROM (SELECT 1 FROM customers WHERE deleted_at IS NULL LIMIT 1000) a) AS customers,
-                (SELECT count(*)::int FROM (SELECT 1 FROM products WHERE deleted_at IS NULL LIMIT 1000) b) AS products,
-                (SELECT count(*)::int FROM (SELECT 1 FROM orders LIMIT 1000) c) AS orders,
-                (SELECT count(*)::int FROM (SELECT 1 FROM invoices LIMIT 1000) d) AS invoices`)).rows[0]);
+      const [core, sales] = await Promise.all([
+        withTenant(d.data, tid, async (c) => (await c.query<{ customers: number; products: number }>(
+          `SELECT (SELECT count(*)::int FROM (SELECT 1 FROM customers WHERE deleted_at IS NULL LIMIT 1000) a) AS customers,
+                  (SELECT count(*)::int FROM (SELECT 1 FROM products WHERE deleted_at IS NULL LIMIT 1000) b) AS products`)).rows[0]!),
+        // orders and invoices: the Inventory app, when the workspace has it (and it answers)
+        visible.has('inventory') ? d.inventory.counts(tid).catch(() => ({ orders: 0, invoices: 0 })) : { orders: 0, invoices: 0 }
+      ]);
+      counts = { ...core, ...sales };
     } catch { counts = null; }
     return {
       name: t.displayName ?? t.legalName, apps: APPS.filter((p) => visible.has(p.slug)).map((p) => p.slug),

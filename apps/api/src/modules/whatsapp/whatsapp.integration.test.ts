@@ -5,13 +5,13 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { createPool, type Pool } from '@crm/db';
 import { loadConfig } from '@crm/shared';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../../app.js';
+import { coreWithInventory, type CoreWithInventory } from '../../test-support/core-with-inventory.js';
 import { hashPassword } from '../identity/password.js';
 import { PermanentSendError, TransientSendError, parseMetaWebhook, verifyMetaSignature, type WhatsAppSender } from './meta.js';
 import { flushQueued } from './outbound.js';
 import { SecretVault } from '@crm/shared';
 
-const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL && !!process.env.META_APP_SECRET;
+const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL && !!process.env.DATABASE_OWNER_URL && !!process.env.META_APP_SECRET;
 const skip = enabled ? false : 'no database / META_APP_SECRET configured';
 const run = Date.now().toString(36);
 const PW = 'correct-horse-battery';
@@ -32,14 +32,14 @@ const sender = new FakeSender();
 let app: FastifyInstance;
 let admin: Pool;
 let config: ReturnType<typeof loadConfig>;
+let h: CoreWithInventory;   // orders and stock live in the Inventory app
 
 before(async () => {
   if (!enabled) return;
-  config = loadConfig();
-  admin = createPool(config.DATABASE_ADMIN_URL!, 4);
-  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, whatsappSender: sender });
+  h = await coreWithInventory({ whatsappSender: sender });
+  app = h.core; admin = h.admin; config = h.config;
 });
-after(async () => { if (app) await app.close(); if (admin) await admin.end(); });
+after(async () => { if (h) await h.close(); });
 
 type Auth = { accessToken: string; tenantId: string };
 const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, tok: string, payload?: unknown, headers: Record<string, string> = {}) =>
@@ -80,7 +80,8 @@ async function setup(name: string, productExtra: object = {}, customerExtra: obj
   const conn = await call('POST', '/v1/whatsapp/accounts', t.accessToken, { phoneNumberId, wabaId: digits(12), displayPhone: '+15550001111', accessToken: `EAAB-${randomUUID()}` });
   assert.equal(conn.statusCode, 201, conn.body);
   const prod = (await call('POST', '/v1/products', t.accessToken, { sku: `SKU${digits(4)}`, name: 'Basmati Rice', basePrice: 100, taxRate: 5, ...productExtra })).json();
-  await call('POST', '/v1/inventory/adjust', t.accessToken, { productId: prod.id, qty: 100, type: 'opening', reason: 'opening stock' });
+  assert.equal((await h.invCall('PUT', '/settings', t.tenantId, { stockTracking: true })).statusCode, 200);
+  assert.equal((await h.invCall('POST', '/stock/adjust', t.tenantId, { productId: prod.id, qty: 100, type: 'opening', reason: 'opening stock' })).statusCode, 200);
   const from = '91' + digits(10);
   const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: `Shop ${name}`, whatsappNumber: `+${from}`, ...customerExtra })).json();
   assert.ok(cust.id, JSON.stringify(cust));
@@ -92,7 +93,8 @@ async function setup(name: string, productExtra: object = {}, customerExtra: obj
   };
   return { t, phoneNumberId, prod, cust, from, say, conn: conn.json() };
 }
-const orders = async (t: Auth) => (await call('GET', '/v1/orders', t.accessToken)).json().data as { id: string; source: string; status: string; customer_id: string }[];
+const orders = async (t: Auth) => (await h.invCall('GET', '/orders?limit=100', t.tenantId)).json().data as { id: string; source: string; status: string; customer_id: string }[];
+const reserved = async (t: Auth, productId: string) => (await h.invCall('GET', `/stock/${productId}`, t.tenantId)).json().reserved as string;
 
 // ------------------------------------------------------------------ pure adapter bits
 test('adapter: signature verification and tolerant parsing', { skip }, () => {
@@ -205,10 +207,11 @@ test('ORDER FLOW: add → cart → confirm creates a server-priced WhatsApp orde
   assert.match(done.replies[0]!, /Order ORD-\d{5} received/);
   const list = await orders(s.t);
   assert.equal(list.length, 1);
+  assert.equal((await call('GET', '/v1/workspace', s.t.accessToken)).json().counts.orders, 1);   // counts come from the Inventory app
   assert.deepEqual([list[0]!.source, list[0]!.status, list[0]!.customer_id], ['whatsapp', 'confirmed', s.cust.id]);
-  const o = (await call('GET', `/v1/orders/${list[0]!.id}`, s.t.accessToken)).json();
+  const o = (await h.invCall('GET', `/orders/${list[0]!.id}`, s.t.tenantId)).json();
   assert.deepEqual([o.total, o.external_ref, o.created_by, o.lines[0].unit_price], ['1050.00', wamid, null, '100.00']);
-  assert.equal((await call('GET', `/v1/products/${s.prod.id}`, s.t.accessToken)).json().reserved, '10.000');
+  assert.equal(await reserved(s.t, s.prod.id), '10.000');
 
   assert.match((await s.say('cart')).replies[0]!, /empty/);               // cart cleared
   assert.match((await s.say('confirm')).replies[0]!, /empty/);
@@ -225,7 +228,7 @@ test('IDEMPOTENCY: a re-delivered or parallel-duplicated "confirm" webhook can n
   const results = rs.flatMap((r) => r.json().results as string[]).sort();
   assert.equal(results.filter((x) => x === 'order_created').length, 1);
   assert.equal((await orders(s.t)).length, 1);
-  assert.equal((await call('GET', `/v1/products/${s.prod.id}`, s.t.accessToken)).json().reserved, '3.000');
+  assert.equal(await reserved(s.t, s.prod.id), '3.000');
   assert.deepEqual((await hook(body)).json().results, ['duplicate']);
   const inbound = (await admin.query(`SELECT count(*)::int AS n FROM messages WHERE tenant_id=$1 AND provider_message_id=$2`, [s.t.tenantId, wamid])).rows[0].n;
   assert.equal(inbound, 1);
@@ -237,7 +240,7 @@ test('refused orders are explained, leave no trace, and do not break the convers
   const r = await s.say('confirm');
   assert.match(r.replies[0]!, /Insufficient stock/);
   assert.equal((await orders(s.t)).length, 0);
-  assert.equal((await call('GET', `/v1/products/${s.prod.id}`, s.t.accessToken)).json().reserved, '0.000');
+  assert.equal(await reserved(s.t, s.prod.id), '0.000');
   assert.equal((await s.say('cart')).replies[0]!.includes('500'), true); // cart kept so the customer can adjust
   const logged = (await admin.query(`SELECT count(*)::int AS n FROM messages WHERE tenant_id=$1 AND direction='in'`, [s.t.tenantId])).rows[0].n;
   assert.equal(logged, 3);

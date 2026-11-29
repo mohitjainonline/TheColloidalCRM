@@ -64,13 +64,20 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
     manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: UI_DIR,
     events: {
       // a new product gets its stock row right away (stock is also created on first use)
-      'product.created': async ({ db }, e) => { await ensureLevel(db, (e.payload as { productId: string }).productId); }
+      // core's product events carry the product id as entityId (bridged from core's outbox)
+      'product.created': async ({ db }, e) => {
+        const p = e.payload as { entityId?: string; productId?: string };
+        const productId = p.entityId ?? p.productId;
+        if (productId) await ensureLevel(db, productId);
+      }
     },
     api: {
-      // WhatsApp ordering and other channels: the order is placed for the customer (no person acting)
+      // WhatsApp ordering and other channels: the order is placed for the customer (no person acting).
+      // crm_sales: an order a person confirmed in core (an AI draft); core checked their rights, uid names them, and the
+      // approval limit still applies (no order.approve here).
       create_order: async (req) => {
-        const b = z.object({ customerId: uuid, lines: z.array(lineIn).min(1).max(200), source: z.enum(['whatsapp', 'api']), externalRef: z.string().max(200), notes: z.string().max(2000).optional() }).parse(req.body);
-        const a: Actor = { tenantId: req.ctx.tenantId, userId: null, perms: ['customer.all'] };
+        const b = z.object({ customerId: uuid, lines: z.array(lineIn).min(1).max(200), source: z.enum(['whatsapp', 'api', 'crm_sales']), externalRef: z.string().max(200), notes: z.string().max(2000).optional() }).parse(req.body);
+        const a: Actor = { tenantId: req.ctx.tenantId, userId: b.source === 'crm_sales' ? req.ctx.userId ?? null : null, perms: ['customer.all'] };
         return createOrder(core, await req.store(), a, { customerId: b.customerId, lines: b.lines, source: b.source, externalRef: b.externalRef, notes: b.notes }, `${b.source}:${b.externalRef}`);
       },
       // a verified gateway payment (Online payments app): the money really arrived, so it is never refused

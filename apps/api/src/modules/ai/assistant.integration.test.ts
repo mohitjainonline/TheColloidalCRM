@@ -2,13 +2,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createPool, type Pool } from '@crm/db';
-import { loadConfig } from '@crm/shared';
+import type { Pool } from '@crm/db';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../../app.js';
+import { coreWithInventory, inventoryTestsEnabled, type CoreWithInventory } from '../../test-support/core-with-inventory.js';
 import { hashPassword } from '../identity/password.js';
 
-const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL;
+const enabled = inventoryTestsEnabled;
 const skip = enabled ? false : 'no database configured';
 const run = Date.now().toString(36);
 const PW = 'correct-horse-battery';
@@ -25,13 +24,13 @@ const fakeFetch = (async (_url: string, init: RequestInit) => {
 
 let app: FastifyInstance;
 let admin: Pool;
+let h: CoreWithInventory;   // orders live in the Inventory app
 before(async () => {
   if (!enabled) return;
-  const config = loadConfig();
-  admin = createPool(config.DATABASE_ADMIN_URL!, 4);
-  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, aiFetch: fakeFetch, aiSleep: async () => {} });
+  h = await coreWithInventory({ aiFetch: fakeFetch, aiSleep: async () => {} });
+  app = h.core; admin = h.admin;
 });
-after(async () => { if (app) await app.close(); if (admin) await admin.end(); });
+after(async () => { if (h) await h.close(); });
 
 type Auth = { accessToken: string; tenantId: string };
 const call = (method: 'GET' | 'POST' | 'PATCH', url: string, tok: string, payload?: unknown) =>
@@ -53,9 +52,7 @@ async function setup(name: string) {
   const t = await newTenant(name);
   assert.equal((await call('POST', '/v1/connections', t.accessToken, { kind: 'ai', provider: 'openai', secrets: { apiKey: `sk-${randomUUID()}` }, config: { model: 'm-1' } })).statusCode, 201);
   const mk = async (sku: string, name: string, price = 100) => {
-    const p = (await call('POST', '/v1/products', t.accessToken, { sku, name, basePrice: price, taxRate: 18 })).json();
-    assert.equal((await call('POST', '/v1/inventory/adjust', t.accessToken, { productId: p.id, qty: 100, type: 'opening', reason: 'opening stock' })).statusCode, 200);
-    return p;
+    return (await call('POST', '/v1/products', t.accessToken, { sku, name, basePrice: price, taxRate: 18 })).json();
   };
   const blue = await mk('BW-L', 'Blue Widget Large', 100);
   const steel = await mk('SB-8', 'Steel Bolt M8', 5);
@@ -64,7 +61,7 @@ async function setup(name: string) {
   const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: `Sharma Traders ${name}`, whatsappNumber: '+919876500011', email: 'private@example.com', gstin: '27ABCDE1234F1Z5', creditLimit: 500000 })).json();
   return { t, blue, steel, w1, w2, cust };
 }
-const ordersOf = async (tenantId: string) => (await admin.query('SELECT id, status, total::text FROM orders WHERE tenant_id=$1', [tenantId])).rows;
+const ordersOf = async (tenantId: string) => (await h.invCall('GET', '/orders?limit=100', tenantId)).json().data as { id: string; status: string; total: string }[];
 const draft = (tok: string, customerId: string, text: string) => call('POST', '/v1/ai/order-drafts', tok, { customerId, text });
 
 test('ORDER DRAFT: AI extracts, server matches real products, nothing is created until a human confirms; prices come from the server', { skip }, async () => {
@@ -98,8 +95,9 @@ test('ORDER DRAFT: AI extracts, server matches real products, nothing is created
   assert.equal(ok.json().status, 'confirmed');
   const orders = await ordersOf(t.tenantId);
   assert.equal(orders.length, 1);
-  const lines = (await admin.query('SELECT p.sku, l.qty::text, l.unit_price::text FROM order_lines l JOIN products p ON p.id=l.product_id WHERE l.order_id=$1 ORDER BY p.sku', [orders[0]!.id])).rows;
-  const bySku: Record<string, { qty: string; unit_price: string }> = Object.fromEntries(lines.map((l: { sku: string; qty: string; unit_price: string }) => [l.sku, l]));
+  const order = (await h.invCall('GET', `/orders/${orders[0]!.id}`, t.tenantId)).json();
+  const bySku: Record<string, { qty: string; unit_price: string }> = Object.fromEntries(order.lines.map((l: { sku_snapshot: string; qty: string; unit_price: string }) => [l.sku_snapshot, l]));
+  assert.equal(order.source, 'crm_sales');
   assert.equal(Number(bySku['BW-L']!.qty), 10);
   assert.equal(Number(bySku['BW-L']!.unit_price), 100); // server price, not the model's "price: 1"
   assert.equal(Number(bySku['SB-8']!.qty), 8);          // 5 matched + 3 from the resolved line, merged

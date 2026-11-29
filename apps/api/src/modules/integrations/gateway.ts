@@ -3,8 +3,8 @@ import { z } from 'zod';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { withTenant, type DataPool, type Pool } from '@crm/db';
 import { AppError, SecretVault } from '@crm/shared';
-import { recordPayment } from '../billing/payments.js';
-import { parseScaled } from '../pricing/money.js';
+import type { Inventory } from '../apps-clients/inventory.js';
+import { formatScaled, parseScaled } from '../pricing/money.js';
 
 /**
  * Payment gateway adapters (Razorpay, …) live behind this interface. An adapter's ONLY jobs are:
@@ -31,7 +31,7 @@ export type GatewayRegistry = Record<string, PaymentGatewayAdapter>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function gatewayWebhookRoutes(app: FastifyInstance, deps: { pool: DataPool; adminPool: Pool; gate?: EntitlementGate; vault: SecretVault; gateways: GatewayRegistry }): Promise<void> {
+export async function gatewayWebhookRoutes(app: FastifyInstance, deps: { pool: DataPool; adminPool: Pool; gate?: EntitlementGate; vault: SecretVault; gateways: GatewayRegistry; inventory: Pick<Inventory, 'getInvoice' | 'recordPayment'> }): Promise<void> {
   // Encapsulated scope: keep the body as the exact raw string (signatures are computed over raw bytes).
   await app.register(async (scope) => {
     scope.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => done(null, body));
@@ -71,27 +71,25 @@ export async function gatewayWebhookRoutes(app: FastifyInstance, deps: { pool: D
 
           if (!ev.providerPaymentId) { out.push({ eventId: ev.eventId, result: 'ignored_no_payment_id' }); continue; }
 
-          const inv = ev.invoiceId && UUID.test(ev.invoiceId)
-            ? (await c.query<{ customer_id: string }>('SELECT customer_id FROM invoices WHERE id=$1', [ev.invoiceId])).rows[0] // RLS: only THIS tenant's invoices
+          // the invoice from the Inventory app, asked for THIS connection's workspace only
+          const found = ev.invoiceId && UUID.test(ev.invoiceId)
+            ? await deps.inventory.getInvoice(conn.tenant_id, ev.invoiceId).catch((e) => { if (e instanceof AppError && e.status === 404) return undefined; throw e; })
             : undefined;
+          const inv = found && { customer_id: found.customerId };
           if (!inv) { out.push({ eventId: ev.eventId, result: 'ignored_unknown_invoice' }); continue; }
           const cur = (await c.query<{ currency: string }>('SELECT currency FROM tenants WHERE id=$1', [conn.tenant_id])).rows[0]!.currency;
           if (ev.currency.toUpperCase() !== cur) { out.push({ eventId: ev.eventId, result: 'ignored_currency_mismatch' }); continue; }
 
-          if (ev.type === 'failed') {
-            await c.query(
-              `INSERT INTO payments (tenant_id, customer_id, invoice_id, connection_id, method, amount, currency, status, provider_ref, verified_at)
-               VALUES ($1,$2,$3,$4,'gateway',$5,$6,'failed',$7, now()) ON CONFLICT DO NOTHING`,
-              [conn.tenant_id, inv.customer_id, ev.invoiceId, conn.id, ev.amount, cur, ev.providerPaymentId]);
+          if (ev.type === 'failed') {   // nothing reaches the books; the payment request notes the failed attempt
             if (ev.linkId) await c.query(`UPDATE payment_requests SET error='payment attempt failed' WHERE connection_id=$1 AND provider_link_id=$2`, [conn.id, ev.linkId]);
             out.push({ eventId: ev.eventId, result: 'failed_recorded' });
             continue;
           }
 
-          // dedupe layer 2: unique provider_ref per connection inside recordPayment
-          const r = await recordPayment(c, {
-            customerId: inv.customer_id, invoiceId: ev.invoiceId, amount: parseScaled(ev.amount, 2), method: 'gateway', currency: cur,
-            providerRef: ev.providerPaymentId, connectionId: conn.id, strict: false, actor: { tenantId: conn.tenant_id, userId: null }
+          // dedupe layer 2: one payment per (connection, provider payment id) in the Inventory app
+          const r = await deps.inventory.recordPayment(conn.tenant_id, {
+            customerId: inv.customer_id, invoiceId: ev.invoiceId!, amount: formatScaled(parseScaled(ev.amount, 2), 2), currency: cur,
+            provider: `conn:${conn.id}`, providerRef: ev.providerPaymentId
           });
           if (ev.linkId) await c.query(`UPDATE payment_requests SET status=$3 WHERE connection_id=$1 AND provider_link_id=$2 AND status IN ('created','partially_paid')`,
             [conn.id, ev.linkId, ev.linkFinal ? 'paid' : 'partially_paid']);

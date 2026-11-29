@@ -6,13 +6,28 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { AppError, badRequest, forbidden, hasPermission, notFound } from '@crm/shared';
 import { audit } from '../common/helpers.js';
-import { changeStatus, createOrder, type Actor } from '../orders/service.js';
+import type { Inventory } from '../apps-clients/inventory.js';
 import { formatScaled, parseScaled } from '../pricing/money.js';
 import type { AiGateway } from './gateway.js';
 
 export interface User { tid: string; sub: string; perms: string[] }
-const actorOf = (u: User): Actor => ({ tenantId: u.tid, userId: u.sub, perms: u.perms });
 const scoped = (u: User) => !hasPermission(u.perms, 'customer.all');
+/** Orders, invoices and balances live in the Inventory app; customers stay in core (record-level access is checked here). */
+export type AiInventory = Pick<Inventory, 'createOrder' | 'changeOrderStatus' | 'recentOrders' | 'customerSummary' | 'listInvoices'>;
+/** Customers this person may see, among the given ids, with their names. */
+async function visibleCustomers(c: PoolClient, u: User, ids: string[]) {
+  if (!ids.length) return new Map<string, string>();
+  const rows = (await c.query<{ id: string; business_name: string }>(
+    `SELECT id, business_name FROM customers WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL AND (NOT $2 OR assigned_user_id=$3)`, [ids, scoped(u), u.sub])).rows;
+  return new Map(rows.map((r) => [r.id, r.business_name]));
+}
+/** One order by its number, only if this person may see its customer. */
+async function orderByNo(c: PoolClient, inv: AiInventory, u: User, orderNo: string) {
+  const [o] = await inv.recentOrders(u.tid, { orderNo, limit: 1 });
+  if (!o) return undefined;
+  const name = (await visibleCustomers(c, u, [o.customer_id])).get(o.customer_id);
+  return name === undefined ? undefined : { ...o, business_name: name };
+}
 
 // ------------------------------------------------------------------ model output parsing (never trust it)
 export function parseModelJson(text: string): unknown {
@@ -93,10 +108,8 @@ export async function createOrderProposal(c: PoolClient, u: User, customerId: st
   return view(r);
 }
 
-export async function createCancelProposal(c: PoolClient, u: User, orderNo: string, reason: string, sourceText: string) {
-  const o = (await c.query(
-    `SELECT o.id, o.order_no, o.status, o.customer_id, cu.business_name FROM orders o JOIN customers cu ON cu.id=o.customer_id
-      WHERE lower(o.order_no)=lower($1) AND (NOT $2 OR cu.assigned_user_id=$3)`, [orderNo, scoped(u), u.sub])).rows[0];
+export async function createCancelProposal(c: PoolClient, inv: AiInventory, u: User, orderNo: string, reason: string, sourceText: string) {
+  const o = await orderByNo(c, inv, u, orderNo);
   if (!o) throw notFound('Order not found');
   const r = (await c.query(
     `INSERT INTO ai_proposals (tenant_id, kind, customer_id, payload, source_text, created_by) VALUES ($1,'cancel_order',$2,$3,$4,$5) RETURNING *`,
@@ -119,7 +132,7 @@ export const confirmBody = z.object({
   skipUnresolved: z.boolean().default(false)
 }).strict();
 
-export async function confirmProposal(c: PoolClient, u: User, id: string, body: z.infer<typeof confirmBody>) {
+export async function confirmProposal(c: PoolClient, inv: AiInventory, u: User, id: string, body: z.infer<typeof confirmBody>) {
   const p = await getProposal(c, u, id);
   if (p.status !== 'proposed') throw new AppError(409, 'proposal_decided', `This proposal was already ${p.status}`);
   if (new Date(p.expires_at) <= new Date()) throw new AppError(410, 'proposal_expired', 'This proposal expired; ask again');
@@ -147,13 +160,14 @@ export async function confirmProposal(c: PoolClient, u: User, id: string, body: 
     const ids = [...byProduct.keys()];
     const ok = (await c.query(`SELECT id FROM products WHERE id = ANY($1::uuid[]) AND is_active AND deleted_at IS NULL`, [ids])).rowCount;
     if (ok !== ids.length) throw badRequest('One or more chosen products are not available');
-    const { order } = await createOrder(c, actorOf(u), {
-      customerId: p.customer_id, source: 'crm_sales', notes: 'Created from an AI order draft (confirmed by a user)',
-      lines: ids.map((pid) => ({ productId: pid, qty: formatScaled(byProduct.get(pid)!, 3) }))
-    }, `ai-proposal-${id}`);
+    // the order is placed in the Inventory app for this person (one order per proposal, even if the confirm is retried)
+    const { order } = await inv.createOrder(u.tid, {
+      customerId: p.customer_id, source: 'crm_sales', externalRef: `ai-proposal-${id}`, notes: 'Created from an AI order draft (confirmed by a user)',
+      lines: ids.map((pid) => ({ productId: pid, qty: Number(formatScaled(byProduct.get(pid)!, 3)) }))
+    }, u.sub);
     result = { orderId: order.id, orderNo: order.order_no, status: order.status, total: order.total, skippedItems: unresolved };
   } else {
-    await changeStatus(c, actorOf(u), p.payload.orderId, 'cancelled', { reason: String(p.payload.reason).slice(0, 500) });
+    await inv.changeOrderStatus(u.tid, { orderId: p.payload.orderId, to: 'cancelled', reason: String(p.payload.reason).slice(0, 500) }, u.sub);
     result = { orderId: p.payload.orderId, orderNo: p.payload.orderNo, status: 'cancelled' };
   }
   await c.query('UPDATE ai_proposals SET result=$2 WHERE id=$1', [id, JSON.stringify(result)]);
@@ -185,7 +199,7 @@ export async function extractItems(gateway: AiGateway, u: User, feature: string,
 const money = (s: string) => formatScaled(parseScaled(s, 2), 2);
 interface Tool {
   perms: string[]; describe: string; args: z.ZodTypeAny; confirm: boolean;
-  run(c: PoolClient, u: User, a: any, text: string): Promise<{ type: string; [k: string]: unknown }>;
+  run(c: PoolClient, u: User, a: any, text: string, inv: AiInventory): Promise<{ type: string; [k: string]: unknown }>;
 }
 async function customerOr(c: PoolClient, u: User, q: string) {
   const r = await resolveCustomer(c, u, q);
@@ -203,39 +217,31 @@ export const TOOLS: Record<string, Tool> = {
   customer_balance: {
     perms: ['customer.read', 'ledger.read'], confirm: false, describe: '{"customer": string} — outstanding and overdue amount for a customer',
     args: z.object({ customer: z.string().trim().min(1).max(100) }).strict(),
-    async run(c, u, a) {
+    async run(c, u, a, _text, inv) {
       const { r, id } = await customerOr(c, u, a.customer);
       if (!id) return r.status === 'none' ? { type: 'message', message: 'No such customer' } : clarify('customer', r.candidates);
-      const row = (await c.query(
-        `SELECT cu.business_name, cu.credit_limit::text,
-                (cu.opening_balance + COALESCE((SELECT SUM(debit-credit) FROM ledger_entries l WHERE l.customer_id=cu.id),0))::text AS outstanding,
-                COALESCE((SELECT SUM(i.total-i.amount_paid) FROM invoices i WHERE i.customer_id=cu.id AND i.type='invoice' AND i.status IN ('issued','partially_paid')
-                           AND i.due_date < (now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id=cu.tenant_id))::date),0)::text AS overdue
-           FROM customers cu WHERE cu.id=$1`, [id])).rows[0];
-      return { type: 'answer', tool: 'customer_balance', data: { customer: row.business_name, outstanding: money(row.outstanding), overdue: money(row.overdue), creditLimit: row.credit_limit ? money(row.credit_limit) : null } };
+      const row = (await c.query(`SELECT business_name, credit_limit::text FROM customers WHERE id=$1`, [id])).rows[0];
+      const s = await inv.customerSummary(u.tid, id);
+      return { type: 'answer', tool: 'customer_balance', data: { customer: row.business_name, outstanding: money(s.outstanding), overdue: money(s.overdue), creditLimit: row.credit_limit ? money(row.credit_limit) : null } };
     }
   },
   order_status: {
     perms: ['order.read'], confirm: false, describe: '{"orderNo": string} — status of an order by its number',
     args: z.object({ orderNo: z.string().trim().min(1).max(40) }).strict(),
-    async run(c, u, a) {
-      const o = (await c.query(
-        `SELECT o.order_no, o.status, o.total::text, o.order_date::text, cu.business_name FROM orders o JOIN customers cu ON cu.id=o.customer_id
-          WHERE lower(o.order_no)=lower($1) AND (NOT $2 OR cu.assigned_user_id=$3)`, [a.orderNo, scoped(u), u.sub])).rows[0];
-      return o ? { type: 'answer', tool: 'order_status', data: { orderNo: o.order_no, customer: o.business_name, status: o.status, total: money(o.total), date: o.order_date } } : { type: 'message', message: 'No such order' };
+    async run(c, u, a, _text, inv) {
+      const o = await orderByNo(c, inv, u, a.orderNo);
+      return o ? { type: 'answer', tool: 'order_status', data: { orderNo: o.order_no, customer: o.business_name, status: o.status, total: money(o.total), date: o.created_at.slice(0, 10) } } : { type: 'message', message: 'No such order' };
     }
   },
   overdue_invoices: {
     perms: ['invoice.read'], confirm: false, describe: '{"limit": number (optional, max 20)} — most overdue unpaid invoices',
     args: z.object({ limit: z.coerce.number().int().min(1).max(20).default(10) }).strict(),
-    async run(c, u, a) {
-      const rows = (await c.query(
-        `SELECT i.invoice_no, cu.business_name, i.due_date::text, (i.total-i.amount_paid)::text AS due
-           FROM invoices i JOIN customers cu ON cu.id=i.customer_id
-          WHERE i.type='invoice' AND i.status IN ('issued','partially_paid') AND (NOT $2 OR cu.assigned_user_id=$3)
-            AND i.due_date < (now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id=i.tenant_id))::date
-          ORDER BY i.due_date LIMIT $1`, [a.limit, scoped(u), u.sub])).rows;
-      return { type: 'answer', tool: 'overdue_invoices', data: rows.map((r) => ({ invoiceNo: r.invoice_no, customer: r.business_name, dueDate: r.due_date, amountDue: money(r.due) })) };
+    async run(c, u, a, _text, inv) {
+      // most overdue first; a person without customer.all sees only their customers' invoices
+      const all = await inv.listInvoices(u.tid, { status: 'overdue', limit: 100 });
+      const names = await visibleCustomers(c, u, [...new Set(all.map((i) => i.customer_id))]);
+      const rows = all.filter((i) => names.has(i.customer_id)).sort((x, y) => String(x.due_date).localeCompare(String(y.due_date))).slice(0, a.limit);
+      return { type: 'answer', tool: 'overdue_invoices', data: rows.map((r) => ({ invoiceNo: r.invoice_no, customer: names.get(r.customer_id), dueDate: String(r.due_date).slice(0, 10), amountDue: money(r.due) })) };
     }
   },
   draft_order: {
@@ -251,13 +257,13 @@ export const TOOLS: Record<string, Tool> = {
   cancel_order: {
     perms: ['order.cancel'], confirm: true, describe: '{"orderNo": string, "reason": string} — prepare an order cancellation for a human to confirm',
     args: z.object({ orderNo: z.string().trim().min(1).max(40), reason: z.string().trim().min(3).max(300) }).strict(),
-    async run(c, u, a, text) { return { type: 'proposal', proposal: await createCancelProposal(c, u, a.orderNo, a.reason, text) }; }
+    async run(c, u, a, text, inv) { return { type: 'proposal', proposal: await createCancelProposal(c, inv, u, a.orderNo, a.reason, text) }; }
   }
 };
 
 export const commandSchema = z.object({ text: z.string().trim().min(2).max(1000) }).strict();
 
-export async function runCommand(gateway: AiGateway, withT: <T>(fn: (c: PoolClient) => Promise<T>) => Promise<T>, u: User, text: string) {
+export async function runCommand(gateway: AiGateway, inv: AiInventory, withT: <T>(fn: (c: PoolClient) => Promise<T>) => Promise<T>, u: User, text: string) {
   const allowed = Object.entries(TOOLS).filter(([, t]) => t.perms.every((p) => hasPermission(u.perms, p)));
   if (!allowed.length) throw forbidden('Your role cannot use any assistant tools');
   const catalog = allowed.map(([n, t]) => `- ${n}: ${t.describe}${t.confirm ? ' [needs human confirmation]' : ''}`).join('\n');
@@ -273,5 +279,5 @@ export async function runCommand(gateway: AiGateway, withT: <T>(fn: (c: PoolClie
   if (!entry) throw forbidden('That action is not available to you'); // unknown tool OR a tool this user may not use
   const args = entry[1].args.safeParse(out.data.args ?? {});
   if (!args.success) throw new AppError(422, 'bad_tool_args', 'Could not work out the details of that request; please rephrase');
-  return withT((c) => entry[1].run(c, u, args.data, text));
+  return withT((c) => entry[1].run(c, u, args.data, text, inv));
 }

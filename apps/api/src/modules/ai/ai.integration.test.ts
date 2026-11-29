@@ -2,13 +2,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createPool, type Pool } from '@crm/db';
-import { loadConfig } from '@crm/shared';
+import type { Pool } from '@crm/db';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../../app.js';
+import { coreWithInventory, inventoryTestsEnabled, type CoreWithInventory } from '../../test-support/core-with-inventory.js';
 import { hashPassword } from '../identity/password.js';
 
-const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL;
+const enabled = inventoryTestsEnabled;
 const skip = enabled ? false : 'no database configured';
 const run = Date.now().toString(36);
 const PW = 'correct-horse-battery';
@@ -41,13 +40,13 @@ const fakeFetch = (async (input: string, init: RequestInit) => {
 
 let app: FastifyInstance;
 let admin: Pool;
+let h: CoreWithInventory;   // the summary's balances and orders come from the Inventory app
 before(async () => {
   if (!enabled) return;
-  const config = loadConfig();
-  admin = createPool(config.DATABASE_ADMIN_URL!, 4);
-  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, aiFetch: fakeFetch, aiSleep: async () => {} });
+  h = await coreWithInventory({ aiFetch: fakeFetch, aiSleep: async () => {} });
+  app = h.core; admin = h.admin;
 });
-after(async () => { if (app) await app.close(); if (admin) await admin.end(); });
+after(async () => { if (h) await h.close(); });
 
 type Auth = { accessToken: string; tenantId: string };
 const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, tok: string, payload?: unknown) =>

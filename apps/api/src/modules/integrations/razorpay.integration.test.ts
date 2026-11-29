@@ -2,15 +2,14 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
-import { createPool, type Pool } from '@crm/db';
-import { loadConfig } from '@crm/shared';
+import type { Pool } from '@crm/db';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../../app.js';
+import { coreWithInventory, inventoryTestsEnabled, type CoreWithInventory } from '../../test-support/core-with-inventory.js';
 import { hashPassword } from '../identity/password.js';
 import { GatewayApiError, razorpayAdapter, type RazorpayApi } from './razorpay.js';
 import { InvalidSignature } from './gateway.js';
 
-const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL;
+const enabled = inventoryTestsEnabled;
 const skip = enabled ? false : 'no database configured';
 const run = Date.now().toString(36);
 const PW = 'correct-horse-battery';
@@ -28,15 +27,15 @@ class FakeRazorpay implements RazorpayApi {
 const fakeApi = new FakeRazorpay();
 let app: FastifyInstance;
 let admin: Pool;
+let h: CoreWithInventory;   // invoices and payments live in the Inventory app
 
 before(async () => {
   if (!enabled) return;
-  const config = loadConfig();
-  admin = createPool(config.DATABASE_ADMIN_URL!, 4);
   // NOTE: no `gateways` override: the REAL razorpayAdapter is registered by default
-  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, razorpay: fakeApi });
+  h = await coreWithInventory({ razorpay: fakeApi });
+  app = h.core; admin = h.admin;
 });
-after(async () => { if (app) await app.close(); if (admin) await admin.end(); });
+after(async () => { if (h) await h.close(); });
 
 type Auth = { accessToken: string; tenantId: string };
 const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, tok: string, payload?: unknown) =>
@@ -56,13 +55,21 @@ async function userWithRole(tenantId: string, role: string, name: string) {
   const l = await app.inject({ method: 'POST', url: '/v1/auth/login', payload: { email, password: PW } });
   return { token: l.json().accessToken as string, userId: u.id as string };
 }
-async function invoiceSetup(name: string, withGateway = true) {
+/** legacy: the invoice is made by core's old billing routes (only the PDF tests, until those routes go in 13f) */
+async function invoiceSetup(name: string, withGateway = true, legacy = false) {
   const t = await newTenant(name);
   const prod = (await call('POST', '/v1/products', t.accessToken, { sku: `R-${randomUUID().slice(0, 6)}`, name: 'Widget', basePrice: 100, taxRate: 18, hsnSac: '1006' })).json();
-  await call('POST', '/v1/inventory/adjust', t.accessToken, { productId: prod.id, qty: 1000, type: 'opening', reason: 'opening stock' });
   const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: `Cust ${name}`, whatsappNumber: `+91${Math.floor(7e9 + Math.random() * 2e9)}`, email: 'secret.person@example.com', paymentTermsDays: 15 })).json();
-  const order = (await app.inject({ method: 'POST', url: '/v1/orders', payload: { customerId: cust.id, lines: [{ productId: prod.id, qty: 2 }] }, headers: { authorization: `Bearer ${t.accessToken}`, 'idempotency-key': randomUUID() } })).json();
-  const inv = (await call('POST', `/v1/orders/${order.id}/invoice`, t.accessToken, {})).json(); // 236.00
+  let inv: { id: string; invoice_no: string; total: string };
+  if (legacy) {
+    await call('POST', '/v1/inventory/adjust', t.accessToken, { productId: prod.id, qty: 1000, type: 'opening', reason: 'opening stock' });
+    const order = (await app.inject({ method: 'POST', url: '/v1/orders', payload: { customerId: cust.id, lines: [{ productId: prod.id, qty: 2 }] }, headers: { authorization: `Bearer ${t.accessToken}`, 'idempotency-key': randomUUID() } })).json();
+    inv = (await call('POST', `/v1/orders/${order.id}/invoice`, t.accessToken, {})).json(); // 236.00
+  } else {
+    const order = (await h.invCall('POST', '/orders', t.tenantId, { customerId: cust.id, lines: [{ productId: prod.id, qty: 2 }] })).json();
+    inv = (await h.invCall('POST', `/orders/${order.id}/invoice`, t.tenantId, {})).json(); // 236.00
+    assert.ok(inv.id, JSON.stringify(inv));
+  }
   const webhookSecret = `whsec_${randomUUID()}`;
   let conn: { id: string } | undefined;
   if (withGateway) {
@@ -86,7 +93,9 @@ const paidEvent = (invoiceId: string, o: { event?: string; payId?: string; amoun
     payment_link: { entity: { id: o.linkId ?? 'plink_x', amount: 23600, currency: 'INR', notes: { invoice_id: invoiceId } } }
   }
 });
-const invoiceOf = async (t: Auth, id: string) => (await call('GET', `/v1/invoices/${id}`, t.accessToken)).json();
+const invoiceOf = async (t: Auth, id: string) => (await h.invCall('GET', `/invoices/${id}`, t.tenantId)).json();
+const paymentsOf = async (t: Auth) => (await h.invCall('GET', '/payments', t.tenantId)).json().data as unknown[];
+const outstandingOf = async (t: Auth, customerId: string) => (await h.invCall('GET', `/customers/${customerId}/outstanding`, t.tenantId)).json().outstanding as string;
 
 // ------------------------------------------------------------------ adapter (pure)
 test('razorpay adapter: signature, event id, amounts, notes shapes, unsupported events', { skip }, () => {
@@ -148,7 +157,7 @@ test('PAYMENT LINK: created at the tenant\'s own gateway with its own keys, no c
   assert.deepEqual([inv.status, inv.amount_paid], ['issued', '0.00']);
   const list = (await call('GET', `/v1/invoices/${s.inv.id}/payment-requests`, s.t.accessToken)).json().data;
   assert.equal(list.length, 1);
-  assert.equal((await call('GET', '/v1/payments', s.t.accessToken)).json().data.length, 0);
+  assert.equal((await paymentsOf(s.t)).length, 0);
 });
 
 test('PAYMENT LINK rules: balance limits, partial opt-in, gateway required, failures recorded, permissions and isolation', { skip }, async () => {
@@ -180,7 +189,7 @@ test('PAYMENT LINK rules: balance limits, partial opt-in, gateway required, fail
   const r = await call('POST', `/v1/invoices/${nogw.inv.id}/payment-link`, nogw.t.accessToken, {});
   assert.deepEqual([r.statusCode, r.json().error.code], [422, 'no_payment_gateway']);
 
-  await call('POST', '/v1/payments/manual', s.t.accessToken, { customerId: s.cust.id, invoiceId: s.inv.id, amount: 236, method: 'cash' });
+  await h.invCall('POST', '/payments', s.t.tenantId, { customerId: s.cust.id, invoiceId: s.inv.id, amount: 236, method: 'cash' });
   assert.equal((await link({})).statusCode, 409);                                        // settled invoices can't get a link
 });
 
@@ -200,7 +209,7 @@ test('RAZORPAY WEBHOOK: paid link settles the invoice (paise→rupees), request 
   const inv = await invoiceOf(s.t, s.inv.id);
   assert.deepEqual([inv.status, inv.amount_paid], ['paid', '236.00']);
   assert.equal((await call('GET', `/v1/invoices/${s.inv.id}/payment-requests`, s.t.accessToken)).json().data[0].status, 'paid');
-  assert.equal((await call('GET', `/v1/customers/${s.cust.id}/outstanding`, s.t.accessToken)).json().outstanding, '0.00');
+  assert.equal((await outstandingOf(s.t, s.cust.id)), '0.00');
 });
 
 test('RAZORPAY WEBHOOK: partial payments accumulate; duplicates (same event id, or same payment id) never double-allocate', { skip }, async () => {
@@ -222,8 +231,8 @@ test('RAZORPAY WEBHOOK: partial payments accumulate; duplicates (same event id, 
   assert.equal(rest.json().results[0].result, 'captured');
   inv = await invoiceOf(s.t, s.inv.id);
   assert.deepEqual([inv.status, inv.amount_paid], ['paid', '236.00']);
-  assert.equal((await call('GET', '/v1/payments', s.t.accessToken)).json().data.length, 2);
-  assert.equal((await call('GET', `/v1/customers/${s.cust.id}/outstanding`, s.t.accessToken)).json().outstanding, '0.00');
+  assert.equal((await paymentsOf(s.t)).length, 2);
+  assert.equal((await outstandingOf(s.t, s.cust.id)), '0.00');
 });
 
 test('RAZORPAY WEBHOOK: expired/cancelled links, failed payments, unrelated events, bad headers', { skip }, async () => {
@@ -263,7 +272,7 @@ const pdfStr = (b: Buffer) => b.toString('latin1');
 const pages = (b: Buffer) => (pdfStr(b).match(/\/Type \/Page(?!s)/g) ?? []).length;
 
 test('PDF: valid document from the invoice snapshot, cached in file storage, stable across re-requests', { skip }, async () => {
-  const s = await invoiceSetup('pdf1', false);
+  const s = await invoiceSetup('pdf1', false, true);
   const r = await call('GET', `/v1/invoices/${s.inv.id}/pdf`, s.t.accessToken);
   assert.equal(r.statusCode, 200);
   assert.equal(r.headers['content-type'], 'application/pdf');
@@ -289,7 +298,7 @@ test('PDF: valid document from the invoice snapshot, cached in file storage, sta
 });
 
 test('PDF: parallel first requests are safe; void invoices render fresh (VOID mark) and are not cached; many lines paginate', { skip }, async () => {
-  const s = await invoiceSetup('pdf2', false);
+  const s = await invoiceSetup('pdf2', false, true);
   const rs = await Promise.all([1, 2, 3].map(() => call('GET', `/v1/invoices/${s.inv.id}/pdf`, s.t.accessToken)));
   assert.ok(rs.every((r) => r.statusCode === 200));
   assert.ok(rs.every((r) => r.rawPayload.equals(rs[0]!.rawPayload)));
@@ -317,7 +326,7 @@ test('PDF: parallel first requests are safe; void invoices render fresh (VOID ma
 });
 
 test('PDF access: scoped like invoices; other tenants and roles without invoice.read are refused', { skip }, async () => {
-  const s = await invoiceSetup('pdf4', false);
+  const s = await invoiceSetup('pdf4', false, true);
   const other = await newTenant('pdf4b');
   const sp = await userWithRole(s.t.tenantId, 'salesperson', 'sp-pdf4');
   const mgr = await userWithRole(s.t.tenantId, 'sales_manager', 'mgr-pdf4');

@@ -90,6 +90,16 @@ The dependency graph is enforced at purchase and cancellation (section 7).
     - `GET /invoices` now includes the buyer's name (from the invoice snapshot) and the balance.
     - The shell's bridge gained `crm.open(path)`: the shell downloads one of the app's files (GET, with the login token) and opens it in a new tab (used for invoice PDFs).
     - Not here yet: the "Payment link" button (it belongs to the Payments app; comes with 13d/P16). The old core pages stay in use until 13e switches the menu.
+  - **13d, built 2026-11-29:** core's own modules use the Inventory app (`InventoryClient`, built once in `app.ts`).
+    - WhatsApp bot: "confirm" places the order with `create_order` (one order per WhatsApp message id); "status" uses `recent_orders`. A refused order is explained only for stock or validation problems; credit refusals stay generic.
+    - AI: the customer summary takes balances, recent orders and top products from `customer_summary`; the command centre's balance, order status and overdue invoices tools use `customer_summary`, `recent_orders` and `list_invoices`. Record-level access is still checked in core against core's customers.
+    - AI drafts: a confirmed draft becomes `create_order` with source `crm_sales`, the person in `uid` and the proposal id as the external ref, so a retried confirm never makes two orders; the approval limit still applies. A confirmed cancel uses `change_order_status`.
+    - Payment links: the amount due comes from `get_invoice`. The payment request stays in core; its invoice id is now a plain reference (migration 014, and 002 for customer databases, drop that foreign key).
+    - Razorpay webhook: the invoice is looked up with `get_invoice` for the connection's workspace only, and the payment is recorded with `record_payment` (provider `conn:<connection id>`, so the same payment is never counted twice). Failed attempts are noted on the payment request only.
+    - Workspace counts: orders and invoices come from `counts` (zero when the workspace does not have Inventory or it does not answer).
+    - `product.created` from core (payload `entityId`) creates the product's stock row in the app.
+    - Tests: `test-support/core-with-inventory.ts` runs core together with the real Inventory app. The WhatsApp, AI, assistant and Razorpay suites now go through it. The invoice PDF tests still use core's old billing routes until those are removed in 13f.
+    - Live: nothing changes until 13e/13f (the Inventory container is not deployed yet).
 - **For apps that need customer data often** (Inventory, WhatsApp): keep a small local copy updated from `customer.*` events, and store the customer id plus a snapshot of what the business rule needs (no foreign key across apps).
 
 ## 3. App manifest

@@ -6,7 +6,7 @@ import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
 import { DEFAULT_LIMITS, type AiGateway } from './gateway.js';
 import { AiError } from './types.js';
-import { commandSchema, confirmBody, confirmProposal, createOrderProposal, extractItems, getProposal, listProposals, matchItems, rejectProposal, runCommand } from './assistant.js';
+import { commandSchema, confirmBody, confirmProposal, createOrderProposal, extractItems, getProposal, listProposals, matchItems, rejectProposal, runCommand, type AiInventory } from './assistant.js';
 
 const uuid = z.string().uuid();
 
@@ -17,7 +17,7 @@ export function aiHttpError(e: unknown): never {
   throw new AppError(map[e.code] ?? 502, `ai_${e.code}`, e.message);
 }
 
-export async function aiRoutes(app: FastifyInstance, d: { pool: Pool; data: DataPool; gateway: AiGateway }): Promise<void> {
+export async function aiRoutes(app: FastifyInstance, d: { pool: Pool; data: DataPool; gateway: AiGateway; inventory: Pick<AiInventory, 'customerSummary'> }): Promise<void> {
   // ------------------------------------------------------------------ connection management
   app.post('/v1/ai/connections/:id/test', { preHandler: requirePerm('integration.manage') }, async (req) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
@@ -82,22 +82,21 @@ export async function aiRoutes(app: FastifyInstance, d: { pool: Pool; data: Data
 
   app.post('/v1/customers/:id/ai/summary', { preHandler: requirePerm('ai.use') }, async (req) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
-    const data = await withTenant(d.data, req.user.tid, async (c) => { // business data: the customer's database
+    const cu = await withTenant(d.data, req.user.tid, async (c) => { // the customer: core's database
       const scoped = !hasPermission(req.user.perms, 'customer.all');
-      const cu = (await c.query(
-        `SELECT cu.id, cu.code, cu.business_name, g.name AS group_name, cu.credit_limit::text, cu.payment_terms_days,
-                (cu.opening_balance + COALESCE((SELECT SUM(debit-credit) FROM ledger_entries l WHERE l.customer_id=cu.id),0))::text AS outstanding,
-                COALESCE((SELECT SUM(i.total-i.amount_paid) FROM invoices i WHERE i.customer_id=cu.id AND i.type='invoice' AND i.status IN ('issued','partially_paid')
-                           AND i.due_date < (now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id=cu.tenant_id))::date),0)::text AS overdue
+      const row = (await c.query(
+        `SELECT cu.id, cu.code, cu.business_name, g.name AS group_name, cu.credit_limit::text, cu.payment_terms_days
            FROM customers cu LEFT JOIN customer_groups g ON g.id=cu.group_id
           WHERE cu.id=$1 AND cu.deleted_at IS NULL AND (NOT $2 OR cu.assigned_user_id=$3)`, [id, scoped, req.user.sub])).rows[0];
-      if (!cu) throw notFound('Customer not found');
-      const orders = (await c.query(`SELECT order_no, order_date::text, status, total::text FROM orders WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 10`, [id])).rows;
-      const top = (await c.query(
-        `SELECT l.name_snapshot AS product, SUM(l.qty)::text AS qty FROM order_lines l JOIN orders o ON o.id=l.order_id
-          WHERE o.customer_id=$1 AND o.status<>'cancelled' AND o.created_at > now() - interval '90 days' GROUP BY 1 ORDER BY SUM(l.qty) DESC LIMIT 5`, [id])).rows;
-      return { customer: { code: cu.code, name: cu.business_name, group: cu.group_name, creditLimit: cu.credit_limit, paymentTermsDays: cu.payment_terms_days, outstanding: cu.outstanding, overdue: cu.overdue }, recentOrders: orders, topProducts90d: top };
+      if (!row) throw notFound('Customer not found');
+      return row;
     });
+    // balances, recent orders and top products: the Inventory app (no call when access was refused above)
+    const s = await d.inventory.customerSummary(req.user.tid, id);
+    const recentOrders = (s.recentOrders as { order_no: string; status: string; total: string; created_at: string }[])
+      .map((o) => ({ order_no: o.order_no, order_date: String(o.created_at).slice(0, 10), status: o.status, total: o.total }));
+    const data = { customer: { code: cu.code, name: cu.business_name, group: cu.group_name, creditLimit: cu.credit_limit, paymentTermsDays: cu.payment_terms_days, outstanding: s.outstanding, overdue: s.overdue },
+      recentOrders, topProducts90d: s.topProducts90d };
 
     try {
       const r = await d.gateway.complete({ tenantId: req.user.tid, userId: req.user.sub, feature: 'customer_summary' }, {
@@ -116,7 +115,7 @@ export async function aiRoutes(app: FastifyInstance, d: { pool: Pool; data: Data
 void badRequest;
 
 /** AI order drafting, proposals (human confirm) and the command centre. */
-export async function assistantRoutes(app: FastifyInstance, d: { pool: DataPool; gateway: AiGateway }): Promise<void> {
+export async function assistantRoutes(app: FastifyInstance, d: { pool: DataPool; gateway: AiGateway; inventory: AiInventory }): Promise<void> {
   const u = (req: { user: { tid: string; sub: string; perms: string[] } }) => req.user;
   const idParam = z.object({ id: uuid });
 
@@ -140,7 +139,7 @@ export async function assistantRoutes(app: FastifyInstance, d: { pool: DataPool;
     const user = u(req);
     const b = commandSchema.parse(req.body);
     try {
-      return await runCommand(d.gateway, (fn) => withTenant(d.pool, user.tid, fn), user, b.text);
+      return await runCommand(d.gateway, d.inventory, (fn) => withTenant(d.pool, user.tid, fn), user, b.text);
     } catch (e) {
       return aiHttpError(e);
     }
@@ -153,7 +152,7 @@ export async function assistantRoutes(app: FastifyInstance, d: { pool: DataPool;
   app.get('/v1/ai/proposals/:id', { preHandler: requirePerm('ai.use') }, async (req) =>
     withTenant(d.pool, req.user.tid, async (c) => { const p = await getProposal(c, u(req), idParam.parse(req.params).id); return { id: p.id, kind: p.kind, status: p.status, payload: p.payload, result: p.result, expiresAt: p.expires_at }; }));
   app.post('/v1/ai/proposals/:id/confirm', { preHandler: requirePerm('ai.use') }, async (req) =>
-    withTenant(d.pool, req.user.tid, (c) => confirmProposal(c, u(req), idParam.parse(req.params).id, confirmBody.parse(req.body ?? {}))));
+    withTenant(d.pool, req.user.tid, (c) => confirmProposal(c, d.inventory, u(req), idParam.parse(req.params).id, confirmBody.parse(req.body ?? {}))));
   app.post('/v1/ai/proposals/:id/reject', { preHandler: requirePerm('ai.use') }, async (req) =>
     withTenant(d.pool, req.user.tid, (c) => rejectProposal(c, u(req), idParam.parse(req.params).id)));
 }

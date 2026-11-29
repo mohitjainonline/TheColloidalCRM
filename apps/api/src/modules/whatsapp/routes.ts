@@ -8,10 +8,11 @@ import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
 import { parseMetaWebhook, verifyMetaSignature, type WhatsAppSender } from './meta.js';
 import { applyStatus, ingestInbound } from './service.js';
+import type { Inventory } from '../apps-clients/inventory.js';
 import { flushQueued } from './outbound.js';
 
 export interface WhatsappDeps {
-  pool: Pool; data: DataPool; adminPool: Pool; vault: SecretVault; gate?: EntitlementGate;
+  pool: Pool; data: DataPool; adminPool: Pool; vault: SecretVault; gate?: EntitlementGate; inventory: Pick<Inventory, 'createOrder' | 'recentOrders'>;
   sender?: WhatsAppSender;
   appSecret?: string;        // META_APP_SECRET (signature check)
   verifyToken?: string;      // META_WEBHOOK_VERIFY_TOKEN (subscription handshake)
@@ -47,11 +48,11 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
       const tenants = new Set<string>();
       const results: string[] = [];
       for (const m of messages) {
-        const r = await ingestInbound({ pool: d.data, adminPool: d.adminPool, gate: d.gate }, m);
+        const r = await ingestInbound({ pool: d.data, adminPool: d.adminPool, gate: d.gate, inventory: d.inventory }, m);
         results.push(r.result);
         if (r.tenantId) tenants.add(r.tenantId);
       }
-      for (const s of statuses) await applyStatus({ pool: d.data, adminPool: d.adminPool, gate: d.gate }, s);
+      for (const s of statuses) await applyStatus({ pool: d.data, adminPool: d.adminPool, gate: d.gate, inventory: d.inventory }, s);
 
       // fast path: send queued replies now; failures are retried by the worker, never surfaced to Meta
       if (tenants.size) await flushQueued({ adminPool: d.adminPool, pool: d.data, vault: d.vault, sender: d.sender, gate: d.gate }, { tenantIds: [...tenants] }).catch((e) => req.log.error(e));

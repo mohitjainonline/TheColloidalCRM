@@ -2,20 +2,21 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
-import { createPool, type Pool } from '@crm/db';
-import { loadConfig } from '@crm/shared';
+import type { Pool } from '@crm/db';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../../app.js';
+import { coreWithInventory, inventoryTestsEnabled, type CoreWithInventory } from '../../test-support/core-with-inventory.js';
 import { hashPassword } from '../identity/password.js';
 import { InvalidSignature, type GatewayRegistry } from '../integrations/gateway.js';
 
-const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL;
+const enabled = inventoryTestsEnabled;
 const skip = enabled ? false : 'no database configured';
 const run = Date.now().toString(36);
 const PW = 'correct-horse-battery';
 const SELLER_GSTIN = '27ABCDE1234F1Z5';
 let app: FastifyInstance;
 let admin: Pool;
+/** The payment webhook records into the Inventory app (13d); the other tests here cover core's old billing routes until 13f. */
+let h: CoreWithInventory;
 
 /** Test-only adapter: HMAC-SHA256(rawBody, webhookSecret) in x-test-signature. Real providers get their own adapter later. */
 const testGateway: GatewayRegistry = {
@@ -31,11 +32,10 @@ const testGateway: GatewayRegistry = {
 
 before(async () => {
   if (!enabled) return;
-  const config = loadConfig();
-  admin = createPool(config.DATABASE_ADMIN_URL!, 4);
-  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, gateways: testGateway });
+  h = await coreWithInventory({ gateways: testGateway });
+  app = h.core; admin = h.admin;
 });
-after(async () => { if (app) await app.close(); if (admin) await admin.end(); });
+after(async () => { if (h) await h.close(); });
 
 type Auth = { accessToken: string; tenantId: string };
 const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, tok: string, payload?: unknown, headers: Record<string, string> = {}) =>
@@ -68,6 +68,7 @@ const mkOrder = async (t: Auth, prod: { id: string }, cust: { id: string }, qty 
 };
 const invoiceOf = async (t: Auth, orderId: string, body: object = {}) => call('POST', `/v1/orders/${orderId}/invoice`, t.accessToken, body);
 const outstanding = async (t: Auth, custId: string) => (await call('GET', `/v1/customers/${custId}/outstanding`, t.accessToken)).json();
+const invOutstanding = async (t: Auth, custId: string) => (await h.invCall('GET', `/customers/${custId}/outstanding`, t.tenantId)).json();
 const pay = (who: { accessToken?: string; token?: string }, body: object) => call('POST', '/v1/payments/manual', (who.accessToken ?? who.token)!, body);
 
 test('GST invoice, intra-state: CGST+SGST from line snapshots, ledger debit, due date from terms', { skip }, async () => {
@@ -278,7 +279,9 @@ test('CONNECTIONS: secrets are encrypted at rest, never returned, isolated per t
 async function gatewaySetup(name: string) {
   const t = await newTenant(name);
   const { prod, cust } = await seed(t);
-  const inv = (await invoiceOf(t, (await mkOrder(t, prod, cust)).id)).json(); // 236.00
+  const order = (await h.invCall('POST', '/orders', t.tenantId, { customerId: cust.id, lines: [{ productId: prod.id, qty: 2 }] })).json();
+  const inv = (await h.invCall('POST', `/orders/${order.id}/invoice`, t.tenantId, {})).json(); // 236.00
+  assert.ok(inv.id, JSON.stringify(inv));
   const webhookSecret = `whsec_${randomUUID()}`;
   const conn = (await call('POST', '/v1/connections', t.accessToken, { kind: 'payment', provider: 'razorpay', secrets: { webhookSecret } })).json();
   const send = (body: object, opts: { secret?: string; connId?: string } = {}) => {
@@ -298,16 +301,16 @@ test('WEBHOOK: verified capture pays the invoice; bad/missing signature changes 
   assert.equal(bad.statusCode, 401);
   const unsigned = await app.inject({ method: 'POST', url: `/webhooks/payments/${g.conn.id}`, payload: JSON.stringify(g.ev()), headers: { 'content-type': 'application/json' } });
   assert.equal(unsigned.statusCode, 401);
-  assert.equal((await call('GET', `/v1/invoices/${g.inv.id}`, g.t.accessToken)).json().status, 'issued'); // still unpaid
+  assert.equal((await h.invCall('GET', `/invoices/${g.inv.id}`, g.t.tenantId)).json().status, 'issued'); // still unpaid
 
   const e = g.ev();
   const ok = await g.send(e);
   assert.equal(ok.statusCode, 200, ok.body);
   assert.equal(ok.json().results[0].result, 'captured');
-  const i = (await call('GET', `/v1/invoices/${g.inv.id}`, g.t.accessToken)).json();
+  const i = (await h.invCall('GET', `/invoices/${g.inv.id}`, g.t.tenantId)).json();
   assert.deepEqual([i.status, i.amount_paid], ['paid', '236.00']);
-  assert.equal((await outstanding(g.t, g.cust.id)).outstanding, '0.00');
-  const p = (await call('GET', '/v1/payments', g.t.accessToken)).json().data[0];
+  assert.equal((await invOutstanding(g.t, g.cust.id)).outstanding, '0.00');
+  const p = (await h.invCall('GET', '/payments', g.t.tenantId)).json().data[0];
   assert.equal(p.method, 'gateway');
 
   // a tampered body (amount changed after signing) is rejected
@@ -325,20 +328,18 @@ test('WEBHOOK: duplicate delivery and a re-sent payment under a new event id nev
   assert.equal((await g.send({ ...e, id: `evt_${randomUUID()}` })).json().results[0].result, 'duplicate'); // new event id, same provider payment id
   const par = await Promise.all([1, 2, 3, 4, 5].map(() => g.send(e)));
   assert.ok(par.every((r) => r.statusCode === 200));
-  const i = (await call('GET', `/v1/invoices/${g.inv.id}`, g.t.accessToken)).json();
+  const i = (await h.invCall('GET', `/invoices/${g.inv.id}`, g.t.tenantId)).json();
   assert.deepEqual([i.status, i.amount_paid], ['partially_paid', '100.00']);
-  assert.equal((await call('GET', '/v1/payments', g.t.accessToken)).json().data.length, 1);
-  const alloc = await admin.query('SELECT count(*)::int AS n, sum(amount)::text AS s FROM payment_allocations WHERE invoice_id=$1', [g.inv.id]);
-  assert.deepEqual([alloc.rows[0].n, alloc.rows[0].s], [1, '100.00']);
-  assert.equal((await outstanding(g.t, g.cust.id)).outstanding, '136.00');
+  assert.equal((await h.invCall('GET', '/payments', g.t.tenantId)).json().data.length, 1);
+  assert.equal((await invOutstanding(g.t, g.cust.id)).outstanding, '136.00');
 });
 
 test('WEBHOOK: failed payments do not pay; overpayment is kept as credit; unknown/foreign invoices and currency mismatch are ignored', { skip }, async () => {
   const g = await gatewaySetup('w3');
   const failed = await g.send(g.ev({ type: 'failed' }));
   assert.equal(failed.json().results[0].result, 'failed_recorded');
-  assert.equal((await call('GET', `/v1/invoices/${g.inv.id}`, g.t.accessToken)).json().status, 'issued');
-  assert.equal((await outstanding(g.t, g.cust.id)).outstanding, '236.00');
+  assert.equal((await h.invCall('GET', `/invoices/${g.inv.id}`, g.t.tenantId)).json().status, 'issued');
+  assert.equal((await invOutstanding(g.t, g.cust.id)).outstanding, '236.00');
 
   assert.equal((await g.send(g.ev({ invoiceId: randomUUID() }))).json().results[0].result, 'ignored_unknown_invoice');
   assert.equal((await g.send(g.ev({ invoiceId: null }))).json().results[0].result, 'ignored_unknown_invoice');
@@ -347,13 +348,13 @@ test('WEBHOOK: failed payments do not pay; overpayment is kept as credit; unknow
   // another tenant's invoice id echoed through this connection must not be payable from here
   const other = await gatewaySetup('w3b');
   assert.equal((await g.send(g.ev({ invoiceId: other.inv.id }))).json().results[0].result, 'ignored_unknown_invoice');
-  assert.equal((await call('GET', `/v1/invoices/${other.inv.id}`, other.t.accessToken)).json().status, 'issued');
+  assert.equal((await h.invCall('GET', `/invoices/${other.inv.id}`, other.t.tenantId)).json().status, 'issued');
 
   const over = await g.send(g.ev({ amount: '300.00' }));
   assert.equal(over.json().results[0].result, 'captured');
-  const out = await outstanding(g.t, g.cust.id);
-  assert.deepEqual([out.outstanding, out.unallocatedCredit], ['-64.00', '64.00']);
-  assert.equal((await call('GET', `/v1/invoices/${g.inv.id}`, g.t.accessToken)).json().amount_paid, '236.00');
+  const out = await invOutstanding(g.t, g.cust.id);
+  assert.equal(out.outstanding, '-64.00');   // the extra 64.00 is kept as the customer's credit
+  assert.equal((await h.invCall('GET', `/invoices/${g.inv.id}`, g.t.tenantId)).json().amount_paid, '236.00');
 });
 
 test('WEBHOOK: disconnected, unknown and cross-wired connections are refused', { skip }, async () => {
@@ -364,7 +365,7 @@ test('WEBHOOK: disconnected, unknown and cross-wired connections are refused', {
   assert.equal((await a.send(a.ev(), { connId: randomUUID() })).statusCode, 404);
   assert.equal((await call('DELETE', `/v1/connections/${a.conn.id}`, a.t.accessToken)).statusCode, 204);
   assert.equal((await a.send(a.ev())).statusCode, 404); // disconnected: no new calls are processed
-  assert.equal((await call('GET', `/v1/invoices/${a.inv.id}`, a.t.accessToken)).json().status, 'issued');
+  assert.equal((await h.invCall('GET', `/invoices/${a.inv.id}`, a.t.tenantId)).json().status, 'issued');
 });
 
 test('concurrent payments on one invoice never over-allocate', { skip }, async () => {
