@@ -8,7 +8,7 @@ import { loadConfig } from '@crm/shared';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../app.js';
 import { hashPassword } from '../identity/password.js';
-import type { WhatsAppSender } from '../whatsapp/meta.js';
+import { coreWithInventory, type CoreWithInventory } from '../../test-support/core-with-inventory.js';
 
 const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL;
 const skip = enabled ? false : 'no database configured';
@@ -17,15 +17,15 @@ const PW = 'correct-horse-battery';
 
 let app: FastifyInstance; let admin: Pool;
 const sent: string[] = [];
-const sender: WhatsAppSender = { async sendText(a) { sent.push(a.body); return { messageId: `wamid.P${sent.length}${run}` }; } };
+const sender = { async sendText(a: { body: string }) { sent.push(a.body); return { messageId: `wamid.P${sent.length}${run}` }; } };
+let h: CoreWithInventory;   // the real apps next to core (WhatsApp inbound goes through its app)
 before(async () => {
   if (!enabled) return;
   // the REAL product default: DEFAULT_APPS is empty (the test script sets it to 'all' for the other suites)
-  const config = { ...loadConfig(), DEFAULT_APPS: '', DEV_APPS: '' };
-  admin = createPool(config.DATABASE_ADMIN_URL!, 4);
-  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, whatsappSender: sender, aiFetch: (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch });
+  h = await coreWithInventory({ config: { DEFAULT_APPS: '', DEV_APPS: '' }, whatsapp: { sender }, aiFetch: (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch });
+  app = h.core; admin = h.admin;
 });
-after(async () => { if (app) await app.close(); if (admin) await admin.end(); });
+after(async () => { if (h) await h.close(); });
 
 type Auth = { accessToken: string; tenantId: string };
 type AppRow = { slug: string; installed: boolean; status: string | null; access: string | null; missingDependencies: string[]; trialEndsAt: string | null; needsSetup: boolean; connected: number };
@@ -61,7 +61,7 @@ test('NEW WORKSPACE IS EMPTY: no apps at all, and every app route (Customers inc
   const refused: [string, string, unknown?][] = [
     ['GET', '/v1/customers'], ['POST', '/v1/customers', { businessName: 'X' }], ['GET', '/v1/customer-groups'], ['GET', '/v1/products'], ['GET', '/v1/price-lists'],
     ['GET', `/v1/customers/${id}/price`], ['GET', '/v1/ai/status'],
-    ['POST', `/v1/customers/${id}/ai/summary`, {}], ['GET', '/v1/conversations'], ['GET', '/v1/whatsapp/accounts'], ['GET', '/v1/webhooks/endpoints'],
+    ['POST', `/v1/customers/${id}/ai/summary`, {}], ['GET', '/v1/apps/whatsapp/conversations'], ['GET', '/v1/whatsapp/accounts'], ['GET', '/v1/webhooks/endpoints'],
     ['GET', '/v1/apps/payments/requests'], ['GET', '/v1/apps/inventory/orders']
   ];
   for (const [m, url, body] of refused) {
@@ -90,7 +90,7 @@ test('DEPENDENCIES: an app needs its dependencies first; they can come along in 
   const days = (Date.parse(rows[0]!.trialEndsAt!) - Date.now()) / 86_400_000;
   assert.ok(days > 13.9 && days <= 14, `trial ends in ${days} days`);
   assert.deepEqual(await mirror(t), ['customers', 'products', 'inventory']);
-  assert.equal((await call('GET', '/v1/apps/inventory/orders', t.accessToken)).statusCode, 503);   // its container is not running in this test: the gateway answers 503
+  assert.equal((await call('GET', '/v1/apps/inventory/orders', t.accessToken)).statusCode, 200);   // through the gateway to the real Inventory app
   assert.deepEqual((await subscribe(t, 'inventory')).json().added, []);   // already on: nothing changes
 
   const blocked = await cancel(t, 'customers');
@@ -154,7 +154,7 @@ test('WHATSAPP APP: connecting needs the app; turning it off stops inbound proce
   assert.equal(await hook('hello'), 'unknown_contact');
   await cancel(t, 'whatsapp');
   assert.equal(await hook('hello again'), 'ignored_app_off');
-  assert.equal((await admin.query(`SELECT count(*)::int n FROM messages WHERE tenant_id=$1 AND direction='in'`, [t.tenantId])).rows[0].n, 1);
+  assert.equal((await h.storeQuery<{ n: number }>(t.tenantId, `SELECT count(*)::int n FROM wa_messages WHERE direction='in'`))[0]!.n, 1);   // in the WhatsApp app's store
 });
 
 test('BUSINESS PROFILE: GSTIN is validated; progress is reported; only admins change it', { skip }, async () => {

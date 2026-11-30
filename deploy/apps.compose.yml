@@ -45,3 +45,12 @@ services:
     environment:
       <<: *app-env
       APP_PRIVATE_KEY: ${APP_KEY_PAYMENTS:-}
+
+  # WhatsApp Business: conversations, the ordering bot and sending (P17); core forwards Meta's webhook to it
+  app-whatsapp:
+    <<: *app
+    image: crm-app-whatsapp
+    environment:
+      <<: *app-env
+      APP_PRIVATE_KEY: ${APP_KEY_WHATSAPP:-}
+      META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v21.0}

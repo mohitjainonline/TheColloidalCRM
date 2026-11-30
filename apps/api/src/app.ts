@@ -14,7 +14,6 @@ import { pricingRoutes } from './modules/pricing/routes.js';
 import { goneRoutes } from './modules/gone/routes.js';
 import { connectionRoutes } from './modules/integrations/routes.js';
 import { whatsappRoutes } from './modules/whatsapp/routes.js';
-import { MetaGraphSender, type WhatsAppSender } from './modules/whatsapp/meta.js';
 import { AiGateway } from './modules/ai/gateway.js';
 import { aiRoutes, assistantRoutes } from './modules/ai/routes.js';
 import { webhookRoutes } from './modules/webhooks/routes.js';
@@ -61,7 +60,6 @@ export interface Deps {
   pool: Pool;            // crm_app pool (RLS enforced) – all tenant data
   adminPool: Pool;       // crm_admin pool – ONLY for identity/platform operations (login, signup)
   otpSender?: OtpSender;
-  whatsappSender?: WhatsAppSender; // default: Meta Graph API when META_APP_SECRET is configured
   aiFetch?: FetchLike;          // HTTP client for AI providers (tests inject a fake)
   aiSleep?: (ms: number) => Promise<void>;
   dataStoreHooks?: DataStoreHooks; // tests only
@@ -73,7 +71,7 @@ export interface Deps {
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, whatsappSender, aiFetch, aiSleep, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, aiFetch, aiSleep, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -168,11 +166,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, whatsappSen
   const aiGateway = new AiGateway({ pool, vault, fetchImpl: aiFetch, sleep: aiSleep });
   await aiRoutes(app, { pool, data: router, gateway: aiGateway, inventory });
   await assistantRoutes(app, { pool: router, gateway: aiGateway, inventory });
-  await whatsappRoutes(app, {
-    pool, data: router, adminPool, vault,
-    sender: whatsappSender ?? (config.META_APP_SECRET ? new MetaGraphSender(config.META_GRAPH_VERSION) : undefined),
-    appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN, gate, inventory
-  });
+  // WhatsApp: core keeps Meta's one webhook address and the number registry; the rest is the WhatsApp app's (P17)
+  await whatsappRoutes(app, { pool, adminPool, vault, gate, signingKey, ...appTarget, appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN });
   // payment gateways' webhook: the public address stays here, the work is done by the Online payments app (P16)
   await paymentWebhookRoutes(app, { adminPool, gate, signingKey, ...appTarget });
 

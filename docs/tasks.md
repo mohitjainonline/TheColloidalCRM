@@ -54,7 +54,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
   - ✅ **13e (done 2026-11-29)** App Store: orders+invoices ko inventory me milana, subscriptions migrate, dependencies (WhatsApp/Payments → Inventory).
   - ✅ **13f (done and live 2026-11-29)** deploy (container + keys), purane core routes 410, purana demo data abhi core tables me rakha hai (kahin dikhta nahi; kehne par delete).
 - ✅ **P16: Online Payments (built and live 2026-11-29)** (Razorpay connect, payment links, webhook) + setup guide (`docs/guides/online-payments.md`)
-- **P17: WhatsApp Business** (Meta webhook, bot, chats) + setup guide
+- ✅ **P17: WhatsApp Business (built 2026-11-30)** (Meta webhook, bot, chats) + setup guide (`docs/guides/whatsapp.md`)
 - **P18: AI Assistant** (BYOAI gateway, proposals) + key setup guide
 - **P19: Webhooks / Connect other tools** + Zapier/Make/n8n guide
 - **P20: Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores aur master data (Customers, Products + pricing) bache.

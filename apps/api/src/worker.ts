@@ -1,8 +1,7 @@
 import PgBoss from 'pg-boss';
 import { createPool, withTenant, withTx } from '@crm/db';
 import { SecretVault, loadConfig } from '@crm/shared';
-import { flushQueued } from './modules/whatsapp/outbound.js';
-import { MetaGraphSender } from './modules/whatsapp/meta.js';
+import { pokeWhatsAppFlush } from './modules/whatsapp/routes.js';
 import { deliverDue, enqueueEvent } from './modules/webhooks/delivery.js';
 import { DataRouter } from './modules/datastore/router.js';
 import { pollOutboxOnce } from './modules/events/outbox.js';
@@ -78,8 +77,10 @@ async function pollOutbox(): Promise<void> {
 void pollOutbox();
 
 // retry path for queued WhatsApp messages (the webhook already tries once right after commit)
-const sender = config.META_APP_SECRET ? new MetaGraphSender(config.META_GRAPH_VERSION) : undefined;
-const flushTimer = setInterval(() => { flushQueued({ adminPool, pool: router, vault, sender, gate }).catch((e) => console.error('whatsapp flush failed', (e as Error).message)); }, 5000);
+const whatsappKey = loadSigningKey(config.CORE_SIGNING_KEY);
+const whatsappTarget = { endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS };
+// WhatsApp retries: the WhatsApp app of each workspace with a connected number sends what is still queued (P17)
+const flushTimer = setInterval(() => { pokeWhatsAppFlush({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }).catch((e) => console.error('whatsapp flush failed', (e as Error).message)); }, 15000);
 
 let busBusy = false;
 const busTimer = setInterval(() => {

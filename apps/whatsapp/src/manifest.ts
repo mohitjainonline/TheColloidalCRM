@@ -1,0 +1,28 @@
+import { defineManifest } from '@crm/app-sdk';
+
+/** WhatsApp Business: customers order by chat with their own prices; the team answers from the Chats inbox. */
+export const manifest = defineManifest({
+  slug: 'whatsapp',
+  name: 'WhatsApp Business',
+  tagline: 'Take orders and chat on WhatsApp.',
+  icon: '💬',
+  version: '0.1.0',
+  priceMonthlyInr: 499,
+  trialDays: 14,
+  dependsOn: ['inventory'],
+  tablePrefix: 'wa_',
+  engines: ['postgres'],
+  // customers, products and prices are core's; the access token comes from core's vault; orders are the Inventory app's
+  permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'inventory:create_order', 'inventory:read'],
+  // core receives Meta's webhook (one address for the platform) and forwards each workspace's part; its worker asks for retries
+  provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }],
+  events: { emits: ['whatsapp.unknown_contact'], consumes: [] },
+  ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }] },
+  needsConnection: 'whatsapp',
+  guide: { setupSteps: [
+    'You need a WhatsApp Business number in Meta Business Manager (WhatsApp Manager).',
+    'In One: App Store → WhatsApp Business → Finish setup: paste the phone number id, the WhatsApp Business Account id and a permanent (system user) access token.',
+    'Save each customer\'s WhatsApp number on the customer (Customers). Only known numbers can order; others get a polite reply and your team is told.',
+    'Customers write "menu" to start. Replies from your team go out from the Chats page within the 24-hour window WhatsApp allows.'
+  ] }
+});

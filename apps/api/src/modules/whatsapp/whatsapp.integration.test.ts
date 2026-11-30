@@ -2,14 +2,14 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
-import { createPool, type Pool } from '@crm/db';
-import { loadConfig } from '@crm/shared';
+import type { Pool } from '@crm/db';
+import type { loadConfig } from '@crm/shared';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { coreWithInventory, type CoreWithInventory } from '../../test-support/core-with-inventory.js';
 import { hashPassword } from '../identity/password.js';
-import { PermanentSendError, TransientSendError, parseMetaWebhook, verifyMetaSignature, type WhatsAppSender } from './meta.js';
-import { flushQueued } from './outbound.js';
-import { SecretVault } from '@crm/shared';
+import { parseMetaWebhook, verifyMetaSignature } from './meta.js';
+import { pokeWhatsAppFlush } from './routes.js';
 
 const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL && !!process.env.DATABASE_OWNER_URL && !!process.env.META_APP_SECRET;
 const skip = enabled ? false : 'no database / META_APP_SECRET configured';
@@ -18,7 +18,9 @@ const PW = 'correct-horse-battery';
 const APP_SECRET = process.env.META_APP_SECRET ?? 'x';
 const VERIFY = process.env.META_WEBHOOK_VERIFY_TOKEN ?? 'x';
 
-class FakeSender implements WhatsAppSender {
+/** the WhatsApp app's own error classes, so it treats the failures as Meta's (apps/whatsapp/src/meta.ts) */
+let TransientSendError: new (m: string) => Error; let PermanentSendError: new (m: string) => Error;
+class FakeSender {
   sent: { to: string; body: string; token: string; phoneNumberId: string }[] = [];
   mode: 'ok' | 'transient' | 'permanent' = 'ok';
   async sendText(a: { accessToken: string; phoneNumberId: string; to: string; body: string }) {
@@ -36,7 +38,8 @@ let h: CoreWithInventory;   // orders and stock live in the Inventory app
 
 before(async () => {
   if (!enabled) return;
-  h = await coreWithInventory({ whatsappSender: sender });
+  ({ TransientSendError, PermanentSendError } = await import(fileURLToPath(new URL('../../../../whatsapp/dist/meta.js', import.meta.url))));
+  h = await coreWithInventory({ whatsapp: { sender } });
   app = h.core; admin = h.admin; config = h.config;
 });
 after(async () => { if (h) await h.close(); });
@@ -123,8 +126,7 @@ test('webhook handshake and signature: wrong token/signature are refused and sto
   const raw = JSON.stringify(body);
   assert.equal((await app.inject({ method: 'POST', url: '/webhooks/whatsapp', payload: raw, headers: { 'content-type': 'application/json' } })).statusCode, 401);
   assert.equal((await app.inject({ method: 'POST', url: '/webhooks/whatsapp', payload: raw.replace('hi', 'hacked'), headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(raw) } })).statusCode, 401);
-  const n = (await admin.query('SELECT count(*)::int AS n FROM conversations WHERE tenant_id=$1', [s.t.tenantId])).rows[0].n;
-  assert.equal(n, 0);
+  assert.equal((await h.storeQuery(s.t.tenantId, `SELECT 1 FROM pg_tables WHERE tablename='wa_conversations'`)).length ? (await h.storeQuery<{ n: number }>(s.t.tenantId, 'SELECT count(*)::int AS n FROM wa_conversations'))[0]!.n : 0, 0);
 });
 
 test('unknown business number is ignored (nothing created, nothing sent)', { skip }, async () => {
@@ -145,11 +147,11 @@ test('known customer: menu reply is sent with the tenant token to the right numb
   assert.deepEqual([sent.to, sent.phoneNumberId], [s.from, s.phoneNumberId]);
   assert.match(sent.token, /^EAAB-/);
 
-  const conv = (await admin.query('SELECT id, customer_id, window_expires_at > now() AS open FROM conversations WHERE tenant_id=$1', [s.t.tenantId])).rows;
-  assert.deepEqual([conv.length, conv[0].customer_id, conv[0].open], [1, s.cust.id, true]);
-  const msgs = (await admin.query('SELECT direction, status FROM messages WHERE conversation_id=$1 ORDER BY created_at, id', [conv[0].id])).rows;
+  const conv = await h.storeQuery<{ id: string; customer_id: string; open: boolean }>(s.t.tenantId, 'SELECT id, customer_id, window_expires_at > now() AS open FROM wa_conversations');
+  assert.deepEqual([conv.length, conv[0]!.customer_id, conv[0]!.open], [1, s.cust.id, true]);
+  const msgs = await h.storeQuery<{ direction: string; status: string }>(s.t.tenantId, 'SELECT direction, status FROM wa_messages WHERE conversation_id=$1 ORDER BY created_at, id', [conv[0]!.id]);
   assert.deepEqual(msgs.map((m) => [m.direction, m.status]), [['in', 'delivered'], ['out', 'sent']]);
-  const consent = (await admin.query(`SELECT status, source FROM consents WHERE customer_id=$1`, [s.cust.id])).rows;
+  const consent = await h.storeQuery(s.t.tenantId, `SELECT status, source FROM wa_consents WHERE customer_id=$1`, [s.cust.id]);
   assert.deepEqual(consent, [{ status: 'opted_in', source: 'inbound_message' }]);
 });
 
@@ -162,7 +164,7 @@ test('unknown sender: polite reply, NO customer created, team is notified via ou
   assert.ok(!replies[0]!.includes('100'));
   const custs = (await call('GET', '/v1/customers', s.t.accessToken)).json().data;
   assert.equal(custs.length, 1);
-  const ev = (await admin.query(`SELECT payload FROM outbox_events WHERE tenant_id=$1 AND event_type='whatsapp.unknown_contact'`, [s.t.tenantId])).rows;
+  const ev = await h.storeQuery(s.t.tenantId, `SELECT payload FROM wa_outbox WHERE event_type='whatsapp.unknown_contact'`);   // the app's outbox -> core's event bus
   assert.equal(ev.length, 1);
 });
 
@@ -230,7 +232,7 @@ test('IDEMPOTENCY: a re-delivered or parallel-duplicated "confirm" webhook can n
   assert.equal((await orders(s.t)).length, 1);
   assert.equal(await reserved(s.t, s.prod.id), '3.000');
   assert.deepEqual((await hook(body)).json().results, ['duplicate']);
-  const inbound = (await admin.query(`SELECT count(*)::int AS n FROM messages WHERE tenant_id=$1 AND provider_message_id=$2`, [s.t.tenantId, wamid])).rows[0].n;
+  const inbound = (await h.storeQuery<{ n: number }>(s.t.tenantId, `SELECT count(*)::int AS n FROM wa_messages WHERE provider_message_id=$1`, [wamid]))[0]!.n;
   assert.equal(inbound, 1);
 });
 
@@ -242,7 +244,7 @@ test('refused orders are explained, leave no trace, and do not break the convers
   assert.equal((await orders(s.t)).length, 0);
   assert.equal(await reserved(s.t, s.prod.id), '0.000');
   assert.equal((await s.say('cart')).replies[0]!.includes('500'), true); // cart kept so the customer can adjust
-  const logged = (await admin.query(`SELECT count(*)::int AS n FROM messages WHERE tenant_id=$1 AND direction='in'`, [s.t.tenantId])).rows[0].n;
+  const logged = (await h.storeQuery<{ n: number }>(s.t.tenantId, `SELECT count(*)::int AS n FROM wa_messages WHERE direction='in'`))[0]!.n;
   assert.equal(logged, 3);
 
   // credit block: generic message (no internal numbers), no order
@@ -287,14 +289,14 @@ test('STOP / START: no messages after opt-out until the customer opts back in', 
   assert.equal(silent.replies.length, 0);
 
   // a staff message to an opted-out customer is refused at send time
-  const conv = (await admin.query('SELECT id FROM conversations WHERE tenant_id=$1', [s.t.tenantId])).rows[0].id;
-  const staff = await call('POST', `/v1/conversations/${conv}/messages`, s.t.accessToken, { text: 'Offer for you!' });
+  const conv = (await h.storeQuery<{ id: string }>(s.t.tenantId, 'SELECT id FROM wa_conversations'))[0]!.id;
+  const staff = await call('POST', `/v1/apps/whatsapp/conversations/${conv}/messages`, s.t.accessToken, { text: 'Offer for you!' });
   assert.deepEqual([staff.json().status, staff.json().error], ['failed', 'customer_opted_out']);
 
   const start = await s.say('START');
   assert.deepEqual(start.res.results, ['opted_in']);
   assert.match((await s.say('hi')).replies[0]!, /Hello/);
-  const hist = (await admin.query(`SELECT status, source FROM consents WHERE customer_id=$1 ORDER BY recorded_at, id`, [s.cust.id])).rows;
+  const hist = await h.storeQuery<{ status: string }>(s.t.tenantId, `SELECT status, source FROM wa_consents WHERE customer_id=$1 ORDER BY recorded_at, id`, [s.cust.id]);
   assert.deepEqual(hist.map((h) => h.status), ['opted_in', 'opted_out', 'opted_in']);
 });
 
@@ -302,9 +304,9 @@ test('STOP / START: no messages after opt-out until the customer opts back in', 
 test('delivery statuses only move forward; failures are recorded', { skip }, async () => {
   const s = await setup('wa9');
   await s.say('hi');
-  const out = (await admin.query(`SELECT id, provider_message_id FROM messages WHERE tenant_id=$1 AND direction='out'`, [s.t.tenantId])).rows[0];
+  const out = (await h.storeQuery<{ id: string; provider_message_id: string }>(s.t.tenantId, `SELECT id, provider_message_id FROM wa_messages WHERE direction='out'`))[0]!;
   const status = (st: string) => hook({ object: 'whatsapp_business_account', entry: [{ changes: [{ value: { metadata: { phone_number_id: s.phoneNumberId }, statuses: [{ id: out.provider_message_id, status: st }] } }] }] });
-  const cur = async () => (await admin.query('SELECT status FROM messages WHERE id=$1', [out.id])).rows[0].status;
+  const cur = async () => (await h.storeQuery<{ status: string }>(s.t.tenantId, 'SELECT status FROM wa_messages WHERE id=$1', [out.id]))[0]!.status;
   assert.equal((await status('delivered')).statusCode, 200);
   assert.equal(await cur(), 'delivered');
   await status('read');
@@ -321,27 +323,28 @@ test('send failures: transient errors retry then succeed; permanent errors fail;
   try {
     const r = await s.say('hi');
     assert.equal(r.replies.length, 0);
-    let m = (await admin.query(`SELECT status, attempts FROM messages WHERE tenant_id=$1 AND direction='out'`, [s.t.tenantId])).rows[0];
+    const m = (await h.storeQuery<{ status: string; attempts: number }>(s.t.tenantId, `SELECT status, attempts FROM wa_messages WHERE direction='out'`))[0]!;
     assert.deepEqual([m.status, m.attempts], ['queued', 1]);
   } finally { sender.mode = 'ok'; }
-  const vault = new SecretVault(config.MASTER_KEY);
-  const tpool = createPool(config.DATABASE_URL, 2);
   const before = sender.sent.length;
-  assert.equal(await flushQueued({ adminPool: admin, pool: tpool, vault, sender }), 1); // the worker's retry
-  assert.equal(await flushQueued({ adminPool: admin, pool: tpool, vault, sender }), 0); // already sent: not again
-  assert.equal(sender.sent.length - before, 1);
+  assert.ok((await pokeWhatsAppFlush(h.opDeps)) >= 1);                                   // the worker's retry (other tests' workspaces may be in the run)
+  assert.equal(sender.sent.filter((x) => x.to === s.from).length >= 1, true);
+  const again = sender.sent.length;
+  await pokeWhatsAppFlush(h.opDeps);                                                      // already sent: not again
+  assert.equal(sender.sent.filter((x, n) => n >= again && x.to === s.from).length, 0);
+  assert.equal(sender.sent.filter((x, n) => n >= before && x.to === s.from).length, 1);
 
   sender.mode = 'permanent';
   try {
     await s.say('menu');
-    const m = (await admin.query(`SELECT status, error FROM messages WHERE tenant_id=$1 AND direction='out' ORDER BY created_at DESC LIMIT 1`, [s.t.tenantId])).rows[0];
+    const m = (await h.storeQuery<{ status: string; error: string }>(s.t.tenantId, `SELECT status, error FROM wa_messages WHERE direction='out' ORDER BY created_at DESC LIMIT 1`))[0]!;
     assert.deepEqual([m.status, m.error], ['failed', 'invalid recipient']);
   } finally { sender.mode = 'ok'; }
 
   // the 24h service window is enforced at send time: free text outside it is refused (templates are not built yet)
-  await admin.query(`UPDATE conversations SET window_expires_at = now() - interval '1 hour' WHERE tenant_id=$1`, [s.t.tenantId]);
-  const conv = (await admin.query('SELECT id FROM conversations WHERE tenant_id=$1', [s.t.tenantId])).rows[0].id;
-  assert.equal((await call('POST', `/v1/conversations/${conv}/messages`, s.t.accessToken, { text: 'late message' })).statusCode, 422);
+  await h.storeQuery(s.t.tenantId, `UPDATE wa_conversations SET window_expires_at = now() - interval '1 hour'`);
+  const conv = (await h.storeQuery<{ id: string }>(s.t.tenantId, 'SELECT id FROM wa_conversations'))[0]!.id;
+  assert.equal((await call('POST', `/v1/apps/whatsapp/conversations/${conv}/messages`, s.t.accessToken, { text: 'late message' })).statusCode, 422);
 });
 
 // ------------------------------------------------------------------ connect / disconnect / isolation
@@ -354,11 +357,11 @@ test('ISOLATION: numbers belong to one tenant; inbox and accounts are private; d
   assert.equal((await call('DELETE', `/v1/whatsapp/accounts/${(await call('GET', '/v1/whatsapp/accounts', a.t.accessToken)).json().data[0].id}`, b.accessToken)).statusCode, 404);
 
   await a.say('hi');
-  const convA = (await call('GET', '/v1/conversations', a.t.accessToken)).json().data;
+  const convA = (await call('GET', '/v1/apps/whatsapp/conversations', a.t.accessToken)).json().data;
   assert.equal(convA.length, 1);
-  assert.equal((await call('GET', '/v1/conversations', b.accessToken)).json().data.length, 0);
-  assert.equal((await call('GET', `/v1/conversations/${convA[0].id}/messages`, b.accessToken)).statusCode, 404);
-  assert.equal((await call('POST', `/v1/conversations/${convA[0].id}/messages`, b.accessToken, { text: 'hostile' })).statusCode, 404);
+  assert.equal((await call('GET', '/v1/apps/whatsapp/conversations', b.accessToken)).json().data.length, 0);
+  assert.equal((await call('GET', `/v1/apps/whatsapp/conversations/${convA[0].id}/messages`, b.accessToken)).statusCode, 404);
+  assert.equal((await call('POST', `/v1/apps/whatsapp/conversations/${convA[0].id}/messages`, b.accessToken, { text: 'hostile' })).statusCode, 404);
 
   // token never leaves the vault
   const listed = JSON.stringify((await call('GET', '/v1/whatsapp/accounts', a.t.accessToken)).json());
@@ -381,12 +384,21 @@ test('INBOX access: salesperson sees only own customers\' conversations; account
   const acc = await userWithRole(s.t.tenantId, 'accounts', 'acc12');
   await s.say('hi');
   await s.say('hi', { from: '91' + digits(10) }); // unknown contact conversation
-  assert.equal((await call('GET', '/v1/conversations', s.t.accessToken)).json().data.length, 2);
-  assert.equal((await call('GET', '/v1/conversations', sp.token)).json().data.length, 0); // none assigned to this salesperson
+  assert.equal((await call('GET', '/v1/apps/whatsapp/conversations', s.t.accessToken)).json().data.length, 2);
+  assert.equal((await call('GET', '/v1/apps/whatsapp/conversations', sp.token)).json().data.length, 0); // none assigned to this salesperson
   await call('PATCH', `/v1/customers/${s.cust.id}`, s.t.accessToken, { assignedUserId: sp.userId });
-  const mine = (await call('GET', '/v1/conversations', sp.token)).json().data;
+  const mine = (await call('GET', '/v1/apps/whatsapp/conversations', sp.token)).json().data;
   assert.deepEqual(mine.map((c: { customer_id: string }) => c.customer_id), [s.cust.id]);
-  assert.equal((await call('POST', `/v1/conversations/${mine[0].id}/messages`, sp.token, { text: 'Your order is ready' })).statusCode, 202);
+  assert.equal((await call('POST', `/v1/apps/whatsapp/conversations/${mine[0].id}/messages`, sp.token, { text: 'Your order is ready' })).statusCode, 202);
   assert.match(sender.sent.at(-1)!.body, /order is ready/);
-  assert.equal((await call('GET', '/v1/conversations', acc.token)).statusCode, 403);
+  assert.equal((await call('GET', '/v1/apps/whatsapp/conversations', acc.token)).statusCode, 403);
+});
+
+test('OLD ADDRESSES (P17): core\'s inbox routes answer 410 with the WhatsApp app address; Meta\'s webhook address is unchanged', { skip }, async () => {
+  const s = await setup('wa-gone');
+  const r = await call('GET', '/v1/conversations', s.t.accessToken);
+  assert.deepEqual([r.statusCode, r.json().error.code], [410, 'moved_to_whatsapp_app']);
+  assert.match(r.json().error.message, /\/v1\/apps\/whatsapp\/conversations/);
+  assert.equal((await call('POST', `/v1/conversations/${randomUUID()}/messages`, s.t.accessToken, { text: 'x' })).statusCode, 410);
+  assert.deepEqual((await s.say('hi')).res.results, ['handled']);                       // /webhooks/whatsapp still works
 });

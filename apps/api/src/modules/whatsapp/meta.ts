@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /**
- * Everything specific to Meta's WhatsApp Cloud API lives in this file (connector adapter).
+ * Meta's webhook as core receives it (signature + parsing). Sending is the WhatsApp app's (apps/whatsapp/src/meta.ts).
  * Written from Meta's documented webhook/Graph API contract; re-verify against the CURRENT Meta docs
  * (field names, API version, policies) before going live. Keep the rest of the app provider-neutral.
  */
@@ -49,36 +49,4 @@ export function parseMetaWebhook(body: unknown): { messages: InboundMessage[]; s
     }
   }
   return out;
-}
-
-// ---------------------------------------------------------------- outbound
-export class TransientSendError extends Error {}   // network / 429 / 5xx: retry later
-export class PermanentSendError extends Error {}   // 4xx: do not retry
-
-export interface WhatsAppSender {
-  sendText(a: { accessToken: string; phoneNumberId: string; to: string; body: string }): Promise<{ messageId: string }>;
-}
-
-export class MetaGraphSender implements WhatsAppSender {
-  constructor(private readonly version: string, private readonly fetchImpl: typeof fetch = fetch) {}
-
-  async sendText(a: { accessToken: string; phoneNumberId: string; to: string; body: string }): Promise<{ messageId: string }> {
-    let res: Response;
-    try {
-      res = await this.fetchImpl(`https://graph.facebook.com/${this.version}/${encodeURIComponent(a.phoneNumberId)}/messages`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${a.accessToken}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ messaging_product: 'whatsapp', to: a.to, type: 'text', text: { body: a.body, preview_url: false } }),
-        signal: AbortSignal.timeout(10_000)
-      });
-    } catch {
-      throw new TransientSendError('network error or timeout');
-    }
-    if (res.status === 429 || res.status >= 500) throw new TransientSendError(`provider status ${res.status}`);
-    const json = (await res.json().catch(() => ({}))) as { messages?: { id?: string }[]; error?: { message?: string; code?: number } };
-    if (!res.ok) throw new PermanentSendError(json.error?.message?.slice(0, 200) ?? `provider status ${res.status}`);
-    const id = json.messages?.[0]?.id;
-    if (!id) throw new PermanentSendError('provider returned no message id');
-    return { messageId: id };
-  }
 }

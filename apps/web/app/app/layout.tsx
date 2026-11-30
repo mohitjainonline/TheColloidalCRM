@@ -13,7 +13,6 @@ const SELL: Item[] = [
 ];
 // Orders, Invoices & payments and Stock come from the Inventory app's own menu (its container, shown in a frame)
 const APPS: Item[] = [
-  { href: '/app/chats', label: 'WhatsApp chats', icon: '💬', perm: 'comms.read', app: 'whatsapp' },
   { href: '/app/assistant', label: 'AI assistant', icon: '✨', perm: 'ai.use', app: 'ai' },
   { href: '/app/tools', label: 'Connected tools', icon: '🔌', perm: 'integration.manage', app: 'webhooks' }
 ];

@@ -9,7 +9,6 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../app.js';
 import { DataRouter } from './router.js';
 import { pollOutboxOnce, type OutboxEvent } from '../events/outbox.js';
-import type { WhatsAppSender } from '../whatsapp/meta.js';
 
 const enabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL && !!process.env.DATABASE_OWNER_URL;
 const skip = enabled ? false : 'no database configured';
@@ -19,8 +18,6 @@ const ROLE = `byodb_user_${run}`; const ROLE_PW = `byodb-secret-${run}-pw`;
 const hooks = { lookup: async () => ['127.0.0.1'], exemptHosts: ['db.test'], plaintextHosts: ['db.test'], rateLimit: 1000, descTtlMs: 0 };
 
 let app: FastifyInstance; let admin: Pool; let owner: Pool; let tpool: Pool; let port = 0; let ownerUrl = ''; let vault: SecretVault;
-const sentWa: { to: string; body: string }[] = [];
-const sender: WhatsAppSender = { async sendText(a) { sentWa.push({ to: a.to, body: a.body }); return { messageId: `wamid.OUT${sentWa.length}${run}` }; } };
 
 before(async () => {
   if (!enabled) return;
@@ -29,7 +26,7 @@ before(async () => {
   port = Number(new URL(config.DATABASE_URL).port); ownerUrl = config.DATABASE_OWNER_URL!;
   admin = createPool(config.DATABASE_ADMIN_URL!, 4); owner = createPool(ownerUrl, 2); tpool = createPool(config.DATABASE_URL, 4);
   await owner.query(`CREATE ROLE ${ROLE} LOGIN PASSWORD '${ROLE_PW}'`);
-  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, dataStoreHooks: hooks, whatsappSender: sender });
+  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, otpSender: { async send() {} }, dataStoreHooks: hooks });
 });
 after(async () => { if (app) await app.close(); if (owner) { await owner.query(`DROP OWNED BY ${ROLE}`).catch(() => {}); await owner.end(); } if (admin) await admin.end(); if (tpool) await tpool.end(); });
 
@@ -159,36 +156,7 @@ test('OUTAGE + UPGRADE: unreachable database reads as 503, recovers by itself; o
   assert.equal((await call('GET', '/v1/customers', a.accessToken)).json().data.length, 0);
 });
 
-test('WHATSAPP: inbound messages, replies and delivery receipts use the tenant database; credentials stay on the platform', { skip }, async () => {
-  const a = await newTenant('by5'); const db = await connectOwnDb(a, 'by5');
-  const phoneNumberId = `${Math.floor(1e14 + Math.random() * 8e14)}`;
-  const wa = await call('POST', '/v1/whatsapp/accounts', a.accessToken, { phoneNumberId, wabaId: '123456789012', accessToken: 'EAAG-test-token-123456' });
-  assert.equal(wa.statusCode, 201, wa.body);
-  const { cust } = await seed(a, 'by5');
-  const from = (cust.whatsapp_number as string).replace('+', '');
-  const hook = (value: object) => {
-    const raw = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneNumberId }, ...value } }] }] });
-    return app.inject({ method: 'POST', url: '/webhooks/whatsapp', payload: raw, headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${createHmac('sha256', process.env.META_APP_SECRET!).update(raw).digest('hex')}` } });
-  };
-  sentWa.length = 0;
-  const r = await hook({ contacts: [{ wa_id: from, profile: { name: 'Shop' } }], messages: [{ id: `wamid.IN${run}1`, from, type: 'text', text: { body: 'menu' } }] });
-  assert.equal(r.statusCode, 200, r.body);
-  const msgs = await q(db, `SELECT direction, status, provider_message_id FROM messages ORDER BY created_at, id`);
-  assert.deepEqual(msgs.map((m) => [m.direction, m.status]), [['in', 'delivered'], ['out', 'sent']]); // reply went out through the platform sender
-  assert.equal(sentWa.length, 1);
-  assert.equal((await platformRows(a.tenantId)).messages, 0);
-
-  // delivery receipt is routed by phone number to the right tenant database
-  const wamid = msgs[1].provider_message_id as string;
-  assert.equal((await hook({ statuses: [{ id: wamid, status: 'delivered' }] })).statusCode, 200);
-  assert.equal((await q(db, `SELECT status FROM messages WHERE provider_message_id=$1`, [wamid]))[0].status, 'delivered');
-  // duplicates are still ignored (dedupe lives in the tenant database)
-  await hook({ contacts: [{ wa_id: from }], messages: [{ id: `wamid.IN${run}1`, from, type: 'text', text: { body: 'menu' } }] });
-  assert.equal((await q(db, `SELECT count(*)::int n FROM messages WHERE direction='in'`))[0].n, 1);
-  // credentials: platform only
-  assert.equal((await admin.query(`SELECT count(*)::int n FROM connections WHERE tenant_id=$1 AND kind='whatsapp'`, [a.tenantId])).rows[0].n, 1);
-  assert.equal((await q(db, `SELECT count(*)::int n FROM information_schema.tables WHERE table_name IN ('connections','users','memberships','sessions')`))[0].n, 0);
-});
+// WhatsApp's conversations and messages live in the WhatsApp app's own store since P17 (apps/whatsapp; per-app stores: app-stores tests).
 
 test('APPS + BYODB: switching an app changes the copy in the customer database too, and fails cleanly when that database is down', { skip }, async () => {
   const a = await newTenant('by6'); const db = await connectOwnDb(a, 'by6');

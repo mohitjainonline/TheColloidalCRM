@@ -97,11 +97,12 @@ export class CoreClient {
   };
 
   /**
-   * The workspace's connected accounts of one kind (permission core:payment_connections_read for 'payment'). Fetch when
+   * The workspace's connected accounts of one kind (permission core:payment_connections_read for 'payment',
+   * core:whatsapp_connections_read for 'whatsapp'). Fetch when
    * needed, keep only in memory, never log. `id` narrows to one connection (disconnected ones are never returned).
    */
   readonly connections = {
-    list: (tenantId: string, kind: 'payment', id?: string) =>
+    list: (tenantId: string, kind: 'payment' | 'whatsapp', id?: string) =>
       this.request<{ data: CoreConnection[] }>(`/internal/core/connections/${kind}${id ? `?id=${encodeURIComponent(id)}` : ''}`, tenantId, 'GET').then((r) => r.data)
   };
 

@@ -52,14 +52,17 @@ const summary = (r: { sku: string; name: string; base_price: string; tax_rate: s
   ({ sku: r.sku, name: r.name, basePrice: r.base_price, taxRate: r.tax_rate, isActive: r.is_active });
 
 export async function listProducts(c: PoolClient, q: ProductQuery) {
-  const vals: unknown[] = [q.q ?? null, q.active ?? null, q.limit, q.offset];
+  // the search text is matched literally: % and _ typed by someone are not wildcards
+  const term = q.q == null ? null : q.q.replace(/[\\%_]/g, (m) => '\\' + m);
+  const vals: unknown[] = [term, q.active ?? null, q.limit, q.offset];
   let extra = '';
   if (q.ids) { vals.push(q.ids); extra += ` AND p.id = ANY($${vals.length}::uuid[])`; }
-  if (q.skus) { vals.push(q.skus); extra += ` AND p.sku = ANY($${vals.length}::text[])`; }
+  // SKUs as people type them: any case
+  if (q.skus) { vals.push(q.skus.map((x) => x.toLowerCase())); extra += ` AND lower(p.sku) = ANY($${vals.length}::text[])`; }
   return (await c.query(
     `SELECT ${q.withStock === false ? BASE : WITH_STOCK} ${FROM}
       WHERE p.deleted_at IS NULL
-        AND ($1::text IS NULL OR p.name ILIKE '%' || $1 || '%' OR p.sku ILIKE $1 || '%')
+        AND ($1::text IS NULL OR p.name ILIKE '%' || $1 || '%' ESCAPE '\\' OR p.sku ILIKE $1 || '%' ESCAPE '\\')
         AND ($2::boolean IS NULL OR p.is_active=$2)${extra}
       ORDER BY p.name LIMIT $3 OFFSET $4`, vals)).rows;
 }

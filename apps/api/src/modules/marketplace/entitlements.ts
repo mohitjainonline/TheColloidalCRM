@@ -15,7 +15,7 @@ export const accessFor = (s: SubStatus | undefined): Access | null =>
  * Routes not listed are core (auth, workspace, business profile, connections, data store, marketplace).
  */
 const ROUTES: [RegExp, string][] = [
-  [/^\/v1\/(whatsapp|conversations)(\/|$)/, 'whatsapp'],
+  [/^\/v1\/whatsapp(\/|$)/, 'whatsapp'],
   [/^\/v1\/ai(\/|$)/, 'ai'],
   [/^\/v1\/customers\/:[^/]+\/ai(\/|$)/, 'ai'],
   [/^\/v1\/webhooks(\/|$)/, 'webhooks'],

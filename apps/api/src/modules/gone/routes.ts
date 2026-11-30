@@ -25,13 +25,20 @@ const GONE: [method: 'GET' | 'POST', path: string, now: string][] = [
   ['GET', '/v1/inventory/:productId/movements', '/v1/apps/inventory/stock/:productId/movements'],
   // P16: payment links are the Online payments app's (its own container)
   ['POST', '/v1/invoices/:id/payment-link', '/v1/apps/payments/invoices/:id/link'],
-  ['GET', '/v1/invoices/:id/payment-requests', '/v1/apps/payments/invoices/:id/requests']
+  ['GET', '/v1/invoices/:id/payment-requests', '/v1/apps/payments/invoices/:id/requests'],
+  // P17: the chats inbox is the WhatsApp app's
+  ['GET', '/v1/conversations', '/v1/apps/whatsapp/conversations'],
+  ['GET', '/v1/conversations/:id/messages', '/v1/apps/whatsapp/conversations/:id/messages'],
+  ['POST', '/v1/conversations/:id/messages', '/v1/apps/whatsapp/conversations/:id/messages']
 ];
+
+const MOVED: Record<string, { code: string; name: string }> = { inventory: { code: 'inventory', name: 'Inventory' }, payments: { code: 'payments', name: 'Online payments' }, whatsapp: { code: 'whatsapp', name: 'WhatsApp Business' } };
+const appOf = (now: string) => now.split('/')[3]!;
 
 export async function goneRoutes(app: FastifyInstance): Promise<void> {
   for (const [method, path, now] of GONE) {
     app.route({ method, url: path, handler: async (_req, reply) => reply.status(410).send({
-      error: { code: now.startsWith('/v1/apps/payments') ? 'moved_to_payments_app' : 'moved_to_inventory_app', message: `This moved to the ${now.startsWith('/v1/apps/payments') ? 'Online payments' : 'Inventory'} app. Use ${now} instead.` }
+      error: { code: `moved_to_${MOVED[appOf(now)]!.code}_app`, message: `This moved to the ${MOVED[appOf(now)]!.name} app. Use ${now} instead.` }
     }) });
   }
 }
