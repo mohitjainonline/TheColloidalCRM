@@ -429,7 +429,7 @@ Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
   - A test signup (`Deploy Check (test)`, deploy-check@example.com) went: empty workspace → App Store → Orders with its dependencies → customer, product, price quote, confirmed order → Billing page → events on the bus.
 - **Rollback:** the images `crm-api:before-20261128` / `crm-web:before-20261128`, `/data/caddy/Caddyfile.before-20261128`, `/root/crm.env.before-deploy-20261128`, and the backup taken just before (`/data/backups/db/20261128-145411`). Migrations 009–013 only add things; going back to the old images works with them in place.
 
-**P18, built 2026-11-30: the AI assistant app (`apps/ai`, its own container).**
+**P18, built and live 2026-11-30: the AI assistant app (`apps/ai`, its own container).**
 - **What it does:** the provider gateway (OpenAI, Anthropic, Gemini, Azure OpenAI; limits, one retry, explicit fallback, usage metadata), customer summaries, order drafts from a customer's message, the command centre and the proposals a person confirms. Store prefix `ai_`: `ai_usage` (metadata only) and `ai_proposals`.
 - **What core keeps:** the AI connections (keys in the vault; creating them, the Azure endpoint check, and `PATCH /v1/ai/connections/:id` for role and model).
 - **New internal APIs for it:**
@@ -440,6 +440,7 @@ Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
 - **Screens:** the Assistant page and the AI setup panel stay in the web shell and call the app at `/v1/apps/ai/*` (the gateway is for people). Old core addresses (`/v1/ai/status`, `/v1/ai/command`, `/v1/ai/order-drafts`, `/v1/ai/proposals*`, `/v1/ai/usage`, `/v1/ai/connections/:id/test`, `/v1/customers/:id/ai/summary`) answer `410 moved_to_ai_app`.
 - **Audit:** confirmations are recorded on the proposal itself (who, when, what was created); core's audit log no longer gets `ai.proposal.*` rows.
 - **Setup guide:** `docs/guides/ai-assistant.md`.
+- **Live, 2026-11-30:** container `crm-app-ai` (alias `app-ai`, read-only, 160 MB limit, 27 MB used), key `APP_KEY_AI` (backed up); everything else recreated with the new images. Checked with a test workspace (`Deploy Check P18 (test)`): not configured → a command is refused clearly → connect OpenAI with a fake key → "configured" → Test reaches OpenAI, the key is rejected (`auth`) → core marks it, so the status goes back to not configured → usage log empty (a connection test is not counted) → PATCH of the model still in core → old `/v1/ai/status` 410 → proposals empty. Rollback: images `*:before-p18-20261130`, `/root/crm.env.before-p18-20261130`, DB backup `/data/backups/db/20261130-115321`; stop `crm-app-ai`.
 
 **P17, built and live 2026-11-30: the WhatsApp Business app (`apps/whatsapp`, its own container).**
 - **What it does:** conversations, messages and consents (store prefix `wa_`: `wa_conversations`, `wa_messages`, `wa_processed`, `wa_consents`), the ordering bot, sending with retries, and the Chats inbox screen (`apps/whatsapp/ui/app.js`, menu "WhatsApp chats").
