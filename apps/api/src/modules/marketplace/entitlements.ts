@@ -16,8 +16,7 @@ export const accessFor = (s: SubStatus | undefined): Access | null =>
  */
 const ROUTES: [RegExp, string][] = [
   [/^\/v1\/whatsapp(\/|$)/, 'whatsapp'],
-  [/^\/v1\/ai(\/|$)/, 'ai'],
-  [/^\/v1\/customers\/:[^/]+\/ai(\/|$)/, 'ai'],
+  [/^\/v1\/ai\/connections(\/|$)/, 'ai'],
   [/^\/v1\/webhooks(\/|$)/, 'webhooks'],
   [/^\/v1\/customers\/:[^/]+\/prices?$/, 'products'],
   [/^\/v1\/(customer-prices|price-lists|products)(\/|$)/, 'products'],

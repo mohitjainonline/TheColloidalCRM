@@ -40,11 +40,13 @@ export type QuoteLine = { productId: string; qty: string | number } & (
 export interface CoreWorkspace {
   legalName: string; displayName: string | null; gstin: string | null; state: string | null; stateCode: string | null; address: unknown;
   timezone: string; currency: string;
-  settings: { creditPolicy: 'block' | 'approval' | 'flag'; orderApprovalThreshold: string | null; allowBackorder: boolean };
+  settings: { creditPolicy: 'block' | 'approval' | 'flag'; orderApprovalThreshold: string | null; allowBackorder: boolean; aiLimits?: Record<string, number> | null };
 }
 
 /** A connected account of the workspace (e.g. its Razorpay keys), decrypted by core for the one app allowed to use it. Never log it. */
-export interface CoreConnection { id: string; provider: string; label: string | null; config: Record<string, unknown>; secrets: Record<string, string> }
+export interface CoreConnection { id: string; provider: string; label: string | null; status?: string; lastError?: string | null; config: Record<string, unknown>; secrets: Record<string, string> }
+/** A fuzzy match from core (similarity 0..1; exact = the code/SKU or the whole name matched). */
+export interface CoreMatch { id: string; sim: number; exact: boolean }
 
 export interface CustomerInput {
   businessName: string; code?: string; groupId?: string | null; priceListId?: string | null; assignedUserId?: string | null; whatsappNumber?: string | null;
@@ -68,7 +70,14 @@ export class CoreClient {
       for (const [k, v] of Object.entries(q)) if (v !== undefined) p.set(k, Array.isArray(v) ? v.join(',') : String(v));
       return this.request<{ data: CoreCustomer[] }>(`/internal/core/customers${p.size ? `?${p}` : ''}`, tenantId, 'GET').then((r) => r.data);
     },
-    get: (tenantId: string, id: string) => this.request<CoreCustomer>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'GET'),
+    get: (tenantId: string, id: string) => this.request<CoreCustomer & { group_name?: string | null }>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'GET'),
+    /** Customers by a name or code as people type it, best first (core's similarity search). assignedTo limits to one person's customers. */
+    match: (tenantId: string, q: string, o: { assignedTo?: string; limit?: number } = {}) => {
+      const p = new URLSearchParams({ q });
+      if (o.assignedTo) p.set('assignedTo', o.assignedTo);
+      if (o.limit) p.set('limit', String(o.limit));
+      return this.request<{ data: (CoreMatch & { code: string; business_name: string })[] }>(`/internal/core/customers/match?${p}`, tenantId, 'GET').then((r) => r.data);
+    },
     create: (tenantId: string, input: CustomerInput, userId?: string) => this.request<CoreCustomer>('/internal/core/customers', tenantId, 'POST', input, userId),
     update: (tenantId: string, id: string, patch: Partial<CustomerInput>, userId?: string) => this.request<CoreCustomer>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'PATCH', patch, userId)
   };
@@ -81,6 +90,9 @@ export class CoreClient {
       return this.request<{ data: CoreProduct[] }>(`/internal/core/products${p.size ? `?${p}` : ''}`, tenantId, 'GET').then((r) => r.data);
     },
     get: (tenantId: string, id: string) => this.request<CoreProduct>(`/internal/core/products/${encodeURIComponent(id)}`, tenantId, 'GET'),
+    /** Active products by a name or SKU as a customer writes it, best first (core's similarity search). */
+    match: (tenantId: string, q: string, limit = 3) =>
+      this.request<{ data: (CoreMatch & { sku: string; name: string })[] }>(`/internal/core/products/match?${new URLSearchParams({ q, limit: String(limit) })}`, tenantId, 'GET').then((r) => r.data),
     create: (tenantId: string, input: ProductInput, userId?: string) => this.request<CoreProduct>('/internal/core/products', tenantId, 'POST', input, userId),
     update: (tenantId: string, id: string, patch: Partial<Omit<ProductInput, 'sku'>>, userId?: string) => this.request<CoreProduct>(`/internal/core/products/${encodeURIComponent(id)}`, tenantId, 'PATCH', patch, userId)
   };
@@ -102,8 +114,15 @@ export class CoreClient {
    * needed, keep only in memory, never log. `id` narrows to one connection (disconnected ones are never returned).
    */
   readonly connections = {
-    list: (tenantId: string, kind: 'payment' | 'whatsapp', id?: string) =>
-      this.request<{ data: CoreConnection[] }>(`/internal/core/connections/${kind}${id ? `?id=${encodeURIComponent(id)}` : ''}`, tenantId, 'GET').then((r) => r.data)
+    list: (tenantId: string, kind: 'payment' | 'whatsapp' | 'ai', id?: string, o: { includeErrored?: boolean } = {}) => {
+      const p = new URLSearchParams();
+      if (id) p.set('id', id);
+      if (o.includeErrored) p.set('all', '1');
+      return this.request<{ data: CoreConnection[] }>(`/internal/core/connections/${kind}${p.size ? `?${p}` : ''}`, tenantId, 'GET').then((r) => r.data);
+    },
+    /** AI app: report that the provider rejected a key (status 'error'), or that it works again ('connected'). */
+    health: (tenantId: string, id: string, status: 'connected' | 'error', error: string | null) =>
+      this.request<{ ok: true }>(`/internal/core/connections/ai/${encodeURIComponent(id)}/health`, tenantId, 'POST', { status, error })
   };
 
   /** Calls another app's internal API, e.g. call('inventory', '/reserve', { tenantId, method: 'POST', body }). */

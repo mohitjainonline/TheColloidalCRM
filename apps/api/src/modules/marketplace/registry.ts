@@ -61,7 +61,9 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     name: 'WhatsApp Business', icon: '💬', tagline: 'Take orders and chat on WhatsApp.', setup: 'connect', connectKind: 'whatsapp', dependsOn: ['inventory'], priceMonthlyInr: 499, trialDays: 14,
     description: 'Customers message your business number; known customers can place orders by chat. Uses your own WhatsApp Business number.',
     adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here'] },
-  { slug: 'ai', runtime: 'core', name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
+  // its own container (apps/ai, P18); the AI connections (keys) stay in core's vault
+  { slug: 'ai', runtime: 'container', permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
+    name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
     description: 'Bring your own AI (OpenAI, Claude, Gemini or Azure). Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
   { slug: 'webhooks', runtime: 'core', name: 'Connect other tools', icon: '🔌', tagline: 'Send events to Zapier, Make, n8n or your own server.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
@@ -95,7 +97,10 @@ const GUIDES: Record<string, string[]> = {
     'In One: App Store → WhatsApp Business → Finish setup: paste the phone number id, the WhatsApp Business Account id and a permanent (system user) access token.',
     'Save each customer\'s WhatsApp number on the customer. Only known numbers can order; others get a polite reply and your team is told.',
     'Customers write "menu" to start. Your team replies from WhatsApp chats within the 24 hours WhatsApp allows after the customer\'s last message.'],
-  ai: ['Get an API key from OpenAI, Anthropic, Google or Azure.', 'Paste it here. The provider bills you for AI use directly; we add nothing.'],
+  ai: ['Get an API key from OpenAI, Anthropic, Google (Gemini) or Azure OpenAI.',
+    'In One: App Store → AI assistant → Finish setup: choose the provider and model, paste the key and press "Test". The provider bills you directly; we add nothing.',
+    'Optional: add a second provider as "fallback"; it is used only when the first one fails.',
+    'Open the Assistant page: ask a question or paste a customer message to get an order draft. Nothing happens until you confirm.'],
   webhooks: ['Add the web address of your Zapier, Make or n8n hook, or your own server.', 'Choose the events to send. Every message is signed so the receiver can check it came from us.'],
   hello: ['Nothing to set up. Open Hello from the menu and say hi.']
 };

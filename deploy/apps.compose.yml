@@ -54,3 +54,11 @@ services:
       <<: *app-env
       APP_PRIVATE_KEY: ${APP_KEY_WHATSAPP:-}
       META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v21.0}
+
+  # AI assistant (BYOAI): summaries, order drafts, command centre (P18); calls the workspace's own AI provider
+  app-ai:
+    <<: *app
+    image: crm-app-ai
+    environment:
+      <<: *app-env
+      APP_PRIVATE_KEY: ${APP_KEY_AI:-}

@@ -43,7 +43,7 @@ let admin: Pool;
 let h: CoreWithInventory;   // the summary's balances and orders come from the Inventory app
 before(async () => {
   if (!enabled) return;
-  h = await coreWithInventory({ aiFetch: fakeFetch, aiSleep: async () => {} });
+  h = await coreWithInventory({ ai: { aiFetch: fakeFetch, aiSleep: async () => {} } });
   app = h.core; admin = h.admin;
 });
 after(async () => { if (h) await h.close(); });
@@ -66,13 +66,13 @@ async function userWithRole(tenantId: string, role: string, name: string) {
 }
 const connect = (t: Auth, provider: string, extra: { config?: object; secrets?: object } = {}) =>
   call('POST', '/v1/connections', t.accessToken, { kind: 'ai', provider, secrets: { apiKey: `sk-${provider}-${randomUUID()}` }, config: { model: 'model-1' }, ...extra, ...(extra.config ? { config: { model: 'model-1', ...extra.config } } : {}) });
-const summary = (t: { accessToken?: string; token?: string }, custId: string) => call('POST', `/v1/customers/${custId}/ai/summary`, (t.accessToken ?? t.token)!, {});
+const summary = (t: { accessToken?: string; token?: string }, custId: string) => call('POST', `/v1/apps/ai/customers/${custId}/summary`, (t.accessToken ?? t.token)!, {});
 async function setup(name: string) {
   const t = await newTenant(name);
   const cust = (await call('POST', '/v1/customers', t.accessToken, { businessName: `Shop ${name}`, whatsappNumber: `+91${Math.floor(7e9 + Math.random() * 2e9)}`, email: 'private.person@example.com', gstin: '27ABCDE1234F1Z5', creditLimit: 50000, paymentTermsDays: 30 })).json();
   return { t, cust };
 }
-const usageRows = async (tenantId: string) => (await admin.query('SELECT * FROM ai_usage_log WHERE tenant_id=$1 ORDER BY id', [tenantId])).rows;
+const usageRows = async (tenantId: string) => h.storeQuery<Record<string, any>>(tenantId, 'SELECT * FROM ai_usage ORDER BY id');   // the AI app's store
 
 test('NOT CONFIGURED: AI features are refused clearly, no provider is called, status says so', { skip }, async () => {
   resetFake();
@@ -80,7 +80,7 @@ test('NOT CONFIGURED: AI features are refused clearly, no provider is called, st
   const r = await summary(t, cust.id);
   assert.deepEqual([r.statusCode, r.json().error.code], [422, 'ai_not_configured']);
   assert.equal(calls.length, 0);
-  assert.equal((await call('GET', '/v1/ai/status', t.accessToken)).json().configured, false);
+  assert.equal((await call('GET', '/v1/apps/ai/status', t.accessToken)).json().configured, false);
 });
 
 test('CONNECTIONS: strict validation, SSRF guard, roles are explicit, secrets never come back and are encrypted at rest', { skip }, async () => {
@@ -110,8 +110,8 @@ test('CONNECTIONS: strict validation, SSRF guard, roles are explicit, secrets ne
 
   const sp = await userWithRole(t.tenantId, 'salesperson', 'sp-ai2');
   assert.equal((await call('POST', '/v1/connections', sp.token, { kind: 'ai', provider: 'openai', secrets: { apiKey: 'sk-1234567890abc' }, config: { model: 'm' } })).statusCode, 403);
-  assert.equal((await call('GET', '/v1/ai/usage', sp.token)).statusCode, 403);
-  assert.equal((await call('GET', '/v1/ai/status', sp.token)).statusCode, 200); // salespeople may use AI, and see whether it is configured
+  assert.equal((await call('GET', '/v1/apps/ai/usage', sp.token)).statusCode, 403);
+  assert.equal((await call('GET', '/v1/apps/ai/status', sp.token)).statusCode, 200); // salespeople may use AI, and see whether it is configured
 
   // promoting one demotes the previous primary: exactly one primary
   assert.equal((await call('PATCH', `/v1/ai/connections/${second.json().id}`, t.accessToken, { role: 'primary' })).statusCode, 200);
@@ -158,13 +158,13 @@ test('HAPPY PATH: summary goes to the tenant\'s provider with the tenant\'s key;
 
   const rows = await usageRows(t.tenantId);
   assert.equal(rows.length, 2);
-  assert.deepEqual([rows[0].feature, rows[0].model, rows[0].input_tokens, rows[0].output_tokens, rows[0].status, rows[0].error_code], ['customer_summary', 'gpt-test', 120, 45, 'ok', null]);
-  assert.ok(rows[0].latency_ms >= 0);
+  assert.deepEqual([rows[0]!.feature, rows[0]!.model, rows[0]!.input_tokens, rows[0]!.output_tokens, rows[0]!.status, rows[0]!.error_code], ['customer_summary', 'gpt-test', 120, 45, 'ok', null]);
+  assert.ok(rows[0]!.latency_ms >= 0);
   const dump = JSON.stringify(rows);
   assert.ok(!dump.includes('Shop ai3') && !dump.includes('looks fine') && !dump.includes(key), 'content or key found in usage log');
-  const st = (await call('GET', '/v1/ai/status', t.accessToken)).json();
+  const st = (await call('GET', '/v1/apps/ai/status', t.accessToken)).json();
   assert.deepEqual([st.configured, st.provider, st.model, st.last24h.requests, st.last24h.tokens], [true, 'openai', model, 2, 330]);
-  const usage = (await call('GET', '/v1/ai/usage', t.accessToken)).json();
+  const usage = (await call('GET', '/v1/apps/ai/usage', t.accessToken)).json();
   assert.deepEqual([usage.data[0].requests, usage.data[0].input_tokens, usage.data[0].output_tokens], [2, 240, 90]);
 });
 
@@ -238,11 +238,11 @@ test('PROVIDER FAILURES: normalized, provider error text never reaches the clien
   calls.length = 0;
   r = await body();
   assert.deepEqual([r.code, calls.length], ['ai_not_configured', 0]);
-  assert.equal((await call('GET', '/v1/ai/status', t.accessToken)).json().configured, false);
+  assert.equal((await call('GET', '/v1/apps/ai/status', t.accessToken)).json().configured, false);
 
   // after the tenant fixes the key, "test connection" re-enables it
   modes['api.openai.com'] = 'ok';
-  const test = await call('POST', `/v1/ai/connections/${conn.id}/test`, t.accessToken);
+  const test = await call('POST', `/v1/apps/ai/connections/${conn.id}/test`, t.accessToken);
   assert.deepEqual([test.statusCode, test.json().ok], [200, true]);
   assert.equal((await summary(t, cust.id)).statusCode, 200);
   const failed = (await usageRows(t.tenantId)).filter((x) => x.status === 'error').map((x) => x.error_code);
@@ -266,7 +266,7 @@ test('FALLBACK POLICY: only an explicit fallback is used, only for eligible fail
 
   // tenant opts in
   assert.equal((await call('PATCH', `/v1/ai/connections/${second.id}`, t.accessToken, { role: 'fallback' })).statusCode, 200);
-  assert.equal((await call('GET', '/v1/ai/status', t.accessToken)).json().fallbackConfigured, true);
+  assert.equal((await call('GET', '/v1/apps/ai/status', t.accessToken)).json().fallbackConfigured, true);
   calls.length = 0;
   r = await via();
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -327,12 +327,12 @@ test('ISOLATION: each tenant uses only its own key/provider/usage; others cannot
   assert.equal(calls[1]!.headers['x-api-key'], keyB);
   assert.ok(calls.every((c) => !(c.host === 'api.openai.com' && c.raw.includes('ai9b'))));
 
-  assert.equal((await call('POST', `/v1/ai/connections/${connA.id}/test`, b.t.accessToken)).statusCode, 404);
+  assert.equal((await call('POST', `/v1/apps/ai/connections/${connA.id}/test`, b.t.accessToken)).statusCode, 404);
   assert.equal((await call('PATCH', `/v1/ai/connections/${connA.id}`, b.t.accessToken, { role: 'fallback' })).statusCode, 404);
   assert.equal((await call('DELETE', `/v1/connections/${connA.id}`, b.t.accessToken)).statusCode, 404);
   assert.equal((await summary(b.t, a.cust.id)).statusCode, 404);                                // A's customer
-  const ua = (await call('GET', '/v1/ai/usage', a.t.accessToken)).json().data;
-  const ub = (await call('GET', '/v1/ai/usage', b.t.accessToken)).json().data;
+  const ua = (await call('GET', '/v1/apps/ai/usage', a.t.accessToken)).json().data;
+  const ub = (await call('GET', '/v1/apps/ai/usage', b.t.accessToken)).json().data;
   assert.deepEqual([ua[0].requests, ub[0].requests, ua[0].model, ub[0].model], [1, 1, 'gpt-test', 'claude-test']);
 });
 
@@ -346,6 +346,16 @@ test('DISCONNECT revokes AI access: key destroyed and the gateway stops calling 
   calls.length = 0;
   const r = await summary(t, cust.id);
   assert.deepEqual([r.statusCode, r.json().error.code, calls.length], [422, 'ai_not_configured', 0]);
-  assert.equal((await call('POST', `/v1/ai/connections/${conn.id}/test`, t.accessToken)).statusCode, 404);
+  assert.equal((await call('POST', `/v1/apps/ai/connections/${conn.id}/test`, t.accessToken)).statusCode, 404);
   assert.equal(calls.length, 0);
+});
+
+test('OLD ADDRESSES (P18): core\'s assistant routes answer 410 with the AI app address; connections stay in core', { skip }, async () => {
+  const { t, cust } = await setup('ai-gone');
+  const r = await call('POST', `/v1/customers/${cust.id}/ai/summary`, t.accessToken, {});
+  assert.deepEqual([r.statusCode, r.json().error.code], [410, 'moved_to_ai_app']);
+  assert.match(r.json().error.message, /\/v1\/apps\/ai\/customers\/:id\/summary/);
+  for (const [m, url] of [['GET', '/v1/ai/status'], ['POST', '/v1/ai/command'], ['GET', '/v1/ai/proposals']] as const)
+    assert.equal((await call(m, url, t.accessToken, m === 'POST' ? { text: 'hi there' } : undefined)).statusCode, 410, url);
+  assert.equal((await call('GET', '/v1/apps/ai/status', t.accessToken)).statusCode, 200);
 });

@@ -10,7 +10,7 @@ if [ "$(id -u)" = 0 ]; then RUN="su postgres -c"; chown postgres "$D"; else RUN=
 cleanup() { $RUN "$PGBIN/pg_ctl -D $D/data stop -m fast" >/dev/null 2>&1 || true; rm -rf "$D"; }
 trap cleanup EXIT
 
-npm run build:libs >/dev/null && npx tsc -b apps/api packages/app-sdk apps/hello apps/inventory apps/payments apps/whatsapp
+npm run build:libs >/dev/null && npx tsc -b apps/api packages/app-sdk apps/hello apps/inventory apps/payments apps/whatsapp apps/ai
 $RUN "$PGBIN/initdb -D $D/data --auth-host=scram-sha-256 --auth-local=trust >/dev/null 2>&1 && $PGBIN/pg_ctl -D $D/data -o '-p $PORT -k /tmp -c listen_addresses=127.0.0.1' -l $D/log start -w >/dev/null"
 $RUN "$PGBIN/psql -h /tmp -p $PORT -q -c \"CREATE ROLE crm_owner LOGIN SUPERUSER PASSWORD 'o'\" -c \"CREATE DATABASE crm OWNER crm_owner\""
 $RUN "PGPASSWORD=o $PGBIN/psql -h 127.0.0.1 -p $PORT -U crm_owner -d crm -q -v ON_ERROR_STOP=1" <<'SQL'
@@ -32,5 +32,5 @@ export STORAGE_LOCAL_PATH="$D/files"
 export MASTER_KEY=$(openssl rand -base64 32) JWT_SECRET=$(openssl rand -base64 32)
 node apps/api/dist/migrate.js
 
-FILES=${TEST_FILES:-$(find apps/api/dist packages/shared/dist packages/app-sdk/dist apps/hello/dist apps/inventory/dist apps/payments/dist apps/whatsapp/dist -name "*.test.js" | sort)}
+FILES=${TEST_FILES:-$(find apps/api/dist packages/shared/dist packages/app-sdk/dist apps/hello/dist apps/inventory/dist apps/payments/dist apps/whatsapp/dist apps/ai/dist -name "*.test.js" | sort)}
 node --test $FILES

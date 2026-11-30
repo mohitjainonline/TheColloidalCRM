@@ -29,10 +29,21 @@ const GONE: [method: 'GET' | 'POST', path: string, now: string][] = [
   // P17: the chats inbox is the WhatsApp app's
   ['GET', '/v1/conversations', '/v1/apps/whatsapp/conversations'],
   ['GET', '/v1/conversations/:id/messages', '/v1/apps/whatsapp/conversations/:id/messages'],
-  ['POST', '/v1/conversations/:id/messages', '/v1/apps/whatsapp/conversations/:id/messages']
+  ['POST', '/v1/conversations/:id/messages', '/v1/apps/whatsapp/conversations/:id/messages'],
+  // P18: the assistant is the AI app's (connections stay in core: PATCH /v1/ai/connections/:id)
+  ['POST', '/v1/ai/connections/:id/test', '/v1/apps/ai/connections/:id/test'],
+  ['GET', '/v1/ai/status', '/v1/apps/ai/status'],
+  ['GET', '/v1/ai/usage', '/v1/apps/ai/usage'],
+  ['POST', '/v1/customers/:id/ai/summary', '/v1/apps/ai/customers/:id/summary'],
+  ['POST', '/v1/ai/order-drafts', '/v1/apps/ai/order-drafts'],
+  ['POST', '/v1/ai/command', '/v1/apps/ai/command'],
+  ['GET', '/v1/ai/proposals', '/v1/apps/ai/proposals'],
+  ['GET', '/v1/ai/proposals/:id', '/v1/apps/ai/proposals/:id'],
+  ['POST', '/v1/ai/proposals/:id/confirm', '/v1/apps/ai/proposals/:id/confirm'],
+  ['POST', '/v1/ai/proposals/:id/reject', '/v1/apps/ai/proposals/:id/reject']
 ];
 
-const MOVED: Record<string, { code: string; name: string }> = { inventory: { code: 'inventory', name: 'Inventory' }, payments: { code: 'payments', name: 'Online payments' }, whatsapp: { code: 'whatsapp', name: 'WhatsApp Business' } };
+const MOVED: Record<string, { code: string; name: string }> = { inventory: { code: 'inventory', name: 'Inventory' }, payments: { code: 'payments', name: 'Online payments' }, whatsapp: { code: 'whatsapp', name: 'WhatsApp Business' }, ai: { code: 'ai', name: 'AI assistant' } };
 const appOf = (now: string) => now.split('/')[3]!;
 
 export async function goneRoutes(app: FastifyInstance): Promise<void> {

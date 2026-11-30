@@ -29,7 +29,8 @@ export async function coreWorkspaceRoutes(app: FastifyInstance, d: { adminPool: 
       settings: {
         creditPolicy: (['block', 'approval', 'flag'] as const).find((p) => p === s.creditPolicy) ?? 'flag',
         orderApprovalThreshold: s.orderApprovalThreshold == null ? null : String(s.orderApprovalThreshold),
-        allowBackorder: s.allowBackorder === true
+        allowBackorder: s.allowBackorder === true,
+        aiLimits: s.aiLimits && typeof s.aiLimits === 'object' ? s.aiLimits : null   // AI app: per-workspace overrides of its default limits
       }
     };
   });

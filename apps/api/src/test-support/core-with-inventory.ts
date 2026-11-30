@@ -1,4 +1,4 @@
-// Test support: core (buildApp) together with the REAL Inventory, Online payments and WhatsApp apps (apps/<app>/dist), wired the way production is:
+// Test support: core (buildApp) together with the REAL Inventory, Online payments, WhatsApp and AI apps (apps/<app>/dist), wired the way production is:
 // core calls the app through the gateway / InventoryClient, the app calls core's internal API and keeps its data in a
 // hosted database per workspace. Used by every core test whose feature now goes through the Inventory app (stage 13d).
 import type { AddressInfo } from 'node:net';
@@ -16,10 +16,11 @@ import type { AppOpDeps } from '../modules/apps-clients/app-op.js';
 const INVENTORY_APP = fileURLToPath(new URL('../../../inventory/dist/app.js', import.meta.url));
 const PAYMENTS_APP = fileURLToPath(new URL('../../../payments/dist/app.js', import.meta.url));
 const WHATSAPP_APP = fileURLToPath(new URL('../../../whatsapp/dist/app.js', import.meta.url));
+const AI_APP = fileURLToPath(new URL('../../../ai/dist/app.js', import.meta.url));
 export const inventoryTestsEnabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL && !!process.env.DATABASE_OWNER_URL;
 
 export interface CoreWithInventory {
-  core: FastifyInstance; inv: FastifyInstance; pay: FastifyInstance; wa: FastifyInstance; admin: Pool; config: Deps['config']; close(): Promise<void>;
+  core: FastifyInstance; inv: FastifyInstance; pay: FastifyInstance; wa: FastifyInstance; ai: FastifyInstance; admin: Pool; config: Deps['config']; close(): Promise<void>;
   /** A person's request to the Inventory app as core's gateway forwards it (all permissions unless given). */
   invCall(method: 'GET' | 'POST' | 'PUT', url: string, tenantId: string, payload?: unknown, who?: { userId?: string; perms?: string[] }): Promise<LightMyRequestResponse>;
   /** A query in one workspace's hosted store database (where the apps keep their tables); [] when it does not exist yet. */
@@ -32,18 +33,20 @@ export interface CoreWithInventory {
 export interface PaymentsTestOptions { razorpay?: unknown; adapters?: Record<string, unknown> }
 /** What the WhatsApp app may be given in tests: a fake sender instead of Meta's Graph API. */
 export interface WhatsAppTestOptions { sender?: unknown }
+/** What the AI app may be given in tests: a fake HTTP client for the AI providers, and no real waiting. */
+export interface AiTestOptions { aiFetch?: typeof fetch; aiSleep?: (ms: number) => Promise<void> }
 
 /** Builds core with the given extra deps, starts the Inventory and Online payments apps next to it, and returns them plus a cleanup. */
-export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'pool' | 'adminPool' | 'appFetch'>> & { config?: Partial<Deps['config']>; payments?: PaymentsTestOptions; whatsapp?: WhatsAppTestOptions } = {}): Promise<CoreWithInventory> {
+export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'pool' | 'adminPool' | 'appFetch'>> & { config?: Partial<Deps['config']>; payments?: PaymentsTestOptions; whatsapp?: WhatsAppTestOptions; ai?: AiTestOptions } = {}): Promise<CoreWithInventory> {
   const base = loadConfig();
   const started = new Date();
   const admin = createPool(base.DATABASE_ADMIN_URL!, 4);
-  const coreKeys = generateKeyPair(), invKeys = generateKeyPair(), payKeys = generateKeyPair(), waKeys = generateKeyPair();
-  const config = { ...base, CORE_SIGNING_KEY: coreKeys.privateKey, APP_PUBLIC_KEYS: `inventory=${Buffer.from(invKeys.publicKey).toString('base64')},payments=${Buffer.from(payKeys.publicKey).toString('base64')},whatsapp=${Buffer.from(waKeys.publicKey).toString('base64')}`,
+  const coreKeys = generateKeyPair(), invKeys = generateKeyPair(), payKeys = generateKeyPair(), waKeys = generateKeyPair(), aiKeys = generateKeyPair();
+  const config = { ...base, CORE_SIGNING_KEY: coreKeys.privateKey, APP_PUBLIC_KEYS: `inventory=${Buffer.from(invKeys.publicKey).toString('base64')},payments=${Buffer.from(payKeys.publicKey).toString('base64')},whatsapp=${Buffer.from(waKeys.publicKey).toString('base64')},ai=${Buffer.from(aiKeys.publicKey).toString('base64')}`,
     HOSTED_DB_ENABLED: true, HOSTED_DB_HOST: '127.0.0.1', HOSTED_DB_PORT: Number(new URL(base.DATABASE_URL).port), ...extra.config };
-  let invUrl = '', payUrl = '', waUrl = '';
-  const appFetch: typeof fetch = (input, init) => fetch(String(input).replace('http://app-inventory:8080', invUrl).replace('http://app-payments:8080', payUrl).replace('http://app-whatsapp:8080', waUrl), init);
-  const { config: _c, payments: payOpts, whatsapp: waOpts, ...deps } = extra;
+  let invUrl = '', payUrl = '', waUrl = '', aiUrl = '';
+  const appFetch: typeof fetch = (input, init) => fetch(String(input).replace('http://app-inventory:8080', invUrl).replace('http://app-payments:8080', payUrl).replace('http://app-whatsapp:8080', waUrl).replace('http://app-ai:8080', aiUrl), init);
+  const { config: _c, payments: payOpts, whatsapp: waOpts, ai: aiOpts, ...deps } = extra;
   const core = await buildApp({ otpSender: { async send() {} }, ...deps, config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, appFetch });
   await core.listen({ port: 0, host: '127.0.0.1' });
   const coreUrl = `http://127.0.0.1:${(core.server.address() as AddressInfo).port}`;
@@ -69,6 +72,13 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
   await wa.listen({ port: 0, host: '127.0.0.1' });
   waUrl = `http://127.0.0.1:${(wa.server.address() as AddressInfo).port}`;
 
+  const amod = await import(AI_APP) as { buildAiApp: (o: unknown) => Promise<FastifyInstance>; buildStores: (r: unknown) => { close(): Promise<void> } };
+  const aiCore = new CoreClient({ coreUrl, appSlug: 'ai', privateKey: aiKeys.privateKey });
+  const aiStores = amod.buildStores(coreResolver(aiCore, 0));
+  const ai = await amod.buildAiApp({ corePublicKey: coreKeys.publicKey, stores: aiStores, core: aiCore, ...aiOpts });
+  await ai.listen({ port: 0, host: '127.0.0.1' });
+  aiUrl = `http://127.0.0.1:${(ai.server.address() as AddressInfo).port}`;
+
   const invCall: CoreWithInventory['invCall'] = (method, url, tenantId, payload, who = {}) => inv.inject({ method, url, payload: payload as object,
     headers: { [INTERNAL_HEADER]: userToken(coreKeys.privateKey, { app: 'inventory', tenantId, userId: who.userId, perms: who.perms ?? ['*'] }), ...(method === 'POST' && url === '/orders' ? { 'idempotency-key': `t-${Math.random().toString(36).slice(2)}-${Date.now()}` } : {}) } });
   const storePools = new Map<string, Pool>();
@@ -81,9 +91,9 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
     return (await p.query(sql, params)).rows;
   };
   const opDeps = { adminPool: admin, gate: new EntitlementGate(admin), signingKey: loadSigningKey(config.CORE_SIGNING_KEY), endpoints: new Map<string, string>(), timeoutMs: 15_000, fetch: appFetch };
-  return { core, inv, pay, wa, admin, config, invCall, storeQuery, opDeps, async close() {
+  return { core, inv, pay, wa, ai, admin, config, invCall, storeQuery, opDeps, async close() {
     for (const p of storePools.values()) await p.end().catch(() => {});
-    await wa.close(); await waStores.close(); await pay.close(); await payStores.close(); await inv.close(); await stores.close(); await core.close();
+    await ai.close(); await aiStores.close(); await wa.close(); await waStores.close(); await pay.close(); await payStores.close(); await inv.close(); await stores.close(); await core.close();
     // the hosted databases this run created
     const owner = createPool(config.DATABASE_OWNER_URL!, 1);
     const tenants = (await admin.query<{ tenant_id: string }>(`SELECT DISTINCT tenant_id FROM data_stores WHERE kind='hosted' AND created_at >= $1`, [started])).rows;

@@ -1,0 +1,26 @@
+import { defineManifest } from '@crm/app-sdk';
+
+/** AI assistant (BYOAI): the workspace's own AI provider; the AI only proposes, a person confirms every write. */
+export const manifest = defineManifest({
+  slug: 'ai',
+  name: 'AI assistant',
+  tagline: 'Ask in plain words. Turn messages into orders.',
+  icon: '✨',
+  version: '0.1.0',
+  priceMonthlyInr: 299,
+  trialDays: 14,
+  dependsOn: [],
+  tablePrefix: 'ai_',
+  engines: ['postgres'],
+  // keys from core's vault; customers/products matched by core; balances and orders are the Inventory app's
+  permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
+  provides: [],
+  events: { emits: [], consumes: [] },
+  needsConnection: 'ai',
+  guide: { setupSteps: [
+    'Get an API key from OpenAI, Anthropic, Google (Gemini) or Azure OpenAI.',
+    'In One: App Store → AI assistant → Finish setup: choose the provider, the model and paste the key. Press "Test".',
+    'Optional: add a second provider as "fallback"; it is used only when the first one fails (never for blocked or bad requests).',
+    'Use the Assistant page: ask questions ("Sharma ka balance?") or paste a customer message to get an order draft. Nothing happens until you confirm.'
+  ] }
+});

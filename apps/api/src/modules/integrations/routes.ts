@@ -6,7 +6,16 @@ import { AppError, SecretVault, badRequest, notFound } from '@crm/shared';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
-import { isAllowedAzureEndpoint } from '../ai/providers.js';
+
+/** Azure OpenAI endpoints a connection may use (SSRF guard; the AI app checks the same before calling). */
+const AZURE_HOST = /^[a-z0-9][a-z0-9-]{0,62}\.(openai\.azure\.com|cognitiveservices\.azure\.com)$/;
+export function isAllowedAzureEndpoint(endpoint: string): boolean {
+  try {
+    const u = new URL(endpoint);
+    return u.protocol === 'https:' && !u.port && !u.username && !u.password && AZURE_HOST.test(u.hostname) && (u.pathname === '/' || u.pathname === '');
+  } catch { return false; }
+}
+
 
 const PROVIDERS = {
   payment: ['razorpay'],

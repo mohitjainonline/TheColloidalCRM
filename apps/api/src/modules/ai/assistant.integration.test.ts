@@ -27,7 +27,7 @@ let admin: Pool;
 let h: CoreWithInventory;   // orders live in the Inventory app
 before(async () => {
   if (!enabled) return;
-  h = await coreWithInventory({ aiFetch: fakeFetch, aiSleep: async () => {} });
+  h = await coreWithInventory({ ai: { aiFetch: fakeFetch, aiSleep: async () => {} } });
   app = h.core; admin = h.admin;
 });
 after(async () => { if (h) await h.close(); });
@@ -62,7 +62,7 @@ async function setup(name: string) {
   return { t, blue, steel, w1, w2, cust };
 }
 const ordersOf = async (tenantId: string) => (await h.invCall('GET', '/orders?limit=100', tenantId)).json().data as { id: string; status: string; total: string }[];
-const draft = (tok: string, customerId: string, text: string) => call('POST', '/v1/ai/order-drafts', tok, { customerId, text });
+const draft = (tok: string, customerId: string, text: string) => call('POST', '/v1/apps/ai/order-drafts', tok, { customerId, text });
 
 test('ORDER DRAFT: AI extracts, server matches real products, nothing is created until a human confirms; prices come from the server', { skip }, async () => {
   const { t, cust } = await setup('ao1');
@@ -82,15 +82,15 @@ test('ORDER DRAFT: AI extracts, server matches real products, nothing is created
   assert.ok(sent[0]!.includes('blue widget large'));
 
   // unresolved lines block confirmation, and the failed attempt leaves the proposal usable
-  const bad = await call('POST', `/v1/ai/proposals/${p.id}/confirm`, t.accessToken, {});
+  const bad = await call('POST', `/v1/apps/ai/proposals/${p.id}/confirm`, t.accessToken, {});
   assert.deepEqual([bad.statusCode, bad.json().error.code], [422, 'unresolved_items']);
-  assert.equal((await call('GET', `/v1/ai/proposals/${p.id}`, t.accessToken)).json().status, 'proposed');
+  assert.equal((await call('GET', `/v1/apps/ai/proposals/${p.id}`, t.accessToken)).json().status, 'proposed');
   assert.equal((await ordersOf(t.tenantId)).length, 0);
 
   // human resolves the ambiguous line (picks a product) and supplies the missing qty, skips the unmatched one
   const red = p.payload.items[2].candidates[0].productId;
   const bolt = p.payload.items[4].candidates[0].productId;
-  const ok = await call('POST', `/v1/ai/proposals/${p.id}/confirm`, t.accessToken, { resolutions: [{ index: 2, productId: red }, { index: 4, productId: bolt, qty: 3 }], skipUnresolved: true });
+  const ok = await call('POST', `/v1/apps/ai/proposals/${p.id}/confirm`, t.accessToken, { resolutions: [{ index: 2, productId: red }, { index: 4, productId: bolt, qty: 3 }], skipUnresolved: true });
   assert.equal(ok.statusCode, 200, ok.body);
   assert.equal(ok.json().status, 'confirmed');
   const orders = await ordersOf(t.tenantId);
@@ -104,10 +104,10 @@ test('ORDER DRAFT: AI extracts, server matches real products, nothing is created
   assert.ok(bySku['RW-1'] || bySku['RW-2']);
 
   // a second confirm / reject can't do anything
-  assert.equal((await call('POST', `/v1/ai/proposals/${p.id}/confirm`, t.accessToken, { skipUnresolved: true })).statusCode, 409);
-  assert.equal((await call('POST', `/v1/ai/proposals/${p.id}/reject`, t.accessToken)).statusCode, 409);
+  assert.equal((await call('POST', `/v1/apps/ai/proposals/${p.id}/confirm`, t.accessToken, { skipUnresolved: true })).statusCode, 409);
+  assert.equal((await call('POST', `/v1/apps/ai/proposals/${p.id}/reject`, t.accessToken)).statusCode, 409);
   assert.equal((await ordersOf(t.tenantId)).length, 1);
-  assert.ok((await admin.query(`SELECT 1 FROM audit_log WHERE tenant_id=$1 AND action='ai.proposal.confirm'`, [t.tenantId])).rowCount);
+  assert.ok((await h.storeQuery(t.tenantId, `SELECT 1 FROM ai_proposals WHERE id=$1 AND status='confirmed' AND decided_at IS NOT NULL AND result IS NOT NULL`, [p.id])).length);   // the record of who confirmed what
 });
 
 test('ORDER DRAFT: concurrent confirms create exactly one order; reject; expiry', { skip }, async () => {
@@ -115,17 +115,17 @@ test('ORDER DRAFT: concurrent confirms create exactly one order; reject; expiry'
   answer = () => JSON.stringify({ items: [{ name: 'Blue Widget Large', qty: 1 }] });
   const mk = async () => (await draft(t.accessToken, cust.id, 'one blue widget large')).json().proposal.id as string;
   const id = await mk();
-  const rs = await Promise.all([1, 2, 3].map(() => call('POST', `/v1/ai/proposals/${id}/confirm`, t.accessToken, {})));
+  const rs = await Promise.all([1, 2, 3].map(() => call('POST', `/v1/apps/ai/proposals/${id}/confirm`, t.accessToken, {})));
   assert.deepEqual(rs.map((r) => r.statusCode).sort(), [200, 409, 409]);
   assert.equal((await ordersOf(t.tenantId)).length, 1);
 
   const id2 = await mk();
-  assert.equal((await call('POST', `/v1/ai/proposals/${id2}/reject`, t.accessToken)).json().status, 'rejected');
-  assert.equal((await call('POST', `/v1/ai/proposals/${id2}/confirm`, t.accessToken, {})).statusCode, 409);
+  assert.equal((await call('POST', `/v1/apps/ai/proposals/${id2}/reject`, t.accessToken)).json().status, 'rejected');
+  assert.equal((await call('POST', `/v1/apps/ai/proposals/${id2}/confirm`, t.accessToken, {})).statusCode, 409);
 
   const id3 = await mk();
-  await admin.query(`UPDATE ai_proposals SET expires_at = now() - interval '1 minute' WHERE id=$1`, [id3]);
-  assert.equal((await call('POST', `/v1/ai/proposals/${id3}/confirm`, t.accessToken, {})).statusCode, 410);
+  await h.storeQuery(t.tenantId, `UPDATE ai_proposals SET expires_at = now() - interval '1 minute' WHERE id=$1`, [id3]);
+  assert.equal((await call('POST', `/v1/apps/ai/proposals/${id3}/confirm`, t.accessToken, {})).statusCode, 410);
   assert.equal((await ordersOf(t.tenantId)).length, 1);
 });
 
@@ -161,20 +161,20 @@ test('PERMISSIONS + ISOLATION: record-level access, per-user proposals, cross-te
   const p = await draft(sp.token, cust.id, 'one blue widget large');
   assert.equal(p.statusCode, 201, p.body);
   const id = p.json().proposal.id;
-  assert.equal((await call('GET', `/v1/ai/proposals/${id}`, sp2.token)).statusCode, 404);            // proposals are private to their creator
-  assert.equal((await call('POST', `/v1/ai/proposals/${id}/confirm`, sp2.token, {})).statusCode, 404);
-  assert.equal((await call('GET', `/v1/ai/proposals/${id}`, sp.token)).statusCode, 200);
-  assert.equal((await call('GET', '/v1/ai/proposals', sp.token)).json().data.length, 1);
-  assert.equal((await call('GET', '/v1/ai/proposals', sp2.token)).json().data.length, 0);
+  assert.equal((await call('GET', `/v1/apps/ai/proposals/${id}`, sp2.token)).statusCode, 404);            // proposals are private to their creator
+  assert.equal((await call('POST', `/v1/apps/ai/proposals/${id}/confirm`, sp2.token, {})).statusCode, 404);
+  assert.equal((await call('GET', `/v1/apps/ai/proposals/${id}`, sp.token)).statusCode, 200);
+  assert.equal((await call('GET', '/v1/apps/ai/proposals', sp.token)).json().data.length, 1);
+  assert.equal((await call('GET', '/v1/apps/ai/proposals', sp2.token)).json().data.length, 0);
 
   // permission is re-checked at confirm time
   await admin.query(`UPDATE roles SET permissions = array_remove(permissions, 'order.create') WHERE tenant_id=$1 AND name='salesperson'`, [t.tenantId]);
   const sp3 = (await app.inject({ method: 'POST', url: '/v1/auth/login', payload: { email: `sp-ao4-${run}@t.example`, password: PW } })).json().accessToken as string;
-  assert.equal((await call('POST', `/v1/ai/proposals/${id}/confirm`, sp3, {})).statusCode, 403);
+  assert.equal((await call('POST', `/v1/apps/ai/proposals/${id}/confirm`, sp3, {})).statusCode, 403);
   assert.equal((await ordersOf(t.tenantId)).length, 0);
 
   const other = await newTenant('ao4x');
-  assert.equal((await call('GET', `/v1/ai/proposals/${id}`, other.accessToken)).statusCode, 404);
+  assert.equal((await call('GET', `/v1/apps/ai/proposals/${id}`, other.accessToken)).statusCode, 404);
 });
 
 test('COMMAND CENTRE: read tools answer from the DB (results never go to the AI), unknown/forbidden tools refused, bad args rejected', { skip }, async () => {
@@ -182,24 +182,24 @@ test('COMMAND CENTRE: read tools answer from the DB (results never go to the AI)
   await admin.query(`UPDATE customers SET opening_balance=12345.50 WHERE id=$1`, [cust.id]);
   answer = (u) => { assert.ok(u.includes('balance')); return JSON.stringify({ tool: 'customer_balance', args: { customer: 'sharma traders' } }); };
   sent.length = 0;
-  const r = await call('POST', '/v1/ai/command', t.accessToken, { text: 'sharma traders ka balance kitna hai?' });
+  const r = await call('POST', '/v1/apps/ai/command', t.accessToken, { text: 'sharma traders ka balance kitna hai?' });
   assert.equal(r.statusCode, 200, r.body);
   assert.deepEqual([r.json().type, r.json().data.outstanding, r.json().data.customer], ['answer', '12345.50', cust.business_name ?? `Sharma Traders ao5`]);
   assert.ok(!sent[0]!.includes('12345') && !sent[0]!.includes('Sharma Traders ao5') && sent[0]!.includes('ka balance kitna'));
 
   answer = () => JSON.stringify({ tool: 'drop_all_tables', args: {} });
-  assert.equal((await call('POST', '/v1/ai/command', t.accessToken, { text: 'do something bad' })).statusCode, 403);
+  assert.equal((await call('POST', '/v1/apps/ai/command', t.accessToken, { text: 'do something bad' })).statusCode, 403);
   answer = () => JSON.stringify({ tool: 'customer_balance', args: { customer: 'x', sql: '1=1' } });
-  assert.equal((await call('POST', '/v1/ai/command', t.accessToken, { text: 'bad args' })).statusCode, 422);
+  assert.equal((await call('POST', '/v1/apps/ai/command', t.accessToken, { text: 'bad args' })).statusCode, 422);
   answer = () => '{"tool":null,"reply":"I can look up balances and orders."}';
-  assert.deepEqual([(await call('POST', '/v1/ai/command', t.accessToken, { text: 'hello' })).json().type], ['message']);
+  assert.deepEqual([(await call('POST', '/v1/apps/ai/command', t.accessToken, { text: 'hello' })).json().type], ['message']);
   answer = () => JSON.stringify({ tool: 'customer_balance', args: { customer: 'Nobody Known' } });
-  assert.equal((await call('POST', '/v1/ai/command', t.accessToken, { text: 'balance of nobody' })).json().type, 'message');
+  assert.equal((await call('POST', '/v1/apps/ai/command', t.accessToken, { text: 'balance of nobody' })).json().type, 'message');
 
   // ambiguous customer name -> asks which one, does nothing
   await call('POST', '/v1/customers', t.accessToken, { businessName: 'Sharma Traders Two' });
   answer = () => JSON.stringify({ tool: 'customer_balance', args: { customer: 'Sharma Traders' } });
-  const amb = (await call('POST', '/v1/ai/command', t.accessToken, { text: 'balance sharma' })).json();
+  const amb = (await call('POST', '/v1/apps/ai/command', t.accessToken, { text: 'balance sharma' })).json();
   assert.equal(amb.type, 'needs_clarification');
   assert.ok(amb.candidates.length >= 2);
 });
@@ -212,36 +212,36 @@ test('COMMAND CENTRE: tools a role may not use are hidden from the model and ref
   // salesperson has no order.cancel: the tool isn't even offered to the model, and a forced call is refused
   answer = () => JSON.stringify({ tool: 'cancel_order', args: { orderNo: 'X', reason: 'testing' } });
   sent.length = 0;
-  assert.equal((await call('POST', '/v1/ai/command', sp.token, { text: 'cancel order X' })).statusCode, 403);
+  assert.equal((await call('POST', '/v1/apps/ai/command', sp.token, { text: 'cancel order X' })).statusCode, 403);
   assert.ok(!JSON.parse(sent[0]!).messages[0].content.includes('cancel_order'));
 
   // a real order, then cancel through the command centre: proposal first, execution only on confirm
   answer = () => JSON.stringify({ items: [{ name: 'Blue Widget Large', qty: 2 }] });
   const dr = await draft(t.accessToken, cust.id, '2 blue widget large');
-  const conf = await call('POST', `/v1/ai/proposals/${dr.json().proposal.id}/confirm`, t.accessToken, {});
+  const conf = await call('POST', `/v1/apps/ai/proposals/${dr.json().proposal.id}/confirm`, t.accessToken, {});
   assert.equal(conf.statusCode, 200, conf.body);
   const orderNo = conf.json().result.orderNo as string;
 
   answer = () => JSON.stringify({ tool: 'order_status', args: { orderNo } });
-  assert.equal((await call('POST', '/v1/ai/command', t.accessToken, { text: `status of ${orderNo}` })).json().data.orderNo, orderNo);
+  assert.equal((await call('POST', '/v1/apps/ai/command', t.accessToken, { text: `status of ${orderNo}` })).json().data.orderNo, orderNo);
 
   answer = () => JSON.stringify({ tool: 'cancel_order', args: { orderNo, reason: 'customer asked to cancel' } });
-  const c1 = await call('POST', '/v1/ai/command', t.accessToken, { text: `${orderNo} cancel kar do` });
+  const c1 = await call('POST', '/v1/apps/ai/command', t.accessToken, { text: `${orderNo} cancel kar do` });
   assert.equal(c1.statusCode, 200, c1.body);
   assert.equal(c1.json().type, 'proposal');
   assert.notEqual((await ordersOf(t.tenantId))[0]!.status, 'cancelled'); // nothing happened yet
-  const done = await call('POST', `/v1/ai/proposals/${c1.json().proposal.id}/confirm`, t.accessToken, {});
+  const done = await call('POST', `/v1/apps/ai/proposals/${c1.json().proposal.id}/confirm`, t.accessToken, {});
   assert.equal(done.statusCode, 200, done.body);
   assert.equal((await ordersOf(t.tenantId))[0]!.status, 'cancelled');
 
   // order_status respects record-level access: salesperson sees own customers only
   await admin.query('UPDATE customers SET assigned_user_id=NULL WHERE id=$1', [cust.id]);
   answer = () => JSON.stringify({ tool: 'order_status', args: { orderNo } });
-  assert.equal((await call('POST', '/v1/ai/command', sp.token, { text: 'status' })).json().type, 'message');
+  assert.equal((await call('POST', '/v1/apps/ai/command', sp.token, { text: 'status' })).json().type, 'message');
 
   // draft_order through the command centre
   answer = () => JSON.stringify({ tool: 'draft_order', args: { customer: 'Sharma Traders ao6', items: [{ name: 'steel bolt m8', qty: 4 }] } });
-  const d2 = (await call('POST', '/v1/ai/command', t.accessToken, { text: 'sharma ko 4 steel bolt' })).json();
+  const d2 = (await call('POST', '/v1/apps/ai/command', t.accessToken, { text: 'sharma ko 4 steel bolt' })).json();
   assert.equal(d2.type, 'proposal');
   assert.equal(d2.proposal.payload.items[0].status, 'matched');
   assert.equal((await ordersOf(t.tenantId)).length, 1);

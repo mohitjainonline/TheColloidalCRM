@@ -19,7 +19,7 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
   const [f, setF] = useState({ provider: 'openai', model: '', apiKey: '', endpoint: '', deployment: '', apiVersion: '' });
   const load = useCallback(() => {
     api('/v1/connections').then((r) => setConns(r.data.filter((c: any) => c.kind === 'ai' && c.status !== 'disconnected'))).catch(() => {});
-    api('/v1/ai/status').then(setStatus).catch(() => {}); onChange();
+    api('/v1/apps/ai/status').then(setStatus).catch(() => {}); onChange();
   }, [onChange]);
   useEffect(() => { load(); }, [load]);
   const { err, note, setErr, setNote, act } = useAct(load);
@@ -35,7 +35,7 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
       {conns.map((c) => <tr key={c.id}><td>{c.provider}</td><td>{c.config.model}</td>
         <td><select value={c.config.role} onChange={(e) => act(() => api(`/v1/ai/connections/${c.id}`, { method: 'PATCH', body: { role: e.target.value } }), 'Role updated')}><option value="primary">primary</option><option value="fallback">fallback</option><option value="standby">standby</option></select></td>
         <td><span className="badge">{c.status}</span></td>
-        <td className="row"><button className="ghost" onClick={() => act(async () => { const r = await api(`/v1/ai/connections/${c.id}/test`, { method: 'POST', body: {} }); if (r && r.ok === false) throw new Error(r.message ?? 'Test failed'); }, 'Test passed')}>Test</button>
+        <td className="row"><button className="ghost" onClick={() => act(async () => { const r = await api(`/v1/apps/ai/connections/${c.id}/test`, { method: 'POST', body: {} }); if (r && r.ok === false) throw new Error(r.message ?? 'Test failed'); }, 'Test passed')}>Test</button>
           <button className="ghost" onClick={() => confirm('Disconnect and delete the stored key?') && act(() => api(`/v1/connections/${c.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></td></tr>)}
     </tbody></table></div>}
     <form className="panel" onSubmit={add}><b>Connect a provider</b>

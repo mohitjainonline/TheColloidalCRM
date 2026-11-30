@@ -45,10 +45,27 @@ export async function coreCustomerRoutes(app: FastifyInstance, d: { data: DataPo
     return { data: await withTenant(d.data, c.tenantId, (db) => listCustomers(db, q)) };
   });
 
+  // P18: names as people type them ("sharma traders", a code): best matches first, with how sure we are (0..1).
+  // Without customer.all the caller passes assignedTo, so a person only ever finds their own customers.
+  app.get('/internal/core/customers/match', async (req) => {
+    const c = await allowed(req, CUSTOMERS_READ);
+    const q = z.object({ q: z.string().trim().min(1).max(100), assignedTo: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(10).default(4) }).parse(req.query);
+    return { data: await withTenant(d.data, c.tenantId, async (db) => (await db.query<{ id: string; code: string; business_name: string; sim: number; exact: boolean }>(
+      `SELECT id, code, business_name, GREATEST(similarity(business_name,$1), similarity(code,$1))::float AS sim,
+              (lower(code)=lower($1) OR lower(business_name)=lower($1)) AS exact
+         FROM customers WHERE deleted_at IS NULL AND ($2::uuid IS NULL OR assigned_user_id=$2)
+          AND (lower(code)=lower($1) OR similarity(business_name,$1) > 0.25 OR business_name ILIKE '%'||replace(replace(replace($1,'\\','\\\\'),'%','\\%'),'_','\\_')||'%')
+        ORDER BY exact DESC, sim DESC LIMIT $3`, [q.q, q.assignedTo ?? null, q.limit])).rows) };
+  });
+
   app.get('/internal/core/customers/:id', async (req) => {
     const c = await allowed(req, CUSTOMERS_READ);
     const { id } = z.object({ id: uuid }).parse(req.params);
-    return withTenant(d.data, c.tenantId, (db) => getCustomer(db, id));
+    return withTenant(d.data, c.tenantId, async (db) => {
+      const cu = await getCustomer(db, id);
+      const g = cu.group_id ? (await db.query<{ name: string }>('SELECT name FROM customer_groups WHERE id=$1', [cu.group_id])).rows[0] : undefined;
+      return { ...cu, group_name: g?.name ?? null };
+    });
   });
 
   app.post('/internal/core/customers', async (req, reply) => {

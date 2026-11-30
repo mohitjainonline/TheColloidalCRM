@@ -47,6 +47,16 @@ export async function coreProductRoutes(app: FastifyInstance, d: { data: DataPoo
     return { data: await withTenant(d.data, c.tenantId, (db) => listProducts(db, { ...listQ.parse(req.query), withStock: false })) };
   });
 
+  // P18: product names as a customer writes them ("blue widget large", a SKU): best matches first, with how sure we are (0..1)
+  app.get('/internal/core/products/match', async (req) => {
+    const c = await allowed(req, PRODUCTS_READ, false);
+    const q = z.object({ q: z.string().trim().min(1).max(200), limit: z.coerce.number().int().min(1).max(10).default(3) }).parse(req.query);
+    return { data: await withTenant(d.data, c.tenantId, async (db) => (await db.query<{ id: string; sku: string; name: string; sim: number; exact: boolean }>(
+      `SELECT id, sku, name, GREATEST(similarity(name,$1), similarity(sku,$1))::float AS sim, (lower(sku)=lower($1) OR lower(name)=lower($1)) AS exact
+         FROM products WHERE deleted_at IS NULL AND is_active AND (lower(sku)=lower($1) OR similarity(name,$1) > 0.2)
+        ORDER BY exact DESC, sim DESC LIMIT $2`, [q.q, q.limit])).rows) };
+  });
+
   app.get('/internal/core/products/:id', async (req) => {
     const c = await allowed(req, PRODUCTS_READ, false);
     const { id } = z.object({ id: uuid }).parse(req.params);

@@ -14,7 +14,7 @@ function Proposal({ p, onDone }: { p: any; onDone: (r: any) => void }) {
     setErr(''); setBusy(true);
     try {
       const body = kind === 'confirm' ? { skipUnresolved: skip, resolutions: Object.entries(res).map(([i, v]) => ({ index: Number(i), ...(v.productId ? { productId: v.productId } : {}), ...(v.qty ? { qty: Number(v.qty) } : {}) })) } : undefined;
-      const r = await api(`/v1/ai/proposals/${p.id}/${kind}`, { method: 'POST', body: body ?? {} });
+      const r = await api(`/v1/apps/ai/proposals/${p.id}/${kind}`, { method: 'POST', body: body ?? {} });
       setOut(r); onDone(r);
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   }
@@ -53,18 +53,18 @@ function AssistantInner() {
   const [text, setText] = useState(''); const [results, setResults] = useState<any[]>([]);
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const [customers, setCustomers] = useState<any[]>([]); const [cid, setCid] = useState(''); const [msg, setMsg] = useState('');
-  useEffect(() => { api('/v1/ai/status').then((s) => setConfigured(s.configured)).catch(() => setConfigured(false)); api('/v1/customers?limit=100').then((r) => setCustomers(r.data)).catch(() => {}); }, []);
+  useEffect(() => { api('/v1/apps/ai/status').then((s) => setConfigured(s.configured)).catch(() => setConfigured(false)); api('/v1/customers?limit=100').then((r) => setCustomers(r.data)).catch(() => {}); }, []);
   const ask = async (path: string, body: object) => { setErr(''); setBusy(true); try { const r = await api(path, { body }); setResults([r.proposal ? { type: 'proposal', proposal: r.proposal } : r, ...results]); } catch (e) { setErr(errText(e)); } finally { setBusy(false); } };
   return (<>
     {configured === false && <div className="panel">Your AI is not connected yet. <a href="/app/apps">Finish setup in Apps</a>.</div>}
     <div className="panel"><label>Ask or tell it what to do (English / Hindi / Hinglish)</label>
-      <div className="row"><input style={{ flex: 1, minWidth: 240 }} placeholder="e.g. Sharma Traders ka balance kitna hai?" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && text.trim().length > 1 && !busy) ask('/v1/ai/command', { text }); }} />
-        <button className="primary" disabled={busy || text.trim().length < 2} onClick={() => ask('/v1/ai/command', { text })}>Run</button></div>
+      <div className="row"><input style={{ flex: 1, minWidth: 240 }} placeholder="e.g. Sharma Traders ka balance kitna hai?" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && text.trim().length > 1 && !busy) ask('/v1/apps/ai/command', { text }); }} />
+        <button className="primary" disabled={busy || text.trim().length < 2} onClick={() => ask('/v1/apps/ai/command', { text })}>Run</button></div>
       <p className="muted">Only your request text goes to your AI provider, not your customer data. Changes always need your confirmation.</p></div>
     <div className="panel"><b>Create an order from a customer&apos;s message</b>
       <label>Customer</label><select value={cid} onChange={(e) => setCid(e.target.value)}><option value="">Select…</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.business_name}</option>)}</select>
       <label>Message</label><textarea value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Paste the WhatsApp message here" />
-      <p><button className="primary" disabled={busy || !cid || msg.trim().length < 2} onClick={() => ask('/v1/ai/order-drafts', { customerId: cid, text: msg })}>Draft order</button></p></div>
+      <p><button className="primary" disabled={busy || !cid || msg.trim().length < 2} onClick={() => ask('/v1/apps/ai/order-drafts', { customerId: cid, text: msg })}>Draft order</button></p></div>
     {err && <div className="err">{err}</div>}
     {results.map((r, i) => <Result key={i} r={r} />)}</>);
 }

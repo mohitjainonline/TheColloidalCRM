@@ -14,8 +14,7 @@ import { pricingRoutes } from './modules/pricing/routes.js';
 import { goneRoutes } from './modules/gone/routes.js';
 import { connectionRoutes } from './modules/integrations/routes.js';
 import { whatsappRoutes } from './modules/whatsapp/routes.js';
-import { AiGateway } from './modules/ai/gateway.js';
-import { aiRoutes, assistantRoutes } from './modules/ai/routes.js';
+import { aiConnectionRoutes } from './modules/ai/routes.js';
 import { webhookRoutes } from './modules/webhooks/routes.js';
 import { webhookRelay } from './modules/webhooks/delivery.js';
 import { dataStoreRoutes } from './modules/datastore/routes.js';
@@ -36,7 +35,6 @@ import { EventBus } from './modules/bus/bus.js';
 import { HostedStores } from './modules/datastore/hosted.js';
 import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
-import type { FetchLike } from './modules/ai/types.js';
 import type { StoragePort } from '@crm/ports';
 import { paymentWebhookRoutes } from './modules/integrations/gateway.js';
 import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
@@ -60,8 +58,6 @@ export interface Deps {
   pool: Pool;            // crm_app pool (RLS enforced) – all tenant data
   adminPool: Pool;       // crm_admin pool – ONLY for identity/platform operations (login, signup)
   otpSender?: OtpSender;
-  aiFetch?: FetchLike;          // HTTP client for AI providers (tests inject a fake)
-  aiSleep?: (ms: number) => Promise<void>;
   dataStoreHooks?: DataStoreHooks; // tests only
   webhookLookup?: (host: string) => Promise<string[]>; // tests only: replaces real DNS when validating webhook URLs
   storage?: StoragePort;        // file storage (unused since 13f: invoice PDFs are made by the Inventory app)
@@ -71,7 +67,7 @@ export interface Deps {
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, aiFetch, aiSleep, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -163,9 +159,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, aiFetch, ai
   await integrationCatalogRoutes(app, pool);
   await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks, devApps, hosted });
   await webhookRoutes(app, { pool, vault, lookup: webhookLookup });
-  const aiGateway = new AiGateway({ pool, vault, fetchImpl: aiFetch, sleep: aiSleep });
-  await aiRoutes(app, { pool, data: router, gateway: aiGateway, inventory });
-  await assistantRoutes(app, { pool: router, gateway: aiGateway, inventory });
+  // AI: core keeps the connections; the assistant itself is the AI app's (P18)
+  await aiConnectionRoutes(app, { pool });
   // WhatsApp: core keeps Meta's one webhook address and the number registry; the rest is the WhatsApp app's (P17)
   await whatsappRoutes(app, { pool, adminPool, vault, gate, signingKey, ...appTarget, appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN });
   // payment gateways' webhook: the public address stays here, the work is done by the Online payments app (P16)

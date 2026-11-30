@@ -429,6 +429,18 @@ Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
   - A test signup (`Deploy Check (test)`, deploy-check@example.com) went: empty workspace → App Store → Orders with its dependencies → customer, product, price quote, confirmed order → Billing page → events on the bus.
 - **Rollback:** the images `crm-api:before-20261128` / `crm-web:before-20261128`, `/data/caddy/Caddyfile.before-20261128`, `/root/crm.env.before-deploy-20261128`, and the backup taken just before (`/data/backups/db/20261128-145411`). Migrations 009–013 only add things; going back to the old images works with them in place.
 
+**P18, built 2026-11-30: the AI assistant app (`apps/ai`, its own container).**
+- **What it does:** the provider gateway (OpenAI, Anthropic, Gemini, Azure OpenAI; limits, one retry, explicit fallback, usage metadata), customer summaries, order drafts from a customer's message, the command centre and the proposals a person confirms. Store prefix `ai_`: `ai_usage` (metadata only) and `ai_proposals`.
+- **What core keeps:** the AI connections (keys in the vault; creating them, the Azure endpoint check, and `PATCH /v1/ai/connections/:id` for role and model).
+- **New internal APIs for it:**
+  - `GET /internal/core/connections/ai[?id=&all=1]` and `POST /internal/core/connections/ai/:id/health` (scope `core:ai_connections`). `all=1` also returns keys marked "error", so a fixed key can be tested again. The health report marks a key the provider rejected.
+  - `GET /internal/core/customers/match?q=&assignedTo=` and `GET /internal/core/products/match?q=`: core's trigram similarity search (Postgres `pg_trgm` stays with the data). The app never sees more customers than the person may.
+  - `GET /internal/core/customers/:id` now also returns `group_name`; `GET /internal/core/workspace` returns `settings.aiLimits` (per-workspace limit overrides).
+- **Balances, orders, invoices:** from the Inventory app (`customer_summary`, `recent_orders`, `list_invoices`); a confirmed draft is `create_order` with source `crm_sales` and the person in `uid`; a confirmed cancel is `change_order_status`. The confirm runs in one store transaction, so two concurrent confirms can never both act.
+- **Screens:** the Assistant page and the AI setup panel stay in the web shell and call the app at `/v1/apps/ai/*` (the gateway is for people). Old core addresses (`/v1/ai/status`, `/v1/ai/command`, `/v1/ai/order-drafts`, `/v1/ai/proposals*`, `/v1/ai/usage`, `/v1/ai/connections/:id/test`, `/v1/customers/:id/ai/summary`) answer `410 moved_to_ai_app`.
+- **Audit:** confirmations are recorded on the proposal itself (who, when, what was created); core's audit log no longer gets `ai.proposal.*` rows.
+- **Setup guide:** `docs/guides/ai-assistant.md`.
+
 **P17, built and live 2026-11-30: the WhatsApp Business app (`apps/whatsapp`, its own container).**
 - **What it does:** conversations, messages and consents (store prefix `wa_`: `wa_conversations`, `wa_messages`, `wa_processed`, `wa_consents`), the ordering bot, sending with retries, and the Chats inbox screen (`apps/whatsapp/ui/app.js`, menu "WhatsApp chats").
 - **What core keeps (platform-wide by nature):** Meta's ONE webhook address (`/api/webhooks/whatsapp`, signed with the platform's `META_APP_SECRET`, plus the verify-token handshake), the number → workspace registry (`wa_accounts`), and connecting/disconnecting a number (the token in core's vault). For each delivery core checks the signature, finds the workspace of each business number, checks it has the app, and forwards that workspace's messages and receipts to the app's `inbound` operation. One workspace's failure makes core answer an error, so Meta retries; the app ignores what it already processed.

@@ -22,7 +22,7 @@ let h: CoreWithInventory;   // the real apps next to core (WhatsApp inbound goes
 before(async () => {
   if (!enabled) return;
   // the REAL product default: DEFAULT_APPS is empty (the test script sets it to 'all' for the other suites)
-  h = await coreWithInventory({ config: { DEFAULT_APPS: '', DEV_APPS: '' }, whatsapp: { sender }, aiFetch: (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch });
+  h = await coreWithInventory({ config: { DEFAULT_APPS: '', DEV_APPS: '' }, whatsapp: { sender }, ai: { aiFetch: (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch } });
   app = h.core; admin = h.admin;
 });
 after(async () => { if (h) await h.close(); });
@@ -60,8 +60,8 @@ test('NEW WORKSPACE IS EMPTY: no apps at all, and every app route (Customers inc
   const id = randomUUID();
   const refused: [string, string, unknown?][] = [
     ['GET', '/v1/customers'], ['POST', '/v1/customers', { businessName: 'X' }], ['GET', '/v1/customer-groups'], ['GET', '/v1/products'], ['GET', '/v1/price-lists'],
-    ['GET', `/v1/customers/${id}/price`], ['GET', '/v1/ai/status'],
-    ['POST', `/v1/customers/${id}/ai/summary`, {}], ['GET', '/v1/apps/whatsapp/conversations'], ['GET', '/v1/whatsapp/accounts'], ['GET', '/v1/webhooks/endpoints'],
+    ['GET', `/v1/customers/${id}/price`], ['GET', '/v1/apps/ai/status'],
+    ['POST', `/v1/apps/ai/customers/${id}/summary`, {}], ['GET', '/v1/apps/whatsapp/conversations'], ['GET', '/v1/whatsapp/accounts'], ['GET', '/v1/webhooks/endpoints'],
     ['GET', '/v1/apps/payments/requests'], ['GET', '/v1/apps/inventory/orders']
   ];
   for (const [m, url, body] of refused) {
