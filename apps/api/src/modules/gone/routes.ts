@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify';
  * the gateway at /v1/apps/inventory/... (and its screens in the app). The old addresses answer 410 Gone with the new one,
  * so an old integration fails clearly instead of reading stale data. Payment links moved to the Online payments app (P16).
  */
-const GONE: [method: 'GET' | 'POST', path: string, now: string][] = [
+const GONE: [method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, now: string][] = [
   ['POST', '/v1/orders', '/v1/apps/inventory/orders'],
   ['GET', '/v1/orders', '/v1/apps/inventory/orders'],
   ['GET', '/v1/orders/:id', '/v1/apps/inventory/orders/:id'],
@@ -40,10 +40,19 @@ const GONE: [method: 'GET' | 'POST', path: string, now: string][] = [
   ['GET', '/v1/ai/proposals', '/v1/apps/ai/proposals'],
   ['GET', '/v1/ai/proposals/:id', '/v1/apps/ai/proposals/:id'],
   ['POST', '/v1/ai/proposals/:id/confirm', '/v1/apps/ai/proposals/:id/confirm'],
-  ['POST', '/v1/ai/proposals/:id/reject', '/v1/apps/ai/proposals/:id/reject']
+  ['POST', '/v1/ai/proposals/:id/reject', '/v1/apps/ai/proposals/:id/reject'],
+  // P19: Connect other tools (webhooks) is its own app
+  ['GET', '/v1/webhooks/events', '/v1/apps/webhooks/events'],
+  ['POST', '/v1/webhooks/endpoints', '/v1/apps/webhooks/endpoints'],
+  ['GET', '/v1/webhooks/endpoints', '/v1/apps/webhooks/endpoints'],
+  ['PATCH', '/v1/webhooks/endpoints/:id', '/v1/apps/webhooks/endpoints/:id'],
+  ['DELETE', '/v1/webhooks/endpoints/:id', '/v1/apps/webhooks/endpoints/:id'],
+  ['POST', '/v1/webhooks/endpoints/:id/rotate-secret', '/v1/apps/webhooks/endpoints/:id/rotate-secret'],
+  ['POST', '/v1/webhooks/endpoints/:id/test', '/v1/apps/webhooks/endpoints/:id/test'],
+  ['GET', '/v1/webhooks/endpoints/:id/deliveries', '/v1/apps/webhooks/endpoints/:id/deliveries']
 ];
 
-const MOVED: Record<string, { code: string; name: string }> = { inventory: { code: 'inventory', name: 'Inventory' }, payments: { code: 'payments', name: 'Online payments' }, whatsapp: { code: 'whatsapp', name: 'WhatsApp Business' }, ai: { code: 'ai', name: 'AI assistant' } };
+const MOVED: Record<string, { code: string; name: string }> = { inventory: { code: 'inventory', name: 'Inventory' }, payments: { code: 'payments', name: 'Online payments' }, whatsapp: { code: 'whatsapp', name: 'WhatsApp Business' }, ai: { code: 'ai', name: 'AI assistant' }, webhooks: { code: 'webhooks', name: 'Connect other tools' } };
 const appOf = (now: string) => now.split('/')[3]!;
 
 export async function goneRoutes(app: FastifyInstance): Promise<void> {

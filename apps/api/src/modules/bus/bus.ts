@@ -8,8 +8,6 @@ import { APPS, isOffered } from '../marketplace/registry.js';
 export interface BusEvent { eventId: string; tenantId: string; type: string; payload: unknown }
 export interface BusDeps extends AppTarget {
   adminPool: Pool; gate: EntitlementGate; signingKey?: KeyObject; devApps: readonly string[];
-  /** Events from container apps also go here (core's own consumers, e.g. the workspace's webhooks). Must be idempotent per eventId. */
-  relay?: (source: string, e: BusEvent) => Promise<void>;
 }
 
 const MAX_AGE_MS = 24 * 3_600_000;                     // after a day of failures a delivery is parked (shown to admins, never lost silently)
@@ -43,8 +41,6 @@ export class EventBus {
           await c.query('INSERT INTO app_event_deliveries (event_id, target_app, tenant_id) VALUES ($1,$2,$3)', [e.eventId, target, e.tenantId]);
       }
     });
-    // every time, not only for new events: if the relay failed before, the app's retry of the same batch completes it
-    if (source !== 'core' && this.d.relay) for (const e of events) await this.d.relay(source, e);
     return { accepted };
   }
 

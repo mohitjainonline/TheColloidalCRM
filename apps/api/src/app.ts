@@ -15,8 +15,6 @@ import { goneRoutes } from './modules/gone/routes.js';
 import { connectionRoutes } from './modules/integrations/routes.js';
 import { whatsappRoutes } from './modules/whatsapp/routes.js';
 import { aiConnectionRoutes } from './modules/ai/routes.js';
-import { webhookRoutes } from './modules/webhooks/routes.js';
-import { webhookRelay } from './modules/webhooks/delivery.js';
 import { dataStoreRoutes } from './modules/datastore/routes.js';
 import { DataRouter } from './modules/datastore/router.js';
 import { EntitlementGate } from './modules/marketplace/entitlements.js';
@@ -59,7 +57,6 @@ export interface Deps {
   adminPool: Pool;       // crm_admin pool – ONLY for identity/platform operations (login, signup)
   otpSender?: OtpSender;
   dataStoreHooks?: DataStoreHooks; // tests only
-  webhookLookup?: (host: string) => Promise<string[]>; // tests only: replaces real DNS when validating webhook URLs
   storage?: StoragePort;        // file storage (unused since 13f: invoice PDFs are made by the Inventory app)
   appFetch?: typeof fetch;      // HTTP client the apps gateway uses to reach app containers (tests only)
   platformRazorpay?: PlatformRazorpay; // the platform's Razorpay client for SaaS billing (tests inject a fake)
@@ -67,7 +64,7 @@ export interface Deps {
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, webhookLookup, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -153,12 +150,11 @@ export async function buildApp({ config, pool, adminPool, otpSender, webhookLook
   await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
   await gatewayRoutes(app, { gate, devApps, signingKey, ...appTarget });
-  const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget, relay: webhookRelay(pool, (t, s) => gate.has(t, s)) });
+  const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
   await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, bus, signingKey, devApps, data: router, control: pool, ...appTarget });
-  await integrationCatalogRoutes(app, pool);
+  await integrationCatalogRoutes(app, { pool, gate, signingKey, ...appTarget });
   await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks, devApps, hosted });
-  await webhookRoutes(app, { pool, vault, lookup: webhookLookup });
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
   await aiConnectionRoutes(app, { pool });
   // WhatsApp: core keeps Meta's one webhook address and the number registry; the rest is the WhatsApp app's (P17)

@@ -62,3 +62,11 @@ services:
     environment:
       <<: *app-env
       APP_PRIVATE_KEY: ${APP_KEY_AI:-}
+
+  # Connect other tools: signed webhooks to Zapier, Make, n8n or the workspace's own server (P19)
+  app-webhooks:
+    <<: *app
+    image: crm-app-webhooks
+    environment:
+      <<: *app-env
+      APP_PRIVATE_KEY: ${APP_KEY_WEBHOOKS:-}

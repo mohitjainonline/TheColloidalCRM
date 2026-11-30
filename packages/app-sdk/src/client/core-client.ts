@@ -125,6 +125,15 @@ export class CoreClient {
       this.request<{ ok: true }>(`/internal/core/connections/ai/${encodeURIComponent(id)}/health`, tenantId, 'POST', { status, error })
   };
 
+  /**
+   * Core's vault (permission core:vault): seal a secret of this app before storing it, open it when it is needed. A sealed
+   * value opens only for this app, in this workspace, for the same ref. Keep opened values in memory only; never log them.
+   */
+  readonly vault = {
+    seal: (tenantId: string, ref: string, value: string) => this.request<{ sealed: string }>('/internal/core/vault/seal', tenantId, 'POST', { ref, value }).then((r) => r.sealed),
+    open: (tenantId: string, ref: string, sealed: string) => this.request<{ value: string }>('/internal/core/vault/open', tenantId, 'POST', { ref, sealed }).then((r) => r.value)
+  };
+
   /** Calls another app's internal API, e.g. call('inventory', '/reserve', { tenantId, method: 'POST', body }). */
   call<T = unknown>(targetApp: string, path: string, c: CallOptions): Promise<T> {
     if (!/^[a-z][a-z0-9-]{1,30}$/.test(targetApp)) throw new Error(`bad app slug "${targetApp}"`);

@@ -61,7 +61,7 @@ test('NEW WORKSPACE IS EMPTY: no apps at all, and every app route (Customers inc
   const refused: [string, string, unknown?][] = [
     ['GET', '/v1/customers'], ['POST', '/v1/customers', { businessName: 'X' }], ['GET', '/v1/customer-groups'], ['GET', '/v1/products'], ['GET', '/v1/price-lists'],
     ['GET', `/v1/customers/${id}/price`], ['GET', '/v1/apps/ai/status'],
-    ['POST', `/v1/apps/ai/customers/${id}/summary`, {}], ['GET', '/v1/apps/whatsapp/conversations'], ['GET', '/v1/whatsapp/accounts'], ['GET', '/v1/webhooks/endpoints'],
+    ['POST', `/v1/apps/ai/customers/${id}/summary`, {}], ['GET', '/v1/apps/whatsapp/conversations'], ['GET', '/v1/whatsapp/accounts'], ['GET', '/v1/apps/webhooks/endpoints'],
     ['GET', '/v1/apps/payments/requests'], ['GET', '/v1/apps/inventory/orders']
   ];
   for (const [m, url, body] of refused) {

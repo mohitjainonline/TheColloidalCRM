@@ -98,17 +98,17 @@ export function WebhooksPanel({ onChange }: { onChange: () => void }) {
   const [f, setF] = useState({ url: '', description: '', all: true, picked: [] as string[] });
   const [secret, setSecret] = useState<{ id: string; secret: string } | null>(null);
   const [log, setLog] = useState<{ id: string; rows: any[] } | null>(null);
-  const load = useCallback(() => { api('/v1/webhooks/endpoints').then((r) => setRows(r.data)).catch(() => {}); onChange(); }, [onChange]);
-  useEffect(() => { load(); api('/v1/webhooks/events').then((r) => setEvents(r.events)).catch(() => {}); }, [load]);
+  const load = useCallback(() => { api('/v1/apps/webhooks/endpoints').then((r) => setRows(r.data)).catch(() => {}); onChange(); }, [onChange]);
+  useEffect(() => { load(); api('/v1/apps/webhooks/events').then((r) => setEvents(r.events)).catch(() => {}); }, [load]);
   const { err, note, setErr, act } = useAct(load);
   async function add(e: FormEvent) {
     e.preventDefault(); setErr('');
     await act(async () => {
-      const r = await api('/v1/webhooks/endpoints', { body: { url: f.url, ...(f.description ? { description: f.description } : {}), events: f.all ? ['*'] : f.picked } });
+      const r = await api('/v1/apps/webhooks/endpoints', { body: { url: f.url, ...(f.description ? { description: f.description } : {}), events: f.all ? ['*'] : f.picked } });
       setSecret({ id: r.id, secret: r.secret }); setF({ url: '', description: '', all: true, picked: [] });
     }, 'Endpoint added.');
   }
-  const showLog = async (id: string) => { if (log?.id === id) return setLog(null); try { setLog({ id, rows: (await api(`/v1/webhooks/endpoints/${id}/deliveries`)).data }); } catch (x) { setErr(errText(x)); } };
+  const showLog = async (id: string) => { if (log?.id === id) return setLog(null); try { setLog({ id, rows: (await api(`/v1/apps/webhooks/endpoints/${id}/deliveries`)).data }); } catch (x) { setErr(errText(x)); } };
   return (<div>
     <p className="muted">Send signed JSON events to any HTTPS URL: Zapier, Make, n8n, or your own server. That is also the bridge to Zoho, Google Sheets and other tools today.</p>
     {secret && <div className="panel" style={{ border: '2px solid var(--accent)' }}><b>Signing secret (shown only once)</b>
@@ -119,11 +119,11 @@ export function WebhooksPanel({ onChange }: { onChange: () => void }) {
         <tr key={w.id}><td style={{ wordBreak: 'break-all' }}>{w.url}{w.description && <div className="muted">{w.description}</div>}</td><td>{w.events.join(', ')}</td>
           <td>{w.active ? <span className="badge">active</span> : <span className="badge" style={{ color: '#d33' }}>off</span>}{w.consecutive_failures > 0 && <div className="muted">{w.consecutive_failures} failed in a row</div>}{w.pending > 0 && <div className="muted">{w.pending} pending</div>}</td>
           <td className="row">
-            <button className="ghost" onClick={() => act(() => api(`/v1/webhooks/endpoints/${w.id}/test`, { method: 'POST', body: {} }), 'Test event queued. Open the log in a few seconds.')}>Test</button>
+            <button className="ghost" onClick={() => act(() => api(`/v1/apps/webhooks/endpoints/${w.id}/test`, { method: 'POST', body: {} }), 'Test event queued. Open the log in a few seconds.')}>Test</button>
             <button className="ghost" onClick={() => showLog(w.id)}>Log</button>
-            <button className="ghost" onClick={() => act(() => api(`/v1/webhooks/endpoints/${w.id}`, { method: 'PATCH', body: { active: !w.active } }), w.active ? 'Turned off' : 'Turned on')}>{w.active ? 'Turn off' : 'Turn on'}</button>
-            <button className="ghost" onClick={() => confirm('Create a new secret? The old one stops working.') && act(async () => { const r = await api(`/v1/webhooks/endpoints/${w.id}/rotate-secret`, { method: 'POST', body: {} }); setSecret({ id: w.id, secret: r.secret }); }, 'New secret created')}>New secret</button>
-            <button className="ghost" onClick={() => confirm('Delete this endpoint and its delivery log?') && act(() => api(`/v1/webhooks/endpoints/${w.id}`, { method: 'DELETE' }), 'Deleted')}>Delete</button></td></tr>
+            <button className="ghost" onClick={() => act(() => api(`/v1/apps/webhooks/endpoints/${w.id}`, { method: 'PATCH', body: { active: !w.active } }), w.active ? 'Turned off' : 'Turned on')}>{w.active ? 'Turn off' : 'Turn on'}</button>
+            <button className="ghost" onClick={() => confirm('Create a new secret? The old one stops working.') && act(async () => { const r = await api(`/v1/apps/webhooks/endpoints/${w.id}/rotate-secret`, { method: 'POST', body: {} }); setSecret({ id: w.id, secret: r.secret }); }, 'New secret created')}>New secret</button>
+            <button className="ghost" onClick={() => confirm('Delete this endpoint and its delivery log?') && act(() => api(`/v1/apps/webhooks/endpoints/${w.id}`, { method: 'DELETE' }), 'Deleted')}>Delete</button></td></tr>
         {log?.id === w.id && <tr key={w.id + 'l'}><td colSpan={4}>{!log!.rows.length ? <span className="muted">No deliveries yet.</span> :
           <table><thead><tr><th>When</th><th>Event</th><th>Status</th><th>Tries</th><th>Result</th></tr></thead><tbody>{log!.rows.map((d) => <tr key={d.id}><td>{String(d.created_at).slice(0, 19).replace('T', ' ')}</td><td>{d.event_type}</td><td><span className="badge">{d.status}</span></td><td>{d.attempts}</td><td>{d.error ?? (d.response_status ? `HTTP ${d.response_status}` : '')}</td></tr>)}</tbody></table>}</td></tr>}
       </Fragment>))}</tbody></table></div>}

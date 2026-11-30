@@ -2,7 +2,7 @@ import PgBoss from 'pg-boss';
 import { createPool, withTenant, withTx } from '@crm/db';
 import { SecretVault, loadConfig } from '@crm/shared';
 import { pokeWhatsAppFlush } from './modules/whatsapp/routes.js';
-import { deliverDue, enqueueEvent } from './modules/webhooks/delivery.js';
+import { pokeApp } from './modules/apps-clients/poke.js';
 import { DataRouter } from './modules/datastore/router.js';
 import { pollOutboxOnce } from './modules/events/outbox.js';
 import { EntitlementGate } from './modules/marketplace/entitlements.js';
@@ -52,8 +52,7 @@ await boss.work<{ eventId: string; tenantId: string; eventType: string; entityId
     for (const job of jobs) {
       const { tenantId, eventType, eventId, entityId, payload } = job.data;
       await withTenant(appPool, tenantId, async (c) => {
-        // fan out to the tenant's webhook endpoints (delivery itself happens in the timer below, with retries)
-        if (await gate.has(tenantId, 'webhooks')) await enqueueEvent(c, tenantId, { id: eventId, type: eventType, entityId, payload });
+        // apps in their own containers get it through the bus, the Webhooks app (P19) included
         // apps in their own containers that consume this event get it through the bus (strangler bridge)
         await bridgeLegacyEvent(bus, { eventId, tenantId, eventType, entityId, payload });
         // TODO: other module handlers (workflows, notifications, ...)
@@ -90,7 +89,8 @@ const busTimer = setInterval(() => {
 
 const lifecycleTimer = setInterval(() => { billing.runLifecycle().catch((e) => console.error('billing lifecycle failed', (e as Error).message)); }, 10 * 60_000);
 
-const webhookTimer = setInterval(() => { deliverDue({ adminPool, vault }).catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 5000);
+// webhook deliveries (Connect other tools, P19): the app sends what is due for each workspace that has it
+const webhookTimer = setInterval(() => { pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'webhooks', 'deliver').catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 10000);
 
 const shutdown = async () => {
   stopping = true;

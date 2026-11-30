@@ -56,7 +56,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - ✅ **P16: Online Payments (built and live 2026-11-29)** (Razorpay connect, payment links, webhook) + setup guide (`docs/guides/online-payments.md`)
 - ✅ **P17: WhatsApp Business (built and live 2026-11-30)** (Meta webhook, bot, chats) + setup guide (`docs/guides/whatsapp.md`)
 - ✅ **P18: AI Assistant (built and live 2026-11-30)** (BYOAI gateway, proposals) + key setup guide (`docs/guides/ai-assistant.md`)
-- **P19: Webhooks / Connect other tools** + Zapier/Make/n8n guide
+- ✅ **P19: Webhooks / Connect other tools (built 2026-11-30)** + Zapier/Make/n8n guide (`docs/guides/connect-other-tools.md`)
 - **P20: Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores aur master data (Customers, Products + pricing) bache.
 
 ## D. Database adapters (SDK me, har app ko milenge)

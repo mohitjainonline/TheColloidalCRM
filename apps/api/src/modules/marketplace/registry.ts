@@ -66,7 +66,12 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
     description: 'Bring your own AI (OpenAI, Claude, Gemini or Azure). Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
-  { slug: 'webhooks', runtime: 'core', name: 'Connect other tools', icon: '🔌', tagline: 'Send events to Zapier, Make, n8n or your own server.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
+  // its own container (apps/webhooks, P19): consumes every public event from the bus; secrets sealed by core's vault
+  { slug: 'webhooks', runtime: 'container', permissions: ['core:vault'],
+    provides: [{ name: 'deliver', scope: 'webhooks:deliver', write: true }, { name: 'counts', scope: 'webhooks:read' }],
+    consumes: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received', 'whatsapp.unknown_contact',
+      'customer.created', 'customer.updated', 'customer.deleted', 'product.created', 'product.updated', 'product.deleted'],
+    name: 'Connect other tools', icon: '🔌', tagline: 'Send events to Zapier, Make, n8n or your own server.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Sends a signed message to any web address whenever an order, invoice or payment happens. This is how you reach Zoho, Google Sheets and more today.',
     adds: ['Webhook endpoints and delivery log'] },
   { slug: 'hello', runtime: 'container', devOnly: true, name: 'Hello', icon: '👋', tagline: 'Sample app for developers.', setup: 'none', dependsOn: [], priceMonthlyInr: 0, trialDays: 0,

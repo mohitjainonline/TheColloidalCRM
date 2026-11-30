@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { assertPublicUrl, isPublicIp } from './safety.js';
-import { sign } from './delivery.js';
+import { sign } from './app.js';
 
 test('isPublicIp: private, loopback, link-local, metadata, mapped and reserved ranges are refused', () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '255.255.255.255',
