@@ -52,12 +52,12 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
   - ✅ **13c (done 2026-11-29)** UI: orders, invoices, stock screens Inventory app se (gateway ke through). Payment link button 13d/P16 me (Payments app ka kaam).
   - ✅ **13d (done 2026-11-29)** core ke WhatsApp bot, AI, Razorpay webhook, workspace counts ko Inventory ki API pe le jana; product.created se stock row.
   - ✅ **13e (done 2026-11-29)** App Store: orders+invoices ko inventory me milana, subscriptions migrate, dependencies (WhatsApp/Payments → Inventory).
-  - ✅ **13f (done and live 2026-11-29)** deploy (container + keys), purane core routes 410, purana demo data abhi core tables me rakha hai (kahin dikhta nahi; kehne par delete).
+  - ✅ **13f (done and live 2026-11-29)** deploy (container + keys), purane core routes 410, purana demo data P20 (2026-12-01) me hata diya (backup me hai).
 - ✅ **P16: Online Payments (built and live 2026-11-29)** (Razorpay connect, payment links, webhook) + setup guide (`docs/guides/online-payments.md`)
 - ✅ **P17: WhatsApp Business (built and live 2026-11-30)** (Meta webhook, bot, chats) + setup guide (`docs/guides/whatsapp.md`)
 - ✅ **P18: AI Assistant (built and live 2026-11-30)** (BYOAI gateway, proposals) + key setup guide (`docs/guides/ai-assistant.md`)
-- ✅ **P19: Webhooks / Connect other tools (built 2026-11-30)** + Zapier/Make/n8n guide (`docs/guides/connect-other-tools.md`)
-- ✅ **P20 (built 2026-12-01): Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores aur master data (Customers, Products + pricing) bache.
+- ✅ **P19: Webhooks / Connect other tools (built 2026-11-30, live 2026-12-01)** + Zapier/Make/n8n guide (`docs/guides/connect-other-tools.md`)
+- ✅ **P20 (built and live 2026-12-01): Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores aur master data (Customers, Products + pricing) bache.
 
 ## D. Database adapters (SDK me, har app ko milenge)
 - **P21: Postgres adapter final** (abhi ka routing SDK me) + migrator/runtime alag users + health monitor + circuit breaker.
