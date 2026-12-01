@@ -33,7 +33,6 @@ import { EventBus } from './modules/bus/bus.js';
 import { HostedStores } from './modules/datastore/hosted.js';
 import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
-import type { StoragePort } from '@crm/ports';
 import { paymentWebhookRoutes } from './modules/integrations/gateway.js';
 import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
 
@@ -57,7 +56,6 @@ export interface Deps {
   adminPool: Pool;       // crm_admin pool – ONLY for identity/platform operations (login, signup)
   otpSender?: OtpSender;
   dataStoreHooks?: DataStoreHooks; // tests only
-  storage?: StoragePort;        // file storage (unused since 13f: invoice PDFs are made by the Inventory app)
   appFetch?: typeof fetch;      // HTTP client the apps gateway uses to reach app containers (tests only)
   platformRazorpay?: PlatformRazorpay; // the platform's Razorpay client for SaaS billing (tests inject a fake)
   exposeBilling?: (b: BillingService) => void; // tests only: run the billing lifecycle on this app's own instance
@@ -146,10 +144,10 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await goneRoutes(app);   // old order / invoice / payment / stock routes: 410, they live in the Inventory app (13f)
   await connectionRoutes(app, pool, vault, gate);
   await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory });
-  await marketplaceRoutes(app, { pool, marketplace });
   await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
   await gatewayRoutes(app, { gate, devApps, signingKey, ...appTarget });
+  await marketplaceRoutes(app, { pool, marketplace, gate, signingKey, ...appTarget });
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
   await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, bus, signingKey, devApps, data: router, control: pool, ...appTarget });

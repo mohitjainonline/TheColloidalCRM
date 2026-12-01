@@ -75,10 +75,10 @@ test('customers: create (auto code), read, update, validation, soft delete', { s
   assert.equal((await call('GET', `/v1/customers/${c2.id}`, t.accessToken)).statusCode, 404);
 });
 
-test('products: create with stock row, hsn validation, duplicate sku, soft delete', { skip }, async () => {
+test('products: create (no stock columns in core: stock is the Inventory app\'s), hsn validation, duplicate sku, soft delete', { skip }, async () => {
   const t = await newTenant('prod');
   const p = await mkProduct(t, 'RICE-1', { minOrderQty: 5, qtyMultiple: 5 });
-  assert.equal(p.available, '0.000');
+  assert.ok(!('available' in p) && !('on_hand' in p));
   assert.equal((await call('POST', '/v1/products', t.accessToken, { sku: 'RICE-1', name: 'dup', basePrice: 1 })).statusCode, 409);
   assert.equal((await call('POST', '/v1/products', t.accessToken, { sku: 'X', name: 'x', basePrice: 1, hsnSac: 'abc' })).statusCode, 400);
   assert.equal((await call('POST', '/v1/products', t.accessToken, { sku: 'N', name: 'n', basePrice: -5 })).statusCode, 400);

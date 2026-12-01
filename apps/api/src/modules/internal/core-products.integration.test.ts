@@ -47,7 +47,7 @@ const code = async (p: Promise<unknown>) => { try { await p; return 'ok'; } catc
 test('CORE PRODUCTS API: an app lists and reads products (no stock columns), with the same rules, audit and events', { skip }, async () => {
   const t = await workspace('cp1');
   const p = (await call('POST', '/v1/products', t.accessToken, { sku: 'W-1', name: 'Widget', basePrice: 100, taxRate: 18 })).json();
-  assert.equal(Number(p.on_hand), 0);   // people see stock (Inventory is on in tests)
+  assert.ok(!('on_hand' in p));                                       // no stock in core any more (P20): it is the Inventory app's
   const viaApp = await orders.products.get(t.tenantId, p.id);
   assert.equal(viaApp.sku, 'W-1');
   assert.ok(!('on_hand' in viaApp) && !('reserved' in viaApp) && !('available' in viaApp));   // stock belongs to Inventory, not to every app

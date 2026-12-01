@@ -367,14 +367,27 @@ deploy/apps.compose.yml           one app-<slug> service per app (P10)
 deploy/gen-app-keys.mjs           core + app keys into /data/crm.env (P10)
 scripts/build-apps.sh             build base + app images (P10)
 
-apps/api/                         core today (P20 shrinks it to login, workspace, billing, marketplace, data stores)
-  src/modules/marketplace/        app registry, subscriptions, entitlement gate (P4)
+apps/api/                         core (after P20): login, workspace, billing, marketplace, data stores, master data
+  src/modules/identity/           signup, login, sessions, roles, users
   src/modules/workspace/          workspace summary and business profile
+  src/modules/marketplace/        app registry, subscriptions, entitlement gate (P4)
+  src/modules/saas-billing/       Razorpay subscriptions, webhooks, GST invoices for app fees, lifecycle (P6)
+  src/modules/datastore/          the workspace's own database (BYODB), hosted stores, the data router
+  src/modules/crm/                Customers (master data)
+  src/modules/catalog/            Products (master data)
+  src/modules/pricing/            price lists, customer prices, the pricing engine
+  src/modules/integrations/       connections vault, integrations catalogue, the public payment-webhook address (-> Online payments)
+  src/modules/whatsapp/           Meta's public webhook address + number registry (-> WhatsApp app)
+  src/modules/ai/                 AI connections (role, model); the assistant is the AI app's
   src/modules/gateway/            /v1/apps/<slug>/* -> app container (P5)
-  src/modules/saas-billing/       Razorpay subscriptions, webhooks, GST invoices, lifecycle (P6)
-  src/modules/internal/           app -> core API: app key auth, store resolution (P7), app calls and events in (P8)
-  src/modules/bus/                event bus: fan-out, delivery with retry, legacy bridge (P8)
-apps/web/                         web shell + marketing site
+  src/modules/internal/           app -> core API: keys, stores, customers, products, pricing, workspace, connections, vault, app calls, events
+  src/modules/bus/                event bus: fan-out, delivery with retry, bridge from core's outbox (P8)
+  src/modules/apps-clients/       core calling apps: callAppOp, InventoryClient, pokeApp (the worker's regular calls)
+  src/modules/gone/               410 answers for the old addresses of what moved into apps
+  src/modules/events/ common/     core's outbox poller; shared helpers (audit, numbering, net-safety SSRF guard)
+  src/test-support/               core + the real apps for end-to-end tests
+apps/inventory/ apps/payments/ apps/whatsapp/ apps/ai/ apps/webhooks/    the five app containers (13, P16-P19)
+apps/web/                         web shell;  apps/site/  public website (its own container)
 ```
 
 **App UIs in the shell (P9).** An app in its own container serves its UI bundle with the SDK's `uiDir` (`GET /ui/*`, through the gateway like any route). Its menu entries come from the registry (`ui.nav`). The shell shows the app at `/app/x/<slug>/<path>`.
@@ -428,6 +441,13 @@ Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
   - The internal API gives 404 from outside.
   - A test signup (`Deploy Check (test)`, deploy-check@example.com) went: empty workspace → App Store → Orders with its dependencies → customer, product, price quote, confirmed order → Billing page → events on the bus.
 - **Rollback:** the images `crm-api:before-20261128` / `crm-web:before-20261128`, `/data/caddy/Caddyfile.before-20261128`, `/root/crm.env.before-deploy-20261128`, and the backup taken just before (`/data/backups/db/20261128-145411`). Migrations 009–013 only add things; going back to the old images works with them in place.
+
+**P20, built 2026-12-01: core keeps only its own job.**
+- **Removed from core:** the old modules `orders`, `billing` (core's invoices, payments, ledger, GST, invoice PDFs) and `inventory` (stock), core's webhook routes and delivery, the WhatsApp bot/inbox, the AI assistant (moved in 13 and P16-P19). Products no longer carry stock columns in core (`on_hand`, `reserved`, `available`); stock is the Inventory app's.
+- **Migration 016** drops the moved modules' tables from the platform database: orders and their lines and history, invoices and lines, payments and allocations, the ledger, stock levels and movements, idempotency keys, conversations, messages, consents, processed webhook events, payment-link requests, AI proposals and usage, webhook endpoints and deliveries. Order and invoice number sequences go too (the Inventory app numbers them). `files`/`product_files` stay (Products). What was in the dropped tables is only in the backups taken before.
+- **Customers' own databases (BYODB) are not touched:** their copies of those tables stay, unused. New BYODB databases still get the full data-plane schema (`db/data/postgres/001_data.sql`), including those empty tables; a later data-plane schema version can leave them out.
+- **Moved, not removed:** the SSRF guard (`common/net-safety.ts`, used for database hosts); the payment-webhook and webhook end-to-end tests (`modules/integrations/`). The App Store's "connected" count for Connect other tools comes from that app.
+- **Kept on purpose:** the `410` answers for old addresses (`modules/gone`), so an old integration gets a clear message.
 
 **P19, built 2026-11-30: Connect other tools (`apps/webhooks`, its own container).**
 - **What it does:** webhook endpoints, fan-out, signed delivery with retries and backoff, auto-disable after 30 failures, the delivery log. Store prefix `wh_`: `wh_endpoints`, `wh_deliveries` (one delivery per endpoint per event id).

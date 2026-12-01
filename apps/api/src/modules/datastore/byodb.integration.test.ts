@@ -89,7 +89,7 @@ test('DATA GOES TO THE CUSTOMER DATABASE: customers, products and prices leave n
   assert.deepEqual(counts[0], { c: 1, p: 1 });
   // ... and NOT in the platform database
   const platform = await platformRows(a.tenantId);
-  assert.ok(Object.keys(platform).length >= 10);
+  assert.ok(Object.keys(platform).length >= 4);   // customers, products, price lists, outbox (the moved modules' tables are gone since P20)
   // number_sequences = untouched counter config created at signup (kept so a disconnected tenant can fall back to platform storage); not business data
   assert.deepEqual(Object.entries(platform).filter(([t, n]) => n > 0 && t !== 'number_sequences'), []);
   void prod;

@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { Client, type ClientConfig } from 'pg';
-import { resolvePublicHost, type Lookup } from '../webhooks/safety.js';
+import { resolvePublicHost, type Lookup } from '../common/net-safety.js';
 
 export interface StoreInput { host: string; port: number; database: string; user: string; password: string; tlsMode: 'verify' | 'require' }
 export type Category = 'invalid_host' | 'unreachable' | 'tls_failed' | 'auth_failed' | 'database_missing' | 'failed';

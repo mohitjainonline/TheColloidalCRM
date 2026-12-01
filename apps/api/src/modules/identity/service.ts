@@ -72,7 +72,7 @@ export class IdentityService {
     for (const [role, perms] of Object.entries(DEFAULT_ROLES)) {
       await c.query('INSERT INTO roles (tenant_id, name, is_system, permissions) VALUES ($1,$2,true,$3)', [tenantId, role, perms]);
     }
-    for (const [code, prefix] of [['order', 'ORD-'], ['invoice', 'INV-'], ['customer', 'CUS-']] as const) {
+    for (const [code, prefix] of [['customer', 'CUS-']] as const) {
       await c.query('INSERT INTO number_sequences (tenant_id, code, prefix) VALUES ($1,$2,$3)', [tenantId, code, prefix]);
     }
     return tenantId;

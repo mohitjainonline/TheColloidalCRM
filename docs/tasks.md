@@ -57,7 +57,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - ✅ **P17: WhatsApp Business (built and live 2026-11-30)** (Meta webhook, bot, chats) + setup guide (`docs/guides/whatsapp.md`)
 - ✅ **P18: AI Assistant (built and live 2026-11-30)** (BYOAI gateway, proposals) + key setup guide (`docs/guides/ai-assistant.md`)
 - ✅ **P19: Webhooks / Connect other tools (built 2026-11-30)** + Zapier/Make/n8n guide (`docs/guides/connect-other-tools.md`)
-- **P20: Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores aur master data (Customers, Products + pricing) bache.
+- ✅ **P20 (built 2026-12-01): Purana code hatao.** Saare apps nikal gaye to core se purane modules/routes/tables hatao; core me sirf login, workspace, billing, marketplace, data stores aur master data (Customers, Products + pricing) bache.
 
 ## D. Database adapters (SDK me, har app ko milenge)
 - **P21: Postgres adapter final** (abhi ka routing SDK me) + migrator/runtime alag users + health monitor + circuit breaker.

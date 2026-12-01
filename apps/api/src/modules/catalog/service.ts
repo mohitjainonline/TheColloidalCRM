@@ -38,12 +38,11 @@ const COLS = { name: 'name', description: 'description', category: 'category', b
 
 const BASE = `p.id, p.sku, p.name, p.description, p.category, p.brand, p.barcode, p.uom, p.hsn_sac, p.tax_rate, p.mrp, p.base_price,
   p.price_includes_tax, p.min_order_qty, p.qty_multiple, p.track_stock, p.is_active`;
-/** Product rows never include customer-specific prices (those come from a quote). Stock columns belong to Inventory. */
-const WITH_STOCK = `${BASE}, COALESCE(s.on_hand,0) AS on_hand, COALESCE(s.reserved,0) AS reserved, COALESCE(s.on_hand - s.reserved,0) AS available`;
-const FROM = 'FROM products p LEFT JOIN stock_levels s ON s.product_id=p.id AND s.tenant_id=p.tenant_id';
+/** Product rows never include customer-specific prices (those come from a quote) nor stock (the Inventory app's). */
+const FROM = 'FROM products p';
 
 export interface Actor { userId: string | null; app?: string }
-export interface ProductQuery { q?: string; active?: boolean; ids?: string[]; skus?: string[]; limit: number; offset: number; withStock?: boolean }
+export interface ProductQuery { q?: string; active?: boolean; ids?: string[]; skus?: string[]; limit: number; offset: number }
 
 async function emit(c: PoolClient, tenantId: string, type: string, id: string, extra: object) {
   await c.query(`INSERT INTO outbox_events (tenant_id, event_type, entity_id, payload) VALUES ($1,$2,$3,$4)`, [tenantId, type, id, JSON.stringify({ productId: id, ...extra })]);
@@ -60,18 +59,18 @@ export async function listProducts(c: PoolClient, q: ProductQuery) {
   // SKUs as people type them: any case
   if (q.skus) { vals.push(q.skus.map((x) => x.toLowerCase())); extra += ` AND lower(p.sku) = ANY($${vals.length}::text[])`; }
   return (await c.query(
-    `SELECT ${q.withStock === false ? BASE : WITH_STOCK} ${FROM}
+    `SELECT ${BASE} ${FROM}
       WHERE p.deleted_at IS NULL
         AND ($1::text IS NULL OR p.name ILIKE '%' || $1 || '%' ESCAPE '\\' OR p.sku ILIKE $1 || '%' ESCAPE '\\')
         AND ($2::boolean IS NULL OR p.is_active=$2)${extra}
       ORDER BY p.name LIMIT $3 OFFSET $4`, vals)).rows;
 }
 
-export async function getProduct(c: PoolClient, id: string, withStock = true) {
-  return found((await c.query(`SELECT ${withStock ? WITH_STOCK : BASE} ${FROM} WHERE p.id=$1 AND p.deleted_at IS NULL`, [id])).rows[0], 'Product');
+export async function getProduct(c: PoolClient, id: string) {
+  return found((await c.query(`SELECT ${BASE} ${FROM} WHERE p.id=$1 AND p.deleted_at IS NULL`, [id])).rows[0], 'Product');
 }
 
-export async function createProduct(c: PoolClient, tenantId: string, b: CreateProduct, actor: Actor, withStock = true) {
+export async function createProduct(c: PoolClient, tenantId: string, b: CreateProduct, actor: Actor) {
   const p = (await c.query<{ id: string }>(
     `INSERT INTO products (tenant_id, sku, name, description, category, brand, barcode, uom, hsn_sac, tax_rate, mrp, base_price,
                            price_includes_tax, min_order_qty, qty_multiple, track_stock, is_active)
@@ -80,19 +79,18 @@ export async function createProduct(c: PoolClient, tenantId: string, b: CreatePr
     [tenantId, b.sku, b.name, b.description ?? null, b.category ?? null, b.brand ?? null, b.barcode ?? null, b.uom ?? null,
      b.hsnSac ?? null, b.taxRate ?? null, b.mrp ?? null, b.basePrice, b.priceIncludesTax ?? null, b.minOrderQty ?? null,
      b.qtyMultiple ?? null, b.trackStock ?? null, b.isActive ?? null])).rows[0]!;
-  await c.query('INSERT INTO stock_levels (tenant_id, product_id) VALUES ($1,$2)', [tenantId, p.id]);
   await audit(c, tenantId, actor.userId, 'product.create', 'product', p.id, { sku: b.sku, ...(actor.app ? { app: actor.app } : {}) });
-  const row = await getProduct(c, p.id, withStock);
+  const row = await getProduct(c, p.id);
   await emit(c, tenantId, 'product.created', p.id, summary(row));
   return row;
 }
 
-export async function updateProduct(c: PoolClient, tenantId: string, id: string, b: PatchProduct, actor: Actor, withStock = true) {
+export async function updateProduct(c: PoolClient, tenantId: string, id: string, b: PatchProduct, actor: Actor) {
   const before = found((await c.query('SELECT base_price, tax_rate, is_active FROM products WHERE id=$1 AND deleted_at IS NULL', [id])).rows[0], 'Product');
   const u = buildUpdate(COLS, b, 2);
   await c.query(`UPDATE products SET ${u.sql} WHERE id=$1`, [id, ...u.values]);
   await audit(c, tenantId, actor.userId, 'product.update', 'product', id, { before, patch: b, ...(actor.app ? { app: actor.app } : {}) }); // price changes are traceable
-  const row = await getProduct(c, id, withStock);
+  const row = await getProduct(c, id);
   await emit(c, tenantId, 'product.updated', id, { ...summary(row), fields: Object.keys(b), before: { basePrice: before.base_price, taxRate: before.tax_rate, isActive: before.is_active } });
   return row;
 }
