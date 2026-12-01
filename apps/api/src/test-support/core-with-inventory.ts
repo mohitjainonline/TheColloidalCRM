@@ -113,7 +113,7 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
     for (const { tenant_id: t } of tenants) {
       const n = `ws_${t.replace(/-/g, '')}`;
       await owner.query(`DROP DATABASE IF EXISTS ${n} WITH (FORCE)`).catch(() => {});
-      await owner.query(`DROP ROLE IF EXISTS ${n}`).catch(() => {});
+      await owner.query(`DROP ROLE IF EXISTS ${n}_rt`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${n}`).catch(() => {});
     }
     await owner.end(); await admin.end();
   } };

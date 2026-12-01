@@ -4,7 +4,21 @@ export type Engine = 'postgres' | 'mysql' | 'sheets';
 export interface StoreConfig {
   id: string;                                       // data_stores.id; adapters (pools) are shared per store
   engine: Engine;
-  connection: string | Record<string, unknown>;     // postgres: URL or pg config
+  connection: string | Record<string, unknown>;     // postgres: URL or pg config. The RUNTIME login: rows only, no DDL
+  /** Optional second login for migrations (table owner, may run DDL). Used once per store and process, then closed. */
+  migrator?: string | Record<string, unknown>;
+}
+
+/** A store's health as the adapter sees it (never connection details). */
+export interface StoreHealth {
+  ok: boolean;
+  latencyMs: number | null;
+  /** circuit breaker: closed = normal, open = failing fast for a while, half_open = the next call is a trial */
+  state: 'closed' | 'open' | 'half_open';
+  consecutiveFailures: number;
+  lastOkAt: number | null;
+  lastFailAt: number | null;
+  lastLatencyMs: number | null;
 }
 
 /**
@@ -25,7 +39,10 @@ export interface EngineAdapter {
   readonly skipLocked: string;
   tx<T>(fn: (db: Db) => Promise<T>): Promise<T>;
   isUniqueViolation(e: unknown): boolean;
-  health(): Promise<{ ok: boolean; latencyMs: number }>;
+  /** A probe through the breaker (a success closes a recovered circuit). */
+  health(): Promise<StoreHealth>;
+  /** What is known without touching the database. */
+  status(): Omit<StoreHealth, 'ok' | 'latencyMs'>;
   close(): Promise<void>;
 }
 

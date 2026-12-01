@@ -48,7 +48,7 @@ after(async () => {
   if (inv) await inv.close();
   if (stores) await stores.close();
   if (core) await core.close();
-  if (owner) { for (const t of tenants) { const n = `ws_${t.replace(/-/g, '')}`; await owner.query(`DROP DATABASE IF EXISTS ${n} WITH (FORCE)`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${n}`).catch(() => {}); } await owner.end(); }
+  if (owner) { for (const t of tenants) { const n = `ws_${t.replace(/-/g, '')}`; await owner.query(`DROP DATABASE IF EXISTS ${n} WITH (FORCE)`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${n}_rt`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${n}`).catch(() => {}); } await owner.end(); }
   if (admin) await admin.end();
 });
 

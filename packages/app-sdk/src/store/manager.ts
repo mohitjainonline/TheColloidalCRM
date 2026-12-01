@@ -3,7 +3,7 @@ import type { AppManifest } from '../manifest.js';
 import { writeOutbox } from '../events/outbox.js';
 import { loadMigrations, migrate, type Migration } from './migrations.js';
 import { PostgresAdapter } from './postgres.js';
-import type { Db, EngineAdapter, StoreConfig, StoreResolver } from './types.js';
+import type { Db, EngineAdapter, StoreConfig, StoreHealth, StoreResolver } from './types.js';
 
 /** What a transaction callback receives: the DB handle, table names with the app prefix, and event publishing. */
 export interface Tx {
@@ -60,6 +60,13 @@ export function defaultAdapterFor(cfg: StoreConfig): EngineAdapter {
   throw new HttpError(501, 'engine_not_available', `${cfg.engine} stores are not supported yet.`);
 }
 
+/** The adapter migrations run with: the store's migrator login (table owner) when it has one, used once and closed. */
+export function defaultMigratorFor(cfg: StoreConfig): EngineAdapter | undefined {
+  if (!cfg.migrator) return undefined;
+  if (cfg.engine === 'postgres') return new PostgresAdapter(cfg.migrator as string, { max: 1 });
+  throw new HttpError(501, 'engine_not_available', `${cfg.engine} stores are not supported yet.`);
+}
+
 export const staticResolver = (fn: (tenantId: string) => StoreConfig | Promise<StoreConfig>): StoreResolver => ({ resolve: async (tid) => fn(tid) });
 
 export interface StoreManagerOptions {
@@ -69,6 +76,7 @@ export interface StoreManagerOptions {
   /** Open adapters (pools) kept at once; least recently used is closed beyond this. */
   maxStores?: number;
   adapterFor?: (cfg: StoreConfig) => EngineAdapter;
+  migratorFor?: (cfg: StoreConfig) => EngineAdapter | undefined;
 }
 
 /**
@@ -95,13 +103,37 @@ export class StoreManager {
     const key = `${cfg.id}:${tenantId}`;
     let r = this.ready.get(key);
     if (!r) {
-      r = this.migrationsFor(cfg.engine).then((migrations) => migrate(adapter, { prefix: tablePrefix, tenantId, migrations })).then(() => {});
+      // DDL runs with the migrator login when the store has one (the runtime login may only read and write rows)
+      r = this.migrationsFor(cfg.engine).then(async (migrations) => {
+        const migrator = (this.o.migratorFor ?? defaultMigratorFor)(cfg);
+        try { await migrate(migrator ?? adapter, { prefix: tablePrefix, tenantId, migrations }); }
+        finally { if (migrator) await migrator.close(); }
+      });
       this.ready.set(key, r);
       r.catch(() => this.ready.delete(key));   // retried on the next request
     }
     await r;
     this.seen.add(tenantId);
     return new TenantStore(tenantId, tablePrefix, adapter, this.emits);
+  }
+
+  /**
+   * The stores this process has open: breaker state and the last result (never connection details). `probe` runs a
+   * SELECT 1 through each breaker first, which also closes a circuit whose database is back.
+   */
+  async health(probe = false): Promise<{ storeId: string; health: StoreHealth | Omit<StoreHealth, 'ok' | 'latencyMs'> }[]> {
+    return Promise.all([...this.adapters.entries()].map(async ([storeId, a]) => ({ storeId, health: probe ? await a.health() : a.status() })));
+  }
+
+  /** Probes every open store regularly (default every 30 s); a recovered database is noticed without waiting for a user. */
+  startHealthMonitor(everyMs = 30_000, onResult?: (r: { storeId: string; health: StoreHealth }) => void): () => void {
+    let busy = false;
+    const t = setInterval(() => {
+      if (busy) return; busy = true;
+      this.health(true).then((rs) => { for (const r of rs) onResult?.(r as { storeId: string; health: StoreHealth }); }).catch(() => {}).finally(() => { busy = false; });
+    }, everyMs);
+    t.unref?.();
+    return () => clearInterval(t);
   }
 
   async close(): Promise<void> {

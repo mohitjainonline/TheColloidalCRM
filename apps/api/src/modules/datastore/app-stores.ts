@@ -6,13 +6,15 @@ import { connectionConfig, type TestHooks } from './postgres.js';
 import { unavailable } from './router.js';
 
 /** What an app container receives for one workspace: the store to use and how to connect (credentials decrypted). */
-export interface AppStoreConfig { id: string; engine: 'postgres'; connection: ClientConfig; scope: 'app' | 'workspace' | 'hosted' }
+export interface AppStoreConfig { id: string; engine: 'postgres'; connection: ClientConfig; migrator?: ClientConfig; scope: 'app' | 'workspace' | 'hosted' }
 
 /**
  * Where an app keeps one workspace's data:
  *   1. the store chosen for that app (customer database), else
  *   2. the workspace's own database (customer database), else
- *   3. the workspace's hosted store on our server, created on first need (P31; when hosted stores are enabled).
+ *   3. the workspace's hosted store on our server, created on first need (P31; when hosted stores are enabled). It comes
+ *      with two logins (P21): `connection` for the app at runtime (rows only) and `migrator` for its migrations (DDL).
+ *      A customer database has one login (theirs) for both.
  * Customer databases: the host is checked against the public-address rule again and connected to by address.
  */
 export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks; hosted?: HostedStores }, tenantId: string, appSlug: string): Promise<AppStoreConfig> {
@@ -22,8 +24,8 @@ export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; ho
       ORDER BY app_slug NULLS LAST, (kind = 'hosted') LIMIT 1`, [tenantId, appSlug])).rows[0];
   if (!s || s.kind === 'hosted') {
     if (!d.hosted?.enabled) throw s ? unavailable() : new AppError(409, 'datastore_not_configured', 'Connect a database for this app first (Settings, Your database).');
-    const h = s ?? (await d.hosted.ensure(tenantId));
-    return { id: h.id, engine: 'postgres', connection: d.hosted.clientConfig(tenantId, h), scope: 'hosted' };
+    const h = await d.hosted.forApp(tenantId, s ? (await d.hosted.row(tenantId)) : undefined);
+    return { id: h.row.id, engine: 'postgres', connection: h.connection, migrator: h.migrator, scope: 'hosted' };
   }
   if (s.engine !== 'postgres') throw new AppError(501, 'engine_not_available', `${s.engine} stores are not supported yet.`);
   const cred = JSON.parse(d.vault.decrypt(s.secret_enc, s.key_version, `${tenantId}:${s.id}`)) as { user: string; password: string };

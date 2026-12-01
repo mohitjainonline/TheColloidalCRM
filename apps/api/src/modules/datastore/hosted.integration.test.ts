@@ -55,7 +55,7 @@ after(async () => {
   if (stores) await stores.close();
   if (core) await core.close();
   if (owner) {
-    for (const t of tenants) { const n = `ws_${t.replace(/-/g, '')}`; await owner.query(`DROP DATABASE IF EXISTS ${n} WITH (FORCE)`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${n}`).catch(() => {}); }
+    for (const t of tenants) { const n = `ws_${t.replace(/-/g, '')}`; await owner.query(`DROP DATABASE IF EXISTS ${n} WITH (FORCE)`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${n}_rt`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${n}`).catch(() => {}); }
     for (const db of extraDbs) await owner.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`).catch(() => {});
     await owner.query(`DROP OWNED BY ${ROLE}`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${ROLE}`).catch(() => {});
     await owner.end();
@@ -74,10 +74,11 @@ async function newTenant(name: string): Promise<Auth> {
   return t;
 }
 const dbName = (t: Auth) => `ws_${t.tenantId.replace(/-/g, '')}`;
-async function asRole(t: Auth, database: string, fn: (c: pg.Client) => Promise<unknown>) {
+async function asRole(t: Auth, database: string, fn: (c: pg.Client) => Promise<unknown>, login: 'owner' | 'runtime' = 'owner') {
   const r = (await admin.query(`SELECT id, secret_enc, key_version FROM data_stores WHERE tenant_id=$1 AND kind='hosted'`, [t.tenantId])).rows[0];
-  const cred = JSON.parse(vault.decrypt(r.secret_enc, r.key_version, `${t.tenantId}:${r.id}`)) as { user: string; password: string };
-  const c = new pg.Client({ host: '127.0.0.1', port: dbPort, database, user: cred.user, password: cred.password });
+  const cred = JSON.parse(vault.decrypt(r.secret_enc, r.key_version, `${t.tenantId}:${r.id}`)) as { user: string; password: string; rtUser?: string; rtPassword?: string };
+  const [user, password] = login === 'runtime' ? [cred.rtUser!, cred.rtPassword!] : [cred.user, cred.password];
+  const c = new pg.Client({ host: '127.0.0.1', port: dbPort, database, user, password });
   try { await c.connect(); return await fn(c); } finally { await c.end().catch(() => {}); }
 }
 async function q(db: string, sql: string) {
@@ -138,4 +139,36 @@ test('HOSTED EXPORT: everything in the hosted database as gzipped JSON lines', {
   assert.deepEqual(lines.filter((l) => l.table === 'tst_items').map((l) => l.row.sku).sort(), ['e1', 'e2']);
   const none = await newTenant('hs6');
   assert.equal((await call('GET', '/v1/data-stores/hosted/export', none.accessToken)).statusCode, 404);
+});
+
+test('TWO LOGINS (P21): the app runs with a login that reads and writes rows but can never change or drop a table; migrations use the owner', { skip }, async () => {
+  const a = await newTenant('hs-rt');
+  assert.equal((await call('POST', '/v1/apps/hello/items', a.accessToken, { sku: 'first' })).statusCode, 201);
+  // what the app is handed: the runtime login, and the owner only for migrations
+  const cfg = (await core.inject({ method: 'GET', url: '/internal/datastores/hello', headers: { authorization: `Bearer ${(await import('@crm/app-sdk')).signToken(appKeys.privateKey, { iss: 'app:hello', sub: 'app:hello', aud: 'core', tid: a.tenantId })}` } })).json();
+  assert.deepEqual([cfg.connection.user, cfg.migrator.user], [`${dbName(a)}_rt`, dbName(a)]);
+  // runtime: rows yes; DDL no
+  assert.equal(await asRole(a, dbName(a), async (c) => { await c.query(`INSERT INTO tst_items (id, sku, qty) VALUES ($1, 'by-runtime', 1)`, [uuidv7()]); return (await c.query('SELECT count(*)::int n FROM tst_items')).rows[0].n; }, 'runtime'), 2);
+  for (const ddl of ['DROP TABLE tst_items', 'ALTER TABLE tst_items ADD COLUMN x int', 'CREATE TABLE tst_new (id int)', 'TRUNCATE tst_items'])
+    await assert.rejects(asRole(a, dbName(a), (c) => c.query(ddl), 'runtime'), /must be owner|permission denied/, ddl);
+  assert.equal((await q(dbName(a), 'SELECT count(*)::int n FROM tst_items'))[0].n, 2);   // nothing was dropped
+  const rt = (await owner.query(`SELECT rolsuper, rolcreatedb, rolcreaterole, rolconnlimit FROM pg_roles WHERE rolname=$1`, [`${dbName(a)}_rt`])).rows[0];
+  assert.deepEqual([rt.rolsuper, rt.rolcreatedb, rt.rolcreaterole, rt.rolconnlimit], [false, false, false, 10]);
+  await assert.rejects(asRole(a, new URL(ownerUrl).pathname.slice(1), async () => {}, 'runtime'), /permission denied for database/);   // not the platform database either
+});
+
+test('TWO LOGINS (P21): a hosted store made before P21 (one login) gets its runtime login the first time it is used', { skip }, async () => {
+  const a = await newTenant('hs-old');
+  assert.equal((await call('POST', '/v1/apps/hello/items', a.accessToken, { sku: 'x' })).statusCode, 201);
+  // turn it back into a store with only the owner login, as the live ones were
+  const r = (await admin.query(`SELECT id, secret_enc, key_version FROM data_stores WHERE tenant_id=$1 AND kind='hosted'`, [a.tenantId])).rows[0];
+  const cred = JSON.parse(vault.decrypt(r.secret_enc, r.key_version, `${a.tenantId}:${r.id}`));
+  const { data, keyVersion } = vault.encrypt(JSON.stringify({ user: cred.user, password: cred.password }), `${a.tenantId}:${r.id}`);
+  await admin.query('UPDATE data_stores SET secret_enc=$2, key_version=$3 WHERE id=$1', [r.id, data, keyVersion]);
+  await owner.query(`DROP OWNED BY ${dbName(a)}_rt`).catch(() => {});
+  await q(dbName(a), `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${dbName(a)}_rt`);
+  await owner.query(`DROP ROLE ${dbName(a)}_rt`).catch(() => {});
+  const cfg = (await core.inject({ method: 'GET', url: '/internal/datastores/hello', headers: { authorization: `Bearer ${(await import('@crm/app-sdk')).signToken(appKeys.privateKey, { iss: 'app:hello', sub: 'app:hello', aud: 'core', tid: a.tenantId })}` } })).json();
+  assert.equal(cfg.connection.user, `${dbName(a)}_rt`);
+  assert.equal(await asRole(a, dbName(a), async (c) => (await c.query('SELECT count(*)::int n FROM tst_items')).rows[0].n, 'runtime'), 1);   // existing tables granted too
 });

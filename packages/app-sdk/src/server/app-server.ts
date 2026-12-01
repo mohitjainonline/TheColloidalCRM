@@ -56,7 +56,12 @@ export async function createAppServer(o: AppServerOptions): Promise<FastifyInsta
   app.decorateRequest('ctx', null as unknown as TenantContext);
   app.decorateRequest('store', function (this: FastifyRequest) { return o.stores.forTenant(this.ctx.tenantId); });
 
-  app.get('/_health', async () => ({ ok: true, app: manifest.slug, version: manifest.version }));
+  // the process is up; stores: how many open stores are reachable vs. failing fast (breaker open), never which ones
+  app.get('/_health', async () => {
+    const st = await o.stores.health();
+    const failing = st.filter((s) => s.health.state !== 'closed').length;
+    return { ok: true, app: manifest.slug, version: manifest.version, stores: { open: st.length, failing } };
+  });
 
   app.addHook('onRequest', async (req) => {
     const path = req.url.split('?')[0];

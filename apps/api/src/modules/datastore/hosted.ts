@@ -12,9 +12,14 @@ import { AppError, SecretVault } from '@crm/shared';
  * Isolation: the role owns only its database, has no CREATEDB/CREATEROLE/superuser, a connection limit and timeouts, and
  * PUBLIC has no CONNECT on any workspace database nor on the platform database (migration 013), so a hosted role cannot
  * open anyone else's database. Connections run on the internal network (app container -> postgres), without TLS.
+ *
+ * Two logins per workspace (P21): `ws_<id>` owns the database and is used ONLY for migrations (DDL); `ws_<id>_rt` is what
+ * the apps run with: it can read and write rows of every table (now and future ones, through default privileges) but
+ * cannot create, alter or drop anything. A bug or an injection in an app can therefore never drop a table.
  */
 export interface HostedConfig { enabled: boolean; ownerUrl?: string; host?: string; port?: number; limitMb: number }
 export interface HostedRow { id: string; database_name: string; host: string; port: number; secret_enc: Buffer; key_version: number }
+interface HostedCred { user: string; password: string; rtUser?: string; rtPassword?: string }
 
 const nameFor = (tenantId: string) => {
   const n = `ws_${tenantId.replace(/-/g, '').toLowerCase()}`;
@@ -39,6 +44,63 @@ export class HostedStores {
     const c = new pg.Client({ connectionString: u.toString(), connectionTimeoutMillis: 5000 });
     await c.connect();
     try { return await fn(c); } finally { await c.end().catch(() => {}); }
+  }
+
+  /** DDL cannot take bind parameters: build it with format() (%I identifier, %L literal), then run it. */
+  private static async ddl(c: pg.Client, fmt: string, ...args: string[]) {
+    if (!args.length) { await c.query(fmt); return; }   // nothing to quote
+    const sql = (await c.query<{ s: string }>(`SELECT format($1, ${args.map((_, i) => `$${i + 2}::text`).join(', ')}) AS s`, [fmt, ...args])).rows[0]!.s;
+    await c.query(sql);
+  }
+
+  private cred(tenantId: string, r: HostedRow): HostedCred {
+    return JSON.parse(this.d.vault.decrypt(r.secret_enc, r.key_version, `${tenantId}:${r.id}`)) as HostedCred;
+  }
+
+  /**
+   * The runtime login of a hosted store, created when missing (stores made before P21 have only the owner login).
+   * Grants: rows of every existing table and, through default privileges of the owner, of every table it creates later.
+   */
+  private async ensureRuntime(tenantId: string, r: HostedRow): Promise<HostedRow> {
+    const cred = this.cred(tenantId, r);
+    if (cred.rtUser && cred.rtPassword) return r;
+    const lock = await this.d.adminPool.connect();
+    try {
+      await lock.query('SELECT pg_advisory_lock(hashtext($1))', [`hosted:${tenantId}`]);
+      const now = (await this.row(tenantId))!;
+      const c2 = this.cred(tenantId, now);
+      if (c2.rtUser && c2.rtPassword) return now;
+      const owner = now.database_name, rt = `${owner}_rt`;
+      const password = randomBytes(24).toString('base64url');
+      await this.owner(async (c) => {
+        const exists = (await c.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [rt])).rowCount;
+        await HostedStores.ddl(c, exists ? 'ALTER ROLE %I LOGIN PASSWORD %L' : 'CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', rt, password);
+        await HostedStores.ddl(c, 'ALTER ROLE %I CONNECTION LIMIT 10', rt);
+        await HostedStores.ddl(c, 'ALTER ROLE %I SET statement_timeout = %L', rt, '15s');
+        await HostedStores.ddl(c, 'ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', rt, '60s');
+        await HostedStores.ddl(c, 'GRANT CONNECT ON DATABASE %I TO %I', owner, rt);
+      });
+      await this.owner(async (c) => {   // inside the workspace database
+        await HostedStores.ddl(c, 'REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+        await HostedStores.ddl(c, 'GRANT USAGE ON SCHEMA public TO %I', rt);
+        await HostedStores.ddl(c, 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %I', rt);
+        await HostedStores.ddl(c, 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO %I', rt);
+        await HostedStores.ddl(c, 'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', owner, rt);
+        await HostedStores.ddl(c, 'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO %I', owner, rt);
+      }, owner);
+      const { data, keyVersion } = this.d.vault.encrypt(JSON.stringify({ ...c2, rtUser: rt, rtPassword: password }), `${tenantId}:${now.id}`);
+      await this.d.adminPool.query('UPDATE data_stores SET secret_enc=$2, key_version=$3, last_checked_at=now() WHERE id=$1', [now.id, data, keyVersion]);
+      return (await this.row(tenantId))!;
+    } finally {
+      await lock.query('SELECT pg_advisory_unlock(hashtext($1))', [`hosted:${tenantId}`]).catch(() => {});
+      lock.release();
+    }
+  }
+
+  /** The hosted store for an app: runtime and migrator logins (the runtime one is created on first need). */
+  async forApp(tenantId: string, existing?: HostedRow): Promise<{ row: HostedRow; connection: ClientConfig; migrator: ClientConfig }> {
+    const row = await this.ensureRuntime(tenantId, existing ?? (await this.ensure(tenantId)));
+    return { row, connection: this.clientConfig(tenantId, row), migrator: this.migratorConfig(tenantId, row) };
   }
 
   async row(tenantId: string): Promise<HostedRow | undefined> {
@@ -88,11 +150,19 @@ export class HostedStores {
     }
   }
 
-  /** Driver config for the app containers (internal network: our host name, no public-address check, no TLS). */
+  /** Driver config for the app containers at runtime (internal network: our host name, no public-address check, no TLS).
+   *  The runtime login when the store has one; stores made before P21 fall back to the owner until ensureRuntime ran. */
   clientConfig(tenantId: string, r: HostedRow): ClientConfig {
-    const cred = JSON.parse(this.d.vault.decrypt(r.secret_enc, r.key_version, `${tenantId}:${r.id}`)) as { user: string; password: string };
-    return { host: r.host, port: r.port, database: r.database_name, user: cred.user, password: cred.password, ssl: false,
+    const cred = this.cred(tenantId, r);
+    return { host: r.host, port: r.port, database: r.database_name, user: cred.rtUser ?? cred.user, password: cred.rtPassword ?? cred.password, ssl: false,
       connectionTimeoutMillis: 5000, statement_timeout: 15000, query_timeout: 15000, application_name: 'unified-crm' };
+  }
+
+  /** The owner login, for migrations only (DDL). */
+  migratorConfig(tenantId: string, r: HostedRow): ClientConfig {
+    const cred = this.cred(tenantId, r);
+    return { host: r.host, port: r.port, database: r.database_name, user: cred.user, password: cred.password, ssl: false,
+      connectionTimeoutMillis: 5000, statement_timeout: 120000, query_timeout: 120000, application_name: 'unified-crm-migrate' };
   }
 
   async usage(tenantId: string): Promise<{ database: string; sizeMb: number; limitMb: number } | null> {

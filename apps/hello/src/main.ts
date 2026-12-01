@@ -18,5 +18,7 @@ const poller = new OutboxPoller({ stores, send: (events) => client.publishEvents
 
 await app.listen({ host: process.env.HOST ?? '0.0.0.0', port: Number(process.env.PORT ?? 8080) });
 poller.start();
+// health monitor: probes the open stores every 30 s, so a database that is back closes its circuit without waiting for a user
+const stopMonitor = stores.startHealthMonitor(30_000, (r) => { if (!r.health.ok) app.log.warn({ store: r.storeId, state: r.health.state, failures: r.health.consecutiveFailures }, 'store unreachable'); });
 
-for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, async () => { poller.stop(); await app.close(); await stores.close(); process.exit(0); });
+for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, async () => { poller.stop(); stopMonitor(); await app.close(); await stores.close(); process.exit(0); });
