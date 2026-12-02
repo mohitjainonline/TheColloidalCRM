@@ -8,6 +8,7 @@ export { contextFromClaims, requirePerm, type TenantContext } from './auth/conte
 export type { Engine, StoreConfig, Db, EngineAdapter, StoreResolver, StoreHealth } from './store/types.js';
 export { PostgresAdapter, isConnectionError, type BreakerOptions } from './store/postgres.js';
 export { loadMigrations, checkPrefixes, migrate, schemaVersion, type Migration } from './store/migrations.js';
+export { loadSheetsMigrations, checkSheetsMigration, planMigration as planSheetsMigration, bookkeepingTabs as sheetsBookkeepingTabs, META_TAB as SHEETS_META_TAB, META_COLUMNS as SHEETS_META_COLUMNS, type SheetsMigration, type SheetsState, type SheetsTab } from './store/sheets-layout.js';
 export { StoreManager, TenantStore, staticResolver, defaultAdapterFor, defaultMigratorFor, type Tx, type StoreManagerOptions } from './store/manager.js';
 
 export { writeOutbox, drainOutbox, OutboxPoller, type OutgoingEvent, type OutboxPollerOptions } from './events/outbox.js';

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, can, errText } from '../../../lib/api';
 import { Modal, PageHead, useToast, useWorkspace, type PluginRow } from '../../ui';
@@ -32,6 +32,18 @@ export default function Apps() {
   const [busy, setBusy] = useState(false);
   const [ownDb, setOwnDb] = useState(false);              // at Add: give this app a separate database
   const [dbFor, setDbFor] = useState<PluginRow | null>(null);
+  // back from Google after "Connect Google Sheet" (P22): say how it went, then clean the address
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const sheet = q.get('sheet');
+    if (!sheet) return;
+    const why: Record<string, string> = { access_denied: 'You did not allow access in Google.', oauth_state_invalid: 'That link expired. Press "Connect Google Sheet" again.',
+      google_no_refresh_token: 'Google did not give long-term access. Remove One in your Google account permissions, then connect again.', google_scope_missing: 'Please allow One to create its spreadsheet in your Google Drive.' };
+    if (sheet === 'connected') toast('Google Sheet connected. The app now keeps its data in the spreadsheet in your Drive.');
+    else toast(why[q.get('reason') ?? ''] ?? 'Google Sheet could not be connected. Try again.', true);
+    window.history.replaceState(null, '', '/app/apps');
+    void refresh();
+  }, [toast, refresh]);
   const nameOf = (slug: string) => plugins.find((x) => x.slug === slug)?.name ?? slug;
   const names = (l: string[]) => l.map(nameOf).join(', ');
 

@@ -2,11 +2,14 @@ import type { ClientConfig } from 'pg';
 import type { Pool } from '@crm/db';
 import { AppError, SecretVault } from '@crm/shared';
 import type { HostedStores } from './hosted.js';
+import type { GoogleSheets, SheetsAccess } from './google.js';
 import { connectionConfig, type TestHooks } from './postgres.js';
 import { unavailable } from './router.js';
 
 /** What an app container receives for one workspace: the store to use and how to connect (credentials decrypted). */
-export interface AppStoreConfig { id: string; engine: 'postgres'; connection: ClientConfig; migrator?: ClientConfig; scope: 'app' | 'workspace' | 'hosted' }
+export type AppStoreConfig =
+  | { id: string; engine: 'postgres'; connection: ClientConfig; migrator?: ClientConfig; scope: 'app' | 'workspace' | 'hosted' }
+  | { id: string; engine: 'sheets'; connection: SheetsAccess; scope: 'app' };   // P22: the app's own Google Sheet (access token, never the refresh token)
 
 /**
  * Where an app keeps one workspace's data:
@@ -17,7 +20,7 @@ export interface AppStoreConfig { id: string; engine: 'postgres'; connection: Cl
  *      A customer database has one login (theirs) for both.
  * Customer databases: the host is checked against the public-address rule again and connected to by address.
  */
-export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks; hosted?: HostedStores }, tenantId: string, appSlug: string): Promise<AppStoreConfig> {
+export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks; hosted?: HostedStores; google?: GoogleSheets }, tenantId: string, appSlug: string): Promise<AppStoreConfig> {
   const s = (await d.adminPool.query<{ id: string; app_slug: string | null; kind: 'byodb' | 'hosted'; engine: string; host: string; port: number; database_name: string; tls_mode: 'verify' | 'require'; secret_enc: Buffer; key_version: number }>(
     `SELECT id, app_slug, kind, engine, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores
       WHERE tenant_id=$1 AND (app_slug=$2 OR app_slug IS NULL) AND status <> 'disconnected' AND secret_enc IS NOT NULL
@@ -26,6 +29,10 @@ export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; ho
     if (!d.hosted?.enabled) throw s ? unavailable() : new AppError(409, 'datastore_not_configured', 'Connect a database for this app first (Settings, Your database).');
     const h = await d.hosted.forApp(tenantId, s ? (await d.hosted.row(tenantId)) : undefined);
     return { id: h.row.id, engine: 'postgres', connection: h.connection, migrator: h.migrator, scope: 'hosted' };
+  }
+  if (s.engine === 'sheets' && s.app_slug) {
+    if (!d.google?.enabled) throw unavailable();
+    return { id: s.id, engine: 'sheets', connection: await d.google.access(tenantId, s), scope: 'app' };
   }
   if (s.engine !== 'postgres') throw new AppError(501, 'engine_not_available', `${s.engine} stores are not supported yet.`);
   const cred = JSON.parse(d.vault.decrypt(s.secret_enc, s.key_version, `${tenantId}:${s.id}`)) as { user: string; password: string };

@@ -8,6 +8,7 @@ import type { EventBus } from '../bus/bus.js';
 import { resolveForApp } from '../datastore/app-stores.js';
 import type { TestHooks } from '../datastore/postgres.js';
 import type { HostedStores } from '../datastore/hosted.js';
+import type { GoogleSheets } from '../datastore/google.js';
 import { callApp, type AppTarget } from '../gateway/gateway.js';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { appBySlug, isOffered } from '../marketplace/registry.js';
@@ -19,7 +20,7 @@ import { coreConnectionRoutes } from './core-connections.js';
 import { coreVaultRoutes } from './core-vault.js';
 
 export interface InternalDeps extends AppTarget {
-  keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; hosted?: HostedStores;
+  keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; hosted?: HostedStores; google?: GoogleSheets;
   bus: EventBus; signingKey?: KeyObject; devApps: readonly string[];
   /** business data (customers): each workspace's own database or the platform database; users live in the control pool */
   data: DataPool; control: Pool;
@@ -58,7 +59,7 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
     const caller = await callerFor(req);
     const { app: slug } = z.object({ app: z.string() }).parse(req.params);
     if (slug !== caller.slug) throw new AppError(403, 'forbidden', 'An app can only read its own store');
-    return resolveForApp({ adminPool: d.adminPool, vault: d.vault, hooks: d.hooks, hosted: d.hosted }, caller.tenantId, slug);
+    return resolveForApp({ adminPool: d.adminPool, vault: d.vault, hooks: d.hooks, hosted: d.hosted, google: d.google }, caller.tenantId, slug);
   });
 
   // P8: an app publishes events from its outbox; only its own, only types its manifest emits, only for the token's workspace

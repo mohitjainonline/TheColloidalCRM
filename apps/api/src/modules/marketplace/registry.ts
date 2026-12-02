@@ -15,6 +15,8 @@ export interface AppInfo {
   connectKind?: 'ai' | 'whatsapp' | 'payment';
   /** 'core': still served by the old routes inside core; 'container': its own container, reached through the gateway (/v1/apps/<slug>/*) */
   runtime: 'core' | 'container';
+  /** Store engines the app supports (its manifest's `engines`); default postgres. Google Sheets is offered only where listed. */
+  engines?: ('postgres' | 'mysql' | 'sheets')[];
   /** Developer-only (sample apps): offered only when listed in DEV_APPS, never by DEFAULT_APPS=all. */
   devOnly?: boolean;
   /** Container apps (from their manifest): internal operations they serve, scopes they may call, events they emit / consume. */
@@ -74,7 +76,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     name: 'Connect other tools', icon: '🔌', tagline: 'Send events to Zapier, Make, n8n or your own server.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Sends a signed message to any web address whenever an order, invoice or payment happens. This is how you reach Zoho, Google Sheets and more today.',
     adds: ['Webhook endpoints and delivery log'] },
-  { slug: 'hello', runtime: 'container', devOnly: true, name: 'Hello', icon: '👋', tagline: 'Sample app for developers.', setup: 'none', dependsOn: [], priceMonthlyInr: 0, trialDays: 0,
+  { slug: 'hello', runtime: 'container', devOnly: true, engines: ['postgres', 'sheets'], name: 'Hello', icon: '👋', tagline: 'Sample app for developers.', setup: 'none', dependsOn: [], priceMonthlyInr: 0, trialDays: 0,
     description: 'The sample app from apps/hello: shows the gateway, the app SDK and events end to end.', adds: ['Greetings'],
     provides: [{ name: 'greet', scope: 'hello:greet', write: true }], emits: ['greeting.created'], consumes: ['greeting.created'],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'Hello', path: '/', icon: '👋' }] } },

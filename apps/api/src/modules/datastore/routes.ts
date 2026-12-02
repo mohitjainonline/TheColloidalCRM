@@ -11,6 +11,7 @@ import { provisionStore, type TenantProfile } from './provision.js';
 import { latestSchemaVersion, type DataRouter } from './router.js';
 import { appBySlug, isOffered } from '../marketplace/registry.js';
 import type { HostedStores } from './hosted.js';
+import type { GoogleSheets } from './google.js';
 
 const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
 const SUPPORTED = ['postgres'] as const; // mysql, mssql, mongo, sheets follow (see docs/byodb-design.md)
@@ -25,7 +26,7 @@ const body = z.object({
   tlsMode: z.enum(['verify', 'require']).default('verify')
 }).strict();
 
-export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; egressIp?: string; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores }): Promise<void> {
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; egressIp?: string; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets }): Promise<void> {
   const guard = requirePerm('integration.manage');
   // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
   const recent = new Map<string, number[]>();
@@ -151,7 +152,8 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
       workspace: rows.find((r) => r.app_slug === null && r.kind === 'byodb') ?? null,
       apps: rows.filter((r) => r.app_slug !== null),
       hosted: d.hosted ? await d.hosted.usage(req.user.tid).catch(() => null) : null,   // our database for container apps, when there is one
-      hostedAvailable: !!d.hosted?.enabled
+      hostedAvailable: !!d.hosted?.enabled,
+      googleSheetsAvailable: !!d.google?.enabled
     };
   });
 
@@ -177,15 +179,63 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     return reply.status(201).send({ ...row, latencyMs: t.latencyMs });
   });
 
-  // the app goes back to the workspace database; data already in the separate database stays there (moving it: P30)
+  // ------------------------------------------------------------ Google Sheets as an app's store (P22)
+  // 1. the person asks; we answer with Google's consent address (their own Google account, scope drive.file)
+  app.post('/v1/data-stores/apps/:slug/google', { preHandler: guard }, async (req) => {
+    const { slug } = appParam.parse(req.params);
+    const a = containerApp(slug);
+    if (!d.google?.enabled) throw new AppError(503, 'google_not_configured', 'Google Sheets is not available on this server yet.');
+    if (!(a.engines ?? ['postgres']).includes('sheets')) throw new AppError(422, 'engine_not_supported', `${a.name} cannot keep its data in a Google Sheet. Use a database for it.`);
+    const has = await withTenant(d.pool, req.user.tid, (c) => c.query(`SELECT 1 FROM data_stores WHERE app_slug=$1 AND status <> 'disconnected'`, [slug]));
+    if (has.rowCount) throw new AppError(409, 'datastore_exists', `${a.name} already has its own database. Disconnect it first.`);
+    return d.google.start(req.user.tid, req.user.sub, slug);
+  });
+
+  // 2. Google sends the browser back here (no login token on this request: the single-use state says who started it)
+  app.get('/v1/data-stores/google/callback', async (req, reply) => {
+    const q = z.object({ state: z.string().uuid().optional(), code: z.string().max(2000).optional(), error: z.string().max(200).optional() }).parse(req.query);
+    const back = (status: 'connected' | 'error', extra: Record<string, string> = {}) => {
+      const origin = d.google?.enabled ? new URL(d.google.redirectOrigin).origin : '';
+      return reply.redirect(`${origin}/app/apps?${new URLSearchParams({ sheet: status, ...extra })}`, 302);
+    };
+    if (!d.google?.enabled) return back('error', { reason: 'google_not_configured' });
+    if (q.error || !q.state || !q.code) return back('error', { reason: q.error === 'access_denied' ? 'access_denied' : 'google_error' });
+    try {
+      const pre = await d.google.peek(q.state);
+      const ws = pre ? (await d.pool.query<{ name: string }>('SELECT COALESCE(display_name, legal_name) AS name FROM tenants WHERE id=$1', [pre.tenantId]).catch(() => ({ rows: [] as { name: string }[] }))).rows[0]?.name : undefined;
+      const appName = pre ? appBySlug(pre.appSlug)?.name ?? pre.appSlug : 'One';
+      const r = await d.google.finish(q.state, q.code, `One – ${appName}${ws ? ` – ${ws}` : ''}`);
+      const id = randomUUID();
+      const { data, keyVersion } = d.google.seal(r.tenantId, id, r.refreshToken);
+      await withTenant(d.pool, r.tenantId, async (c) => {
+        if ((await c.query(`SELECT 1 FROM data_stores WHERE app_slug=$1 AND status <> 'disconnected'`, [r.appSlug])).rowCount) throw new AppError(409, 'datastore_exists', 'This app already has its own database.');
+        await c.query(
+          `INSERT INTO data_stores (id, tenant_id, app_slug, engine, host, database_name, secret_enc, key_version, server_version, last_checked_at, created_by)
+           VALUES ($1,$2,$3,'sheets','sheets.googleapis.com',$4,$5,$6,'Google Sheets',now(),$7)`,
+          [id, r.tenantId, r.appSlug, r.spreadsheetId, data, keyVersion, r.userId]);
+        await audit(c, r.tenantId, r.userId, 'datastore.connect', 'data_store', id, { app: r.appSlug, engine: 'sheets', spreadsheetId: r.spreadsheetId });
+      });
+      return back('connected', { app: r.appSlug });
+    } catch (e) {
+      req.log.warn({ code: (e as AppError).code }, 'google sheet connect failed');
+      return back('error', { reason: e instanceof AppError ? e.code : 'google_error' });
+    }
+  });
+
+  // the app goes back to the workspace database; data already in the separate database stays there (moving it: P30).
+  // A Google Sheet: Google forgets our access (revoked), the spreadsheet stays in the person's Drive.
   app.delete('/v1/data-stores/apps/:slug', { preHandler: guard }, async (req, reply) => {
     const { slug } = appParam.parse(req.params);
-    const done = await withTenant(d.pool, req.user.tid, async (c) => {
-      const r = await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE app_slug=$1 AND status <> 'disconnected' RETURNING id`, [slug]);
-      if (r.rowCount) await audit(c, req.user.tid, req.user.sub, 'datastore.disconnect', 'data_store', r.rows[0].id, { app: slug });
-      return r.rowCount;
+    const old = await withTenant(d.pool, req.user.tid, async (c) => {
+      const before = (await c.query<{ id: string; engine: string; secret_enc: Buffer | null; key_version: number | null }>(
+        `SELECT id, engine, secret_enc, key_version FROM data_stores WHERE app_slug=$1 AND status <> 'disconnected'`, [slug])).rows[0];
+      if (!before) return undefined;
+      await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE id=$1`, [before.id]);
+      await audit(c, req.user.tid, req.user.sub, 'datastore.disconnect', 'data_store', before.id, { app: slug });
+      return before;
     });
-    if (!done) throw notFound('This app has no database of its own');
+    if (!old) throw notFound('This app has no database of its own');
+    if (old.engine === 'sheets' && d.google) await d.google.revoke(req.user.tid, old).catch(() => {});
     return reply.status(204).send();
   });
 

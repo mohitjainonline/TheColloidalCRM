@@ -16,6 +16,7 @@ import { connectionRoutes } from './modules/integrations/routes.js';
 import { whatsappRoutes } from './modules/whatsapp/routes.js';
 import { aiConnectionRoutes } from './modules/ai/routes.js';
 import { dataStoreRoutes } from './modules/datastore/routes.js';
+import { GoogleSheets } from './modules/datastore/google.js';
 import { DataRouter } from './modules/datastore/router.js';
 import { EntitlementGate } from './modules/marketplace/entitlements.js';
 import { parseDefaultApps, parseDevApps, syncAppCatalog } from './modules/marketplace/registry.js';
@@ -57,12 +58,13 @@ export interface Deps {
   otpSender?: OtpSender;
   dataStoreHooks?: DataStoreHooks; // tests only
   appFetch?: typeof fetch;      // HTTP client the apps gateway uses to reach app containers (tests only)
+  googleFetch?: typeof fetch;   // HTTP client for Google's OAuth and Sheets APIs (tests inject a fake Google)
   platformRazorpay?: PlatformRazorpay; // the platform's Razorpay client for SaaS billing (tests inject a fake)
   exposeBilling?: (b: BillingService) => void; // tests only: run the billing lifecycle on this app's own instance
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -134,6 +136,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   exposeBilling?.(billing);
   // hosted (platform starter) stores for container apps of workspaces without a database of their own
   const hosted = new HostedStores({ adminPool, vault, config: { enabled: config.HOSTED_DB_ENABLED, ownerUrl: config.DATABASE_OWNER_URL, host: config.HOSTED_DB_HOST, port: config.HOSTED_DB_PORT, limitMb: config.HOSTED_DB_LIMIT_MB } });
+  // Google Sheets as an app's store (P22): the person's own Google account, scope drive.file
+  const google = new GoogleSheets({ adminPool, vault, fetch: googleFetch, config: { clientId: config.GOOGLE_CLIENT_ID, clientSecret: config.GOOGLE_CLIENT_SECRET, redirectUrl: config.GOOGLE_REDIRECT_URL } });
   // the Inventory app (orders, invoices, payments, stock): core's own modules call it through the gateway
   const signingKey = loadSigningKey(config.CORE_SIGNING_KEY);
   const appTarget = { endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS, fetch: appFetch };
@@ -150,9 +154,9 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await marketplaceRoutes(app, { pool, marketplace, gate, signingKey, ...appTarget });
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
-  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, bus, signingKey, devApps, data: router, control: pool, ...appTarget });
+  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, ...appTarget });
   await integrationCatalogRoutes(app, { pool, gate, signingKey, ...appTarget });
-  await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks, devApps, hosted });
+  await dataStoreRoutes(app, { pool, vault, router, egressIp: config.PUBLIC_EGRESS_IP, hooks: dataStoreHooks, devApps, hosted, google });
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
   await aiConnectionRoutes(app, { pool });
   // WhatsApp: core keeps Meta's one webhook address and the number registry; the rest is the WhatsApp app's (P17)

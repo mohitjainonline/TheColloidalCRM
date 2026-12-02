@@ -208,10 +208,15 @@ export function AppDatabasePanel({ slug, name, onChange }: { slug: string; name:
   const ws = info?.workspace;
   return (<div>
     <div className="panel" style={{ border: '1px solid var(--muted)' }}>{name} can keep its data in <b>your workspace database</b>{ws ? <> ({ws.host} / {ws.database_name})</> : ' (not connected yet)'} or in <b>a separate database just for this app</b>. Changing later does not move existing records.</div>
-    {own ? <div className="panel"><b>Separate database</b> <span className="badge">{own.status}</span>
-      <p>{own.engine} · {own.host}:{own.port} / {own.database_name}</p>
+    {own ? <div className="panel"><b>{own.engine === 'sheets' ? 'Google Sheet' : 'Separate database'}</b> <span className="badge">{own.status}</span>
+      {own.engine === 'sheets'
+        ? <p>In your Google Drive: <a href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(own.database_name)}`} target="_blank" rel="noreferrer">open the spreadsheet</a>.{own.last_error ? <> <span className="err">{own.last_error}</span></> : ''}</p>
+        : <p>{own.engine} · {own.host}:{own.port} / {own.database_name}</p>}
       <p className="row"><button className="ghost" onClick={() => confirm(`Switch ${name} back to the workspace database? Records already in the separate database stay there.`) && act(() => api(`/v1/data-stores/apps/${slug}`, { method: 'DELETE' }), 'Back on the workspace database')}>Use workspace database</button></p></div>
-    : <form className="panel" onSubmit={runTest}><b>Separate PostgreSQL database for {name}</b>
+    : <>{info?.googleSheetsAvailable && <div className="panel"><b>Google Sheet</b> <span className="badge">starter</span>
+      <p className="muted">For small shops: {name} keeps its data in a Google Sheet in <b>your</b> Google Drive. We can open only that one spreadsheet. Limits apply (one writer at a time, a few thousand rows); you can move to a database later.</p>
+      <p><button type="button" className="ghost" onClick={() => act(async () => { const r = await api(`/v1/data-stores/apps/${slug}/google`, { body: {} }); window.location.href = r.url; }, 'Opening Google…')}>Connect Google Sheet</button></p></div>}
+      <form className="panel" onSubmit={runTest}><b>Separate PostgreSQL database for {name}</b>
       <p className="muted">Use an empty database and a user that can create tables; {name} sets up its own tables. Allow our server in your firewall{info?.egressIp ? <>: <code>{info.egressIp}</code></> : ''}.</p>
       <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
         <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
@@ -221,6 +226,6 @@ export function AppDatabasePanel({ slug, name, onChange }: { slug: string; name:
         <div><label>TLS</label><select value={f.tlsMode} onChange={(e) => setF({ ...f, tlsMode: e.target.value })}><option value="verify">verify certificate</option><option value="require">require (self-signed ok)</option></select></div></div>
       <p className="row"><button className="ghost">Test connection</button>
         <button type="button" className="primary" disabled={!res?.ok} onClick={() => act(async () => { await api(`/v1/data-stores/apps/${slug}`, { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, `Connected. ${name} now keeps its data there.`)}>Use this database</button></p>
-      {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables.'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}</form>}
+      {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables.'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}</form></>}
     <Msg err={err} note={note} /></div>);
 }

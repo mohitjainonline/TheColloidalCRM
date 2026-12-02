@@ -61,7 +61,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 
 ## D. Database adapters (SDK me, har app ko milenge)
 - ✅ **P21 (built and live 2026-12-01): Postgres adapter final** (abhi ka routing SDK me) + migrator/runtime alag users + health monitor + circuit breaker.
-- **P22-P24: Google Sheets** — P22 OAuth (`drive.file`, user ka apna Google account) + tab layout; P23 adapter (write lock, cache, ek `batchUpdate` per transaction, size caps, 429 backoff); P24 Sheet → DB copy tool + concurrency tests.
+- **P22-P24: Google Sheets** — ✅ P22 (built 2026-12-02) OAuth (`drive.file`, user ka apna Google account) + tab layout; P23 adapter (write lock, cache, ek `batchUpdate` per transaction, size caps, 429 backoff); P24 Sheet → DB copy tool + concurrency tests.
 - **P25-P26: MySQL** — P25 dev DB containers (`docker-compose.dev-dbs.yml`) + mysql migrations; P26 adapter, same tests pass.
 - **P27: Test suite har engine pe** (`TEST_ENGINE=postgres|mysql|sheets`).
 
