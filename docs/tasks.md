@@ -61,9 +61,14 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 
 ## D. Database adapters (SDK me, har app ko milenge)
 - ✅ **P21 (built and live 2026-12-01): Postgres adapter final** (abhi ka routing SDK me) + migrator/runtime alag users + health monitor + circuit breaker.
-- **P22-P24: Google Sheets** — ✅ P22 (built 2026-12-02) OAuth (`drive.file`, user ka apna Google account) + tab layout; P23 adapter (write lock, cache, ek `batchUpdate` per transaction, size caps, 429 backoff); P24 Sheet → DB copy tool + concurrency tests.
-- **P25-P26: MySQL** — P25 dev DB containers (`docker-compose.dev-dbs.yml`) + mysql migrations; P26 adapter, same tests pass.
-- **P27: Test suite har engine pe** (`TEST_ENGINE=postgres|mysql|sheets`).
+- ✅ **P22 (built 2026-12-02): Google Sheets connect** — OAuth (`drive.file`, user ka apna Google account) + tab layout.
+- **Faisla (user, 2026-12-02): har app har database pe chale** — Google Sheet, Postgres, MySQL, ya jo bhi DB customer khud de. Isliye apps ab seedha SQL nahi likhenge: SDK me ek **portable data layer** ("records") hoga, aur har engine ka apna adapter. (Pehle socha tha ki Sheets ke liye har app me Postgres-in-WASM (PGlite) chalaye; naapa to ~430 MB per process nikla, isliye nahi.)
+  - **R1: SDK records layer + Postgres** — schema code me (tables, columns, types, primary/unique keys, versions), portable API (get, find with filters/order/limit, count, insert, update, delete, claim-for-processing, row lock), migrations schema se generate; SDK ka bookkeeping (outbox, events dedupe, once/idempotency, sagas) bhi isi pe. Same tests.
+  - **R2: Google Sheets adapter** — per-workspace cache, write lock, ek `batchUpdate` per transaction (atomic), unique keys memory me check, size caps (70% warn, 100% block), 429 backoff, hand-edit detection (revision cell). Fake Google pe wahi tests.
+  - **R3: MySQL adapter** — dev MySQL container + same tests.
+  - **R4-R8: apps port** — Webhooks, Payments, AI, WhatsApp, Inventory (sabse bada) ek-ek karke records layer pe; har app ke tests har engine pe.
+  - **R9: test matrix** (`TEST_ENGINE=postgres|mysql|sheets`) + **copy tool** ek engine se doosre me (Sheet → DB, DB → DB).
+  - Baad me: MSSQL, Mongo adapters isi API pe.
 
 ## E. Reliability (BYODB ke bache kaam)
 - **P28: inbound_buffer** — DB down ho to WhatsApp/Razorpay events 72h encrypted buffer, worker retry; ek tenant ka DB down ho to baaki na rukein.
