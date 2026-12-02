@@ -4,6 +4,9 @@ import { writeOutbox } from '../events/outbox.js';
 import { loadMigrations, migrate, type Migration } from './migrations.js';
 import { PostgresAdapter } from './postgres.js';
 import type { Db, EngineAdapter, StoreConfig, StoreHealth, StoreResolver } from './types.js';
+import type { Records } from '../records/api.js';
+import type { Schema } from '../records/schema.js';
+import { postgresDialect, schemaMigrations, sqlRecords } from '../records/sql.js';
 
 /** What a transaction callback receives: the DB handle, table names with the app prefix, and event publishing. */
 export interface Tx {
@@ -14,9 +17,31 @@ export interface Tx {
   publish(type: string, payload: unknown): Promise<string>;
 }
 
+/** What a records transaction callback receives: the portable data API and event publishing (R1). */
+export interface RecordsTx {
+  rec: Records;
+  tenantId: string;
+  /** Writes the event to the app's outbox in THIS transaction; delivered only if the transaction commits. */
+  publish(type: string, payload: unknown): Promise<string>;
+}
+
 /** One tenant's data for one app. */
 export class TenantStore {
-  constructor(readonly tenantId: string, readonly prefix: string, readonly adapter: EngineAdapter, private readonly emits: ReadonlySet<string>) {}
+  constructor(readonly tenantId: string, readonly prefix: string, readonly adapter: EngineAdapter, private readonly emits: ReadonlySet<string>, private readonly schema?: Schema) {}
+
+  /**
+   * A transaction on the app's records (portable: the same code runs on every engine). Apps that declare a `schema` use
+   * this instead of SQL; see records/api.ts.
+   */
+  records<T>(fn: (r: RecordsTx) => Promise<T>): Promise<T> {
+    const schema = this.schema;
+    if (!schema) throw new Error('This app has no records schema (StoreManager option `schema`).');
+    if (this.adapter.engine !== 'postgres') throw new HttpError(501, 'engine_not_available', `${this.adapter.engine} stores are not supported yet.`);
+    return this.adapter.tx((db) => fn({
+      rec: sqlRecords(db, schema, postgresDialect), tenantId: this.tenantId,
+      publish: (type, payload) => writeOutbox(db, this.prefix, this.tenantId, type, payload, this.emits)
+    }));
+  }
   get engine() { return this.adapter.engine; }
 
   table(name: string): string {
@@ -77,6 +102,8 @@ export interface StoreManagerOptions {
   maxStores?: number;
   adapterFor?: (cfg: StoreConfig) => EngineAdapter;
   migratorFor?: (cfg: StoreConfig) => EngineAdapter | undefined;
+  /** The app's records schema (R1). When given, the store's tables come from it (no SQL migration files). */
+  schema?: Schema;
 }
 
 /**
@@ -114,7 +141,7 @@ export class StoreManager {
     }
     await r;
     this.seen.add(tenantId);
-    return new TenantStore(tenantId, tablePrefix, adapter, this.emits);
+    return new TenantStore(tenantId, tablePrefix, adapter, this.emits, this.o.schema);
   }
 
   /**
@@ -158,7 +185,12 @@ export class StoreManager {
 
   private migrationsFor(engine: StoreConfig['engine']): Promise<Migration[]> {
     let m = this.migrations.get(engine);
-    if (!m) { m = loadMigrations(this.o.migrationsDir, engine); this.migrations.set(engine, m); }
+    if (!m) {
+      const schema = this.o.schema;
+      if (schema && schema.prefix !== this.o.manifest.tablePrefix) throw new Error(`schema prefix "${schema.prefix}" differs from the manifest's "${this.o.manifest.tablePrefix}"`);
+      m = schema && engine === 'postgres' ? Promise.resolve(schemaMigrations(schema, postgresDialect)) : loadMigrations(this.o.migrationsDir, engine);
+      this.migrations.set(engine, m);
+    }
     return m;
   }
 }

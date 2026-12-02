@@ -27,3 +27,6 @@ export function userToken(corePrivateKey: KeyInput, o: { app: string; tenantId: 
 export function coreToken(corePrivateKey: KeyInput, o: { app: string; tenantId: string }): string {
   return signToken(corePrivateKey, { iss: 'core', aud: o.app, sub: 'core', tid: o.tenantId, mode: 'full' });
 }
+
+/** The records contract (R1): what every engine must do the same way; adapters' tests run it on their engine. */
+export { recordsContract, contractSchema, type ContractCase, type ContractTx } from '../records/contract.js';

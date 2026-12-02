@@ -9,7 +9,10 @@ export type { Engine, StoreConfig, Db, EngineAdapter, StoreResolver, StoreHealth
 export { PostgresAdapter, isConnectionError, type BreakerOptions } from './store/postgres.js';
 export { loadMigrations, checkPrefixes, migrate, schemaVersion, type Migration } from './store/migrations.js';
 export { loadSheetsMigrations, checkSheetsMigration, planMigration as planSheetsMigration, bookkeepingTabs as sheetsBookkeepingTabs, META_TAB as SHEETS_META_TAB, META_COLUMNS as SHEETS_META_COLUMNS, type SheetsMigration, type SheetsState, type SheetsTab } from './store/sheets-layout.js';
-export { StoreManager, TenantStore, staticResolver, defaultAdapterFor, defaultMigratorFor, type Tx, type StoreManagerOptions } from './store/manager.js';
+export { StoreManager, TenantStore, staticResolver, defaultAdapterFor, defaultMigratorFor, type Tx, type RecordsTx, type StoreManagerOptions } from './store/manager.js';
+export { defineSchema, tableOf, type Schema, type SchemaStep, type TableDef, type ColType, type ColumnDef, type Table, type Column } from './records/schema.js';
+export { RecordConflict, condOf, type Records, type Row, type Value, type Where, type Cond, type FindOptions, type Patch } from './records/api.js';
+export { sqlRecords, schemaMigrations, postgresDialect, type SqlDialect } from './records/sql.js';
 
 export { writeOutbox, drainOutbox, OutboxPoller, type OutgoingEvent, type OutboxPollerOptions } from './events/outbox.js';
 export { consumeOnce, type IncomingEvent, type EventHandler } from './events/consumer.js';
