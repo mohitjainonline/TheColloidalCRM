@@ -6,7 +6,7 @@ import { HttpError } from '../errors.js';
 import type { AppManifest } from '../manifest.js';
 import { contextFromClaims, type TenantContext } from '../auth/context.js';
 import { verifyToken, type KeyInput } from '../auth/tokens.js';
-import { consumeOnce, type EventHandler } from '../events/consumer.js';
+import { consumeOnce, consumeOnceRecords, type EventHandler, type RecordsEventHandler } from '../events/consumer.js';
 import type { StoreManager, TenantStore } from '../store/manager.js';
 
 declare module 'fastify' {
@@ -34,6 +34,8 @@ export interface AppServerOptions {
   stores: StoreManager;
   routes: (app: FastifyInstance) => void | Promise<void>;
   events?: Record<string, EventHandler>;
+  /** Event handlers of a records app (portable): used instead of `events` when the app has a records schema. */
+  recordEvents?: Record<string, RecordsEventHandler>;
   /** Internal operations listed in manifest.provides, called by other apps through core: POST /_api/<name>. */
   api?: Record<string, (req: FastifyRequest) => Promise<unknown>>;
   /** Folder with the app's UI bundle (manifest ui.bundle, e.g. /ui/app.js), served at GET /ui/*. The shell shows it in a sandboxed frame. */
@@ -78,8 +80,11 @@ export async function createAppServer(o: AppServerOptions): Promise<FastifyInsta
     if (req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform delivers events.');
     const e = eventBody.parse(req.body);
     if (e.tenantId !== req.ctx.tenantId) throw new HttpError(403, 'forbidden', 'Event belongs to another workspace.');
+    if (!manifest.events.consumes.includes(e.type)) return reply.code(202).send({ status: 'ignored' });
+    const recHandler = o.recordEvents?.[e.type];
+    if (recHandler) return { status: await consumeOnceRecords(await req.store(), { ...e, payload: e.payload ?? null }, recHandler) };
     const handler = o.events?.[e.type];
-    if (!handler || !manifest.events.consumes.includes(e.type)) return reply.code(202).send({ status: 'ignored' });
+    if (!handler) return reply.code(202).send({ status: 'ignored' });
     return { status: await consumeOnce(await req.store(), { ...e, payload: e.payload ?? null }, handler) };
   });
 

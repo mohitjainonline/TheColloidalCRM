@@ -1,7 +1,18 @@
-import type { TenantStore, Tx } from '../store/manager.js';
+import type { RecordsTx, TenantStore, Tx } from '../store/manager.js';
 
 export interface IncomingEvent { eventId: string; tenantId: string; type: string; payload: unknown; source: string }
 export type EventHandler = (t: Tx, e: IncomingEvent) => Promise<void>;
+/** An event handler of a records app (portable: every engine). */
+export type RecordsEventHandler = (r: RecordsTx, e: IncomingEvent) => Promise<void>;
+
+/** consumeOnce for records apps: the event id is recorded in the same records transaction as the handler's changes. */
+export async function consumeOnceRecords(store: TenantStore, e: IncomingEvent, handler: RecordsEventHandler): Promise<'processed' | 'duplicate'> {
+  return store.records(async (r) => {
+    if (!(await r.rec.insertIfAbsent('processed_events', { event_id: e.eventId, event_type: e.type, processed_at: new Date() }))) return 'duplicate' as const;
+    await handler(r, e);
+    return 'processed' as const;
+  });
+}
 
 /**
  * Runs the handler and records the event id in the SAME transaction, so a redelivered event is skipped and a handler

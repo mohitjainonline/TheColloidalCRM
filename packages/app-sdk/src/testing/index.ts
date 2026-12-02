@@ -30,3 +30,4 @@ export function coreToken(corePrivateKey: KeyInput, o: { app: string; tenantId: 
 
 /** The records contract (R1): what every engine must do the same way; adapters' tests run it on their engine. */
 export { recordsContract, contractSchema, type ContractCase, type ContractTx } from '../records/contract.js';
+export { FakeGoogleSheets } from './fake-google-sheets.js';

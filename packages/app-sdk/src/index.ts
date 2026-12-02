@@ -13,9 +13,12 @@ export { StoreManager, TenantStore, staticResolver, defaultAdapterFor, defaultMi
 export { defineSchema, tableOf, type Schema, type SchemaStep, type TableDef, type ColType, type ColumnDef, type Table, type Column } from './records/schema.js';
 export { RecordConflict, condOf, type Records, type Row, type Value, type Where, type Cond, type FindOptions, type Patch } from './records/api.js';
 export { sqlRecords, schemaMigrations, postgresDialect, type SqlDialect } from './records/sql.js';
+export { SheetsStore, sheetsMigrations } from './records/sheets.js';
+export { SheetsClient, type SheetsClientOptions } from './records/sheets-client.js';
+export { bookkeepingTables, withBookkeeping } from './records/bookkeeping.js';
 
 export { writeOutbox, drainOutbox, OutboxPoller, type OutgoingEvent, type OutboxPollerOptions } from './events/outbox.js';
-export { consumeOnce, type IncomingEvent, type EventHandler } from './events/consumer.js';
+export { consumeOnce, consumeOnceRecords, type IncomingEvent, type EventHandler, type RecordsEventHandler } from './events/consumer.js';
 
 export { CoreClient, coreResolver, type CoreClientOptions, type CallOptions, type CoreCustomer, type CustomerInput, type CoreProduct, type ProductInput, type QuoteLine, type CoreWorkspace, type CoreConnection, type CoreMatch } from './client/core-client.js';
 export { createAppServer, INTERNAL_HEADER, type AppServerOptions } from './server/app-server.js';

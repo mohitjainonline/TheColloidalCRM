@@ -19,6 +19,13 @@ type Row = { id: string; tenant_id: string; event_type: string; payload: unknown
  */
 export async function drainOutbox(store: TenantStore, send: (events: OutgoingEvent[]) => Promise<void>, limit = 50): Promise<number> {
   const outbox = store.table('outbox'), n = Math.max(1, Math.min(500, Math.floor(limit)));
+  if (store.usesRecords) return store.records(async ({ rec }) => {
+    const rows = await rec.claim('outbox', { published_at: null }, { orderBy: [['id', 'asc']], limit: n });
+    if (!rows.length) return 0;
+    await send(rows.map((r) => ({ eventId: String(r.id), tenantId: String(r.tenant_id), type: String(r.event_type), payload: r.payload ?? null, createdAt: new Date(r.created_at as Date).toISOString() })));
+    await rec.update('outbox', { id: { in: rows.map((r) => r.id!) } }, { published_at: new Date() });
+    return rows.length;
+  });
   return store.tx(async ({ db }) => {
     const rows = await db.query<Row>(`SELECT id, tenant_id, event_type, payload, created_at FROM ${outbox} WHERE published_at IS NULL ORDER BY id LIMIT ${n} ${store.adapter.skipLocked}`);
     if (!rows.length) return 0;

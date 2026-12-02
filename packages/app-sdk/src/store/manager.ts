@@ -4,9 +4,13 @@ import { writeOutbox } from '../events/outbox.js';
 import { loadMigrations, migrate, type Migration } from './migrations.js';
 import { PostgresAdapter } from './postgres.js';
 import type { Db, EngineAdapter, StoreConfig, StoreHealth, StoreResolver } from './types.js';
-import type { Records } from '../records/api.js';
+import { RecordConflict, type Records, type Value } from '../records/api.js';
 import type { Schema } from '../records/schema.js';
 import { postgresDialect, schemaMigrations, sqlRecords } from '../records/sql.js';
+import { withBookkeeping } from '../records/bookkeeping.js';
+import { SheetsStore } from '../records/sheets.js';
+import { SheetsClient } from '../records/sheets-client.js';
+import { uuidv7 } from '../ids.js';
 
 /** What a transaction callback receives: the DB handle, table names with the app prefix, and event publishing. */
 export interface Tx {
@@ -36,11 +40,37 @@ export class TenantStore {
   records<T>(fn: (r: RecordsTx) => Promise<T>): Promise<T> {
     const schema = this.schema;
     if (!schema) throw new Error('This app has no records schema (StoreManager option `schema`).');
+    const full = withBookkeeping(schema);
+    // events go through the records too (the outbox is a records table on every engine)
+    const ctx = (rec: Records): RecordsTx => ({ rec, tenantId: this.tenantId, publish: async (type, payload) => {
+      if (!this.emits.has(type)) throw new Error(`Event "${type}" is not listed in the manifest's events.emits`);
+      const id = uuidv7();
+      await rec.insert('outbox', { id, tenant_id: this.tenantId, event_type: type, payload: (payload ?? null) as Value, created_at: new Date(), published_at: null });
+      return id;
+    } });
+    if (this.adapter instanceof SheetsStore) return this.adapter.recordsTx(full, (rec) => fn(ctx(rec)));
     if (this.adapter.engine !== 'postgres') throw new HttpError(501, 'engine_not_available', `${this.adapter.engine} stores are not supported yet.`);
-    return this.adapter.tx((db) => fn({
-      rec: sqlRecords(db, schema, postgresDialect), tenantId: this.tenantId,
-      publish: (type, payload) => writeOutbox(db, this.prefix, this.tenantId, type, payload, this.emits)
-    }));
+    return this.adapter.tx((db) => fn(ctx(sqlRecords(db, full, postgresDialect))));
+  }
+
+  /** Is this store used through records (the app declared a schema)? */
+  get usesRecords(): boolean { return !!this.schema; }
+
+  /** `once` on records: runs fn once per key, ever; a repeat gets the first result back. Works on every engine. */
+  async onceRecords<T>(key: string, fn: (r: RecordsTx) => Promise<T>): Promise<T> {
+    const read = (rec: Records) => rec.get('idempotency', key);
+    try {
+      return await this.records(async (r) => {
+        const hit = await read(r.rec);
+        if (hit) return hit.result as T;
+        const out = await fn(r);
+        await r.rec.insert('idempotency', { key, result: (out ?? null) as Value, created_at: new Date() });
+        return out;
+      });
+    } catch (e) {
+      if (e instanceof RecordConflict) { const hit = await this.records((r) => read(r.rec)); if (hit) return hit.result as T; }
+      throw e;
+    }
   }
   get engine() { return this.adapter.engine; }
 
@@ -104,6 +134,9 @@ export interface StoreManagerOptions {
   migratorFor?: (cfg: StoreConfig) => EngineAdapter | undefined;
   /** The app's records schema (R1). When given, the store's tables come from it (no SQL migration files). */
   schema?: Schema;
+  /** Google Sheets stores: cache and size limits, and the HTTP client options (tests pass a fake Google). */
+  sheets?: { cacheTtlMs?: number; maxRowsPerTab?: number; now?: () => number };
+  sheetsClient?: import('../records/sheets-client.js').SheetsClientOptions;
 }
 
 /**
@@ -126,9 +159,16 @@ export class StoreManager {
     const { slug, tablePrefix, engines } = this.o.manifest;
     const cfg = await this.o.resolver.resolve(tenantId, slug);
     if (!engines.includes(cfg.engine)) throw new HttpError(422, 'engine_not_supported', `This app cannot use a ${cfg.engine} store. Supported: ${engines.join(', ')}.`);
-    const adapter = this.adapter(cfg);
+    const adapter = this.adapter(cfg, tenantId);
     const key = `${cfg.id}:${tenantId}`;
     let r = this.ready.get(key);
+    if (!r && adapter instanceof SheetsStore) {
+      // a Google Sheet: tabs from the records schema (no SQL), one atomic batchUpdate per step
+      if (!this.o.schema) throw new HttpError(422, 'engine_not_supported', 'This app cannot keep its data in a Google Sheet yet.');
+      r = adapter.migrateRecords(this.o.schema, tenantId).then(() => {});
+      this.ready.set(key, r);
+      r.catch(() => this.ready.delete(key));
+    }
     if (!r) {
       // DDL runs with the migrator login when the store has one (the runtime login may only read and write rows)
       r = this.migrationsFor(cfg.engine).then(async (migrations) => {
@@ -169,10 +209,17 @@ export class StoreManager {
     await Promise.all(all.map((a) => a.close()));
   }
 
-  private adapter(cfg: StoreConfig): EngineAdapter {
+  private adapter(cfg: StoreConfig, tenantId: string): EngineAdapter {
     const hit = this.adapters.get(cfg.id);
     if (hit) { this.adapters.delete(cfg.id); this.adapters.set(cfg.id, hit); return hit; }   // LRU touch
-    const a = (this.o.adapterFor ?? defaultAdapterFor)(cfg);
+    const a = cfg.engine === 'sheets' && !this.o.adapterFor
+      ? new SheetsStore({ prefix: this.o.manifest.tablePrefix, ...this.o.sheets,
+          // the access token comes from core each time it is needed (core refreshes it; the resolver caches it briefly)
+          client: new SheetsClient(async () => {
+            const c = (await this.o.resolver.resolve(tenantId, this.o.manifest.slug)).connection as { spreadsheetId: string; accessToken: string };
+            return { spreadsheetId: c.spreadsheetId, accessToken: c.accessToken };
+          }, this.o.sheetsClient) })
+      : (this.o.adapterFor ?? defaultAdapterFor)(cfg);
     this.adapters.set(cfg.id, a);
     while (this.adapters.size > (this.o.maxStores ?? 50)) {
       const [oldId, old] = this.adapters.entries().next().value as [string, EngineAdapter];
