@@ -65,7 +65,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - **Faisla (user, 2026-12-02): har app har database pe chale** — Google Sheet, Postgres, MySQL, ya jo bhi DB customer khud de. Isliye apps ab seedha SQL nahi likhenge: SDK me ek **portable data layer** ("records") hoga, aur har engine ka apna adapter. (Pehle socha tha ki Sheets ke liye har app me Postgres-in-WASM (PGlite) chalaye; naapa to ~430 MB per process nikla, isliye nahi.)
   - ✅ **R1 (built 2026-12-02): SDK records layer + Postgres** — schema code me (tables, columns, types, primary/unique keys, versions), portable API (get, find with filters/order/limit, count, insert, update, delete, claim-for-processing, row lock), migrations schema se generate; SDK ka bookkeeping (outbox, events dedupe, once/idempotency, sagas) bhi isi pe. Same tests.
   - ✅ **R2 (built 2026-12-02): Google Sheets adapter** — per-workspace cache, write lock, ek `batchUpdate` per transaction (atomic), unique keys memory me check, size caps (70% warn, 100% block), 429 backoff, hand-edit detection (revision cell). Fake Google pe wahi tests.
-  - **R3: MySQL adapter** — dev MySQL container + same tests.
+  - ✅ **R3 (built 2026-12-03): MySQL adapter** — MySQL 8 (mysql2, TLS), `$n`→`?`, VARCHAR for indexed text, exact decimals, GET_LOCK per database, breaker; test MySQL 8.4 container in `test-integration.sh`; same records contract + events tests pass.
   - **R4-R8: apps port** — Webhooks, Payments, AI, WhatsApp, Inventory (sabse bada) ek-ek karke records layer pe; har app ke tests har engine pe.
   - **R9: test matrix** (`TEST_ENGINE=postgres|mysql|sheets`) + **copy tool** ek engine se doosre me (Sheet → DB, DB → DB).
   - Baad me: MSSQL, Mongo adapters isi API pe.

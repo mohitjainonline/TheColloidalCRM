@@ -6,7 +6,8 @@ import { PostgresAdapter } from './postgres.js';
 import type { Db, EngineAdapter, StoreConfig, StoreHealth, StoreResolver } from './types.js';
 import { RecordConflict, type Records, type Value } from '../records/api.js';
 import type { Schema } from '../records/schema.js';
-import { postgresDialect, schemaMigrations, sqlRecords } from '../records/sql.js';
+import { mysqlDialect, postgresDialect, schemaMigrations, sqlRecords } from '../records/sql.js';
+import { MySqlAdapter } from './mysql.js';
 import { withBookkeeping } from '../records/bookkeeping.js';
 import { SheetsStore } from '../records/sheets.js';
 import { SheetsClient } from '../records/sheets-client.js';
@@ -49,8 +50,9 @@ export class TenantStore {
       return id;
     } });
     if (this.adapter instanceof SheetsStore) return this.adapter.recordsTx(full, (rec) => fn(ctx(rec)));
-    if (this.adapter.engine !== 'postgres') throw new HttpError(501, 'engine_not_available', `${this.adapter.engine} stores are not supported yet.`);
-    return this.adapter.tx((db) => fn(ctx(sqlRecords(db, full, postgresDialect))));
+    const dialect = this.adapter.engine === 'mysql' ? mysqlDialect : this.adapter.engine === 'postgres' ? postgresDialect : undefined;
+    if (!dialect) throw new HttpError(501, 'engine_not_available', `${this.adapter.engine} stores are not supported yet.`);
+    return this.adapter.tx((db) => fn(ctx(sqlRecords(db, full, dialect))));
   }
 
   /** Is this store used through records (the app declared a schema)? */
@@ -112,6 +114,7 @@ export class TenantStore {
 
 export function defaultAdapterFor(cfg: StoreConfig): EngineAdapter {
   if (cfg.engine === 'postgres') return new PostgresAdapter(cfg.connection as string);
+  if (cfg.engine === 'mysql') return new MySqlAdapter(cfg.connection as string);
   throw new HttpError(501, 'engine_not_available', `${cfg.engine} stores are not supported yet.`);
 }
 
@@ -119,6 +122,7 @@ export function defaultAdapterFor(cfg: StoreConfig): EngineAdapter {
 export function defaultMigratorFor(cfg: StoreConfig): EngineAdapter | undefined {
   if (!cfg.migrator) return undefined;
   if (cfg.engine === 'postgres') return new PostgresAdapter(cfg.migrator as string, { max: 1 });
+  if (cfg.engine === 'mysql') return new MySqlAdapter(cfg.migrator as string, { max: 1 });
   throw new HttpError(501, 'engine_not_available', `${cfg.engine} stores are not supported yet.`);
 }
 
@@ -235,7 +239,7 @@ export class StoreManager {
     if (!m) {
       const schema = this.o.schema;
       if (schema && schema.prefix !== this.o.manifest.tablePrefix) throw new Error(`schema prefix "${schema.prefix}" differs from the manifest's "${this.o.manifest.tablePrefix}"`);
-      m = schema && engine === 'postgres' ? Promise.resolve(schemaMigrations(schema, postgresDialect)) : loadMigrations(this.o.migrationsDir, engine);
+      m = schema && (engine === 'postgres' || engine === 'mysql') ? Promise.resolve(schemaMigrations(schema, engine === 'mysql' ? mysqlDialect : postgresDialect)) : loadMigrations(this.o.migrationsDir, engine);
       this.migrations.set(engine, m);
     }
     return m;

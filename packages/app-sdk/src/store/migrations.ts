@@ -17,9 +17,9 @@ export async function loadMigrations(dir: string, engine: Engine): Promise<Migra
 }
 
 const stripComments = (sql: string) => sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
-const NAMED = /\b(?:create|alter|drop)\s+(?:unique\s+)?(?:table|index|view|sequence|type)\s+(?:concurrently\s+)?(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?"?([a-z_][a-z0-9_]*)"?/gi;
-const INDEX_ON = /\bcreate\s+(?:unique\s+)?index\b[^;]*?\bon\s+(?:only\s+)?"?([a-z_][a-z0-9_]*)"?/gi;
-const REFERENCES = /\breferences\s+"?([a-z_][a-z0-9_]*)"?/gi;
+const NAMED = /\b(?:create|alter|drop)\s+(?:unique\s+)?(?:table|index|view|sequence|type)\s+(?:concurrently\s+)?(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?["`]?([a-z_][a-z0-9_]*)["`]?/gi;
+const INDEX_ON = /\bcreate\s+(?:unique\s+)?index\b[^;]*?\bon\s+(?:only\s+)?["`]?([a-z_][a-z0-9_]*)["`]?/gi;
+const REFERENCES = /\breferences\s+["`]?([a-z_][a-z0-9_]*)["`]?/gi;
 
 /**
  * Every object an app creates, alters, indexes or references must carry its prefix. This is what lets several apps share
@@ -33,6 +33,16 @@ export function checkPrefixes(m: Migration, prefix: string): void {
 }
 
 function bookkeepingSql(engine: Engine, p: string): string {
+  if (engine === 'mysql') return `
+    CREATE TABLE IF NOT EXISTS ${p}schema_version (version INT PRIMARY KEY, name VARCHAR(255) NOT NULL, applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+    CREATE TABLE IF NOT EXISTS ${p}store_owner (tenant_id VARCHAR(255) PRIMARY KEY) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+    CREATE TABLE IF NOT EXISTS ${p}outbox (id CHAR(36) PRIMARY KEY, tenant_id VARCHAR(255) NOT NULL, event_type VARCHAR(255) NOT NULL, payload JSON,
+      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), published_at DATETIME(3) NULL, KEY ${p}outbox_pending (published_at, id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+    CREATE TABLE IF NOT EXISTS ${p}processed_events (event_id VARCHAR(255) PRIMARY KEY, event_type VARCHAR(255) NOT NULL, processed_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+    CREATE TABLE IF NOT EXISTS ${p}idempotency (\`key\` VARCHAR(255) PRIMARY KEY, result JSON, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+    CREATE TABLE IF NOT EXISTS ${p}sagas (id VARCHAR(255) PRIMARY KEY, type VARCHAR(255) NOT NULL, data JSON NOT NULL, status VARCHAR(32) NOT NULL, step INT NOT NULL DEFAULT 0, comp_from INT,
+      results JSON NOT NULL, attempts INT NOT NULL DEFAULT 0, next_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), error TEXT,
+      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), KEY ${p}sagas_due (status, next_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;`;
   if (engine !== 'postgres') throw new HttpError(501, 'engine_not_available', `${engine} stores are not supported yet.`);
   return `
     CREATE TABLE IF NOT EXISTS ${p}schema_version (version int PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());

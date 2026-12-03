@@ -12,7 +12,8 @@ export { loadSheetsMigrations, checkSheetsMigration, planMigration as planSheets
 export { StoreManager, TenantStore, staticResolver, defaultAdapterFor, defaultMigratorFor, type Tx, type RecordsTx, type StoreManagerOptions } from './store/manager.js';
 export { defineSchema, tableOf, type Schema, type SchemaStep, type TableDef, type ColType, type ColumnDef, type Table, type Column } from './records/schema.js';
 export { RecordConflict, condOf, type Records, type Row, type Value, type Where, type Cond, type FindOptions, type Patch } from './records/api.js';
-export { sqlRecords, schemaMigrations, postgresDialect, type SqlDialect } from './records/sql.js';
+export { sqlRecords, schemaMigrations, postgresDialect, mysqlDialect, type SqlDialect } from './records/sql.js';
+export { MySqlAdapter, toQuestionMarks } from './store/mysql.js';
 export { SheetsStore, sheetsMigrations } from './records/sheets.js';
 export { SheetsClient, type SheetsClientOptions } from './records/sheets-client.js';
 export { bookkeepingTables, withBookkeeping } from './records/bookkeeping.js';

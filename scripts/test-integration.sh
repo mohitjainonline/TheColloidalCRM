@@ -32,5 +32,16 @@ export STORAGE_LOCAL_PATH="$D/files"
 export MASTER_KEY=$(openssl rand -base64 32) JWT_SECRET=$(openssl rand -base64 32)
 node apps/api/dist/migrate.js
 
+# MySQL (R3): a small throw-away MySQL 8 in Docker for the records tests on MySQL (skipped without Docker, or with NO_MYSQL=1)
+if [ -z "${MYSQL_TEST_URL:-}" ] && [ -z "${NO_MYSQL:-}" ] && command -v docker >/dev/null; then
+  if ! docker ps --format '{{.Names}}' | grep -qx crm-test-mysql; then
+    docker rm -f crm-test-mysql >/dev/null 2>&1 || true
+    docker run -d --name crm-test-mysql -m 400m -p 127.0.0.1:33306:3306 --tmpfs /var/lib/mysql:rw,size=512m -e MYSQL_ROOT_PASSWORD=testroot \
+      mysql:8.4 --innodb-buffer-pool-size=32M --performance-schema=OFF --skip-log-bin >/dev/null
+  fi
+  for _ in $(seq 1 60); do docker exec crm-test-mysql mysql -uroot -ptestroot -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
+  export MYSQL_TEST_URL=mysql://root:testroot@127.0.0.1:33306/mysql
+fi
+
 FILES=${TEST_FILES:-$(find apps/api/dist packages/shared/dist packages/app-sdk/dist apps/hello/dist apps/inventory/dist apps/payments/dist apps/whatsapp/dist apps/ai/dist apps/webhooks/dist -name "*.test.js" | sort)}
 node --test $FILES

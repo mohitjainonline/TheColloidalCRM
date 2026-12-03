@@ -8,10 +8,10 @@ export interface SqlDialect {
   readonly name: 'postgres' | 'mysql';
   ph(n: number): string;                       // placeholder for the n-th parameter (1-based)
   id(name: string): string;                    // quoted identifier
-  type(c: Column): string;                     // column type in DDL
+  type(c: Column, indexed: boolean): string;  // column type in DDL (indexed: part of the key, a unique key or an index)
   forUpdate: string;
   skipLocked: string;
-  insertIgnore(table: string, cols: string[], ph: string[]): string;
+  insertIgnore(table: string, cols: string[], ph: string[], keyCol: string): string;
   isUniqueViolation(e: unknown): boolean;
   /** turns a value read from the driver into the code value of the column's type */
   read(c: Column, v: unknown): Value;
@@ -19,6 +19,8 @@ export interface SqlDialect {
   write(c: Column, v: Value): unknown;
   sumText(expr: string): string;
   castParam(c: Column, ph: string): string;
+  /** appended to CREATE TABLE (MySQL: engine and character set) */
+  tableSuffix?: string;
 }
 
 const asDate = (v: unknown) => (v === null || v === undefined ? null : v instanceof Date ? v : new Date(String(v)));
@@ -58,7 +60,8 @@ export function schemaMigrations(schema: Schema, d: SqlDialect): Migration[] {
     for (const [name] of Object.entries(s.tables ?? {})) {
       const t = schema.tables.get(name)!;
       const atStep = t.columns.filter((c) => Object.prototype.hasOwnProperty.call(s.tables![name]!.columns, c.name));
-      sql.push(`CREATE TABLE ${d.id(p + name)} (${atStep.map((c) => `${d.id(c.name)} ${d.type(c)}${c.nullable ? '' : ' NOT NULL'}`).join(', ')}, PRIMARY KEY (${d.id(t.key)}))`);
+      const indexed = new Set([t.key, ...t.unique.flat(), ...t.index.flat()]);
+      sql.push(`CREATE TABLE ${d.id(p + name)} (${atStep.map((c) => `${d.id(c.name)} ${d.type(c, indexed.has(c.name))}${c.nullable ? '' : ' NOT NULL'}`).join(', ')}, PRIMARY KEY (${d.id(t.key)}))${d.tableSuffix ?? ''}`);
       for (const u of s.tables![name]!.unique ?? []) sql.push(`CREATE UNIQUE INDEX ${d.id(ixName(name, u, 'uq'))} ON ${d.id(p + name)} (${u.map(d.id).join(', ')})`);
       for (const x of s.tables![name]!.index ?? []) sql.push(`CREATE INDEX ${d.id(ixName(name, x, 'ix'))} ON ${d.id(p + name)} (${x.map(d.id).join(', ')})`);
       seen.set(name, t);
@@ -66,7 +69,8 @@ export function schemaMigrations(schema: Schema, d: SqlDialect): Migration[] {
     for (const [name, cols] of Object.entries(s.addColumns ?? {})) {
       for (const cn of Object.keys(cols)) {
         const c = schema.tables.get(name)!.columns.find((x) => x.name === cn)!;
-        sql.push(`ALTER TABLE ${d.id(p + name)} ADD COLUMN ${d.id(c.name)} ${d.type(c)}`);
+        const tb = schema.tables.get(name)!;
+        sql.push(`ALTER TABLE ${d.id(p + name)} ADD COLUMN ${d.id(c.name)} ${d.type(c, [...tb.unique.flat(), ...tb.index.flat()].includes(c.name))}`);
       }
     }
     for (const [name, us] of Object.entries(s.addUnique ?? {})) for (const u of us) sql.push(`CREATE UNIQUE INDEX ${d.id(ixName(name, u, 'uq'))} ON ${d.id(p + name)} (${u.map(d.id).join(', ')})`);
@@ -137,7 +141,13 @@ export function sqlRecords(db: Db, schema: Schema, d: SqlDialect = postgresDiale
     },
     async insertIfAbsent(table, row) {
       const t = T(table); const s = insertSql(t, row);
-      return (await db.execute(d.insertIgnore(tbl(t), s.cols, s.ph), s.params)) > 0;
+      // MySQL: a duplicate key fails only that statement (the transaction goes on), and the driver counts matched rows,
+      // so "insert, and a duplicate means it was there" is the exact form; Postgres: ON CONFLICT DO NOTHING
+      if (d.name === 'mysql') {
+        try { await db.execute(`INSERT INTO ${tbl(t)} (${s.cols.join(', ')}) VALUES (${s.ph.join(', ')})`, s.params); return true; }
+        catch (e) { if (d.isUniqueViolation(e)) return false; throw e; }
+      }
+      return (await db.execute(d.insertIgnore(tbl(t), s.cols, s.ph, d.id(t.key)), s.params)) > 0;
     },
     async update(table, w, patch) {
       const t = T(table); const params: unknown[] = []; const sets: string[] = [];
@@ -163,3 +173,36 @@ export function sqlRecords(db: Db, schema: Schema, d: SqlDialect = postgresDiale
     lock: (name) => db.lock(name)
   };
 }
+
+/**
+ * MySQL 8 (R3). Text that is part of a key, a unique key or an index is VARCHAR(255) (MySQL cannot index unbounded
+ * TEXT); other text is TEXT. Timestamps are DATETIME(3) in UTC (the driver runs with timezone 'Z'); decimals stay exact
+ * strings; JSON is MySQL's JSON type; booleans are TINYINT(1). "Insert if absent" is a plain INSERT whose duplicate-key
+ * error (1062) means "it was there": the driver counts matched rows, so ON DUPLICATE KEY would report 1 either way, and
+ * INSERT IGNORE would also hide other errors. A failed statement does not end a MySQL transaction.
+ */
+export const mysqlDialect: SqlDialect = {
+  name: 'mysql',
+  ph: () => '?',
+  id: (n) => `\`${n}\``,
+  type: (c, indexed) => ({ uuid: 'CHAR(36)', text: indexed ? 'VARCHAR(255)' : 'TEXT', int: 'INT', decimal: `DECIMAL(18,${c.scale})`, bool: 'TINYINT(1)', timestamp: 'DATETIME(3)', json: 'JSON' } satisfies Record<ColType, string>)[c.type],
+  forUpdate: ' FOR UPDATE',
+  skipLocked: ' FOR UPDATE SKIP LOCKED',
+  insertIgnore: (t, cols, ph, key) => `INSERT INTO ${t} (${cols.join(', ')}) VALUES (${ph.join(', ')}) ON DUPLICATE KEY UPDATE ${key} = ${key}`,
+  isUniqueViolation: (e) => (e as { errno?: number; code?: string } | null)?.errno === 1062 || (e as { code?: string } | null)?.code === 'ER_DUP_ENTRY',
+  read: (c, v) => {
+    if (v === null || v === undefined) return null;
+    switch (c.type) {
+      case 'int': return Number(v);
+      case 'decimal': return String(v);
+      case 'bool': return v === 1 || v === true || v === '1';
+      case 'timestamp': return v instanceof Date ? v : new Date(String(v).replace(' ', 'T') + 'Z');
+      case 'json': return (typeof v === 'string' ? JSON.parse(v) : v) as Value;
+      default: return Buffer.isBuffer(v) ? v.toString('utf8') : String(v);
+    }
+  },
+  write: (c, v) => (v === null || v === undefined ? null : c.type === 'json' ? JSON.stringify(v) : c.type === 'decimal' ? String(v) : c.type === 'bool' ? (v ? 1 : 0) : c.type === 'timestamp' ? (v instanceof Date ? v : new Date(String(v))) : v),
+  sumText: (e) => `CAST(COALESCE(SUM(${e}), 0) AS CHAR)`,
+  castParam: (c, ph) => (c.type === 'json' ? `CAST(${ph} AS JSON)` : ph),
+  tableSuffix: ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin'
+};
