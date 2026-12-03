@@ -21,6 +21,11 @@ const schema = z.object({
   WORKER_CONCURRENCY: z.coerce.number().default(2),
   META_APP_SECRET: optionalSecret,          // platform's Meta app secret (webhook signature). Unset = WhatsApp webhook disabled
   META_WEBHOOK_VERIFY_TOKEN: optionalSecret, // shared token for Meta's GET subscription handshake
+  // Embedded Signup (P33): businesses connect their own WhatsApp number with Facebook's popup. All of META_APP_ID,
+  // META_APP_SECRET and META_ES_CONFIG_ID set = the "Connect with Facebook" button is offered (the config id comes from
+  // Facebook Login for Business -> Configurations, WhatsApp Embedded Signup template). Both ids are public values.
+  META_APP_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/).optional()),
+  META_ES_CONFIG_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/).optional()),
   META_GRAPH_VERSION: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^v\d+\.\d+$/).default('v21.0')), // check Meta's current supported version before launch
   DEFAULT_APPS: z.string().default(''), // apps NEW workspaces start with: '' (nothing, the product default), 'all', or a comma list; tests use 'all'
   // apps gateway (P5): core signs a short-lived token for every request it forwards to an app container

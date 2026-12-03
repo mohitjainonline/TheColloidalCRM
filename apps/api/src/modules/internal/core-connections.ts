@@ -34,7 +34,8 @@ export async function coreConnectionRoutes(app: FastifyInstance, d: { adminPool:
         WHERE c.tenant_id=$1 AND c.kind=$2 AND (c.status='connected' OR ($4 AND c.status='error')) AND c.secret_enc IS NOT NULL AND ($3::uuid IS NULL OR c.id=$3) ORDER BY c.created_at, c.id`,
       [caller.tenantId, kind, id ?? null, all === '1' && kind === 'ai'])).rows;
     return { data: rows.map((r) => ({ id: r.id, provider: r.provider, label: r.label, status: r.status, lastError: r.last_error, config: { ...(r.config ?? {}), ...(r.wa ?? {}) },
-      secrets: JSON.parse(d.vault.decrypt(r.secret_enc, r.key_version, `${caller.tenantId}:${r.id}`)) as Record<string, string> })) };
+      // the WhatsApp number's two-step PIN (Embedded Signup) stays in core: the app only sends messages
+      secrets: (({ pin: _pin, ...s }) => s)(JSON.parse(d.vault.decrypt(r.secret_enc, r.key_version, `${caller.tenantId}:${r.id}`)) as Record<string, string>) })) };
   });
 
   app.post('/internal/core/connections/ai/:id/health', async (req) => {

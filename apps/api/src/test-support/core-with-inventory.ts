@@ -29,6 +29,8 @@ export interface CoreWithInventory {
   storeQuery<T = Record<string, unknown>>(tenantId: string, sql: string, params?: unknown[]): Promise<T[]>;
   /** What core's worker uses to call apps (e.g. pokeWhatsAppFlush). */
   opDeps: AppOpDeps & { adminPool: Pool };
+  /** The WhatsApp connections exactly as core hands them to the WhatsApp app (its own signed call). */
+  waConnections(tenantId: string): Promise<{ id: string; config: Record<string, unknown>; secrets: Record<string, string> }[]>;
 }
 
 /** What the Online payments app may be given in tests: a fake Razorpay API and extra gateway adapters. */
@@ -104,7 +106,8 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
     return (await p.query(sql, params)).rows;
   };
   const opDeps = { adminPool: admin, gate: new EntitlementGate(admin), signingKey: loadSigningKey(config.CORE_SIGNING_KEY), endpoints: new Map<string, string>(), timeoutMs: 15_000, fetch: appFetch };
-  return { core, inv, pay, wa, ai, hooks, bus: bus!, admin, config, invCall, storeQuery, opDeps, async close() {
+  const waConnections: CoreWithInventory['waConnections'] = (tenantId) => waCore.connections.list(tenantId, 'whatsapp') as never;
+  return { core, inv, pay, wa, ai, hooks, bus: bus!, admin, config, invCall, storeQuery, opDeps, waConnections, async close() {
     for (const p of storePools.values()) await p.end().catch(() => {});
     await hooks.close(); await whStores.close(); await ai.close(); await aiStores.close(); await wa.close(); await waStores.close(); await pay.close(); await payStores.close(); await inv.close(); await stores.close(); await core.close();
     // the hosted databases this run created

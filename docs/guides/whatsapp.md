@@ -12,6 +12,17 @@ Your customers message your WhatsApp Business number. Known customers can see th
 
 ## 1. Connect your number
 
+### With Facebook (recommended, once the platform has it switched on)
+
+1. In One, open the **App Store**, add **WhatsApp Business**, and open its setup.
+2. Press **Connect with Facebook**. Facebook's window opens: log in, choose your business (or create one), then pick your WhatsApp number, or add a new one and type the code Meta sends to it.
+3. When the window closes, the number is connected. One has checked with Meta that you gave access to exactly that number, told Meta to send its messages to One, and turned the number on. Nothing to copy.
+
+To disconnect: the same setup page → **Disconnect**. One also tells Meta to stop sending that account's messages. The number can be connected again later.
+
+### By hand (advanced)
+
+
 1. In One, open the **App Store**, add **WhatsApp Business** (it adds what it needs), and press **Finish setup**.
 2. Paste the **Phone number ID** and the **WhatsApp Business Account ID** (both in WhatsApp Manager → API setup), and the **access token**.
 3. Save. Your token is stored encrypted; nobody can read it back. To change it, disconnect and connect again.

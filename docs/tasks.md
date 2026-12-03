@@ -78,6 +78,9 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - **P29: Webhook payload purge** (final status pe ya 72h baad payload hatao).
 - **P30: Data move tool** — ek DB se dusre DB (ya Sheet → DB) me app ka data copy, verify, switch.
 
+## E2. WhatsApp for every subscriber
+- ✅ **P33 (built 2026-12-03, not live): WhatsApp Embedded Signup** — "Connect with Facebook": Facebook ka popup, business apna WhatsApp account aur number chunta hai. Server code ko business token me badalta hai, Meta se check karta hai ki number usi ne diya hai, app subscribe + number register (PIN vault me, app ko nahi milta), disconnect par unsubscribe. Migration 018: disconnect ke baad number dobara jud sakta hai. Nakli Meta ke saath tests. **Live ke liye user ki taraf se:** business verification, Tech Provider (Independent), Advanced Access (`whatsapp_business_management`, `whatsapp_business_messaging`), Facebook Login for Business ki Configuration (WhatsApp Embedded Signup) → `META_ES_CONFIG_ID`, JS SDK allowed domain `one.thecolloidal.com`.
+
 ## F. Hosted DB + guides
 - ✅ **P31 (done 2026-11-28, before P11; size limit reported, not enforced; price open): Hosted Postgres add-on** (paid app): auto provisioning, backups, export.
 - **P32: Guides.** Har app ki in-app guide + public docs pages: DB connect, Google Sheet, WhatsApp, Razorpay, AI keys, webhooks.

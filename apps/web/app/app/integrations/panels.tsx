@@ -49,24 +49,79 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
 }
 
 // ---------------------------------------------------------------- WhatsApp
+/**
+ * Meta's Embedded Signup (P33): Facebook's popup, where the business picks or creates its WhatsApp account and number.
+ * The popup reports the chosen ids by postMessage and gives a one-time code; the server checks both with Meta.
+ */
+type EsConfig = { available: boolean; appId?: string; configId?: string; graphVersion?: string };
+declare global { interface Window { FB?: any; fbAsyncInit?: () => void } }
+let fbReady: Promise<any> | null = null;
+function loadFacebook(c: EsConfig): Promise<any> {
+  if (fbReady) return fbReady;
+  fbReady = new Promise((resolve, reject) => {
+    window.fbAsyncInit = () => { window.FB.init({ appId: c.appId, autoLogAppEvents: true, xfbml: false, version: c.graphVersion }); resolve(window.FB); };
+    const el = document.createElement('script');
+    el.src = 'https://connect.facebook.net/en_US/sdk.js'; el.async = true; el.defer = true; el.crossOrigin = 'anonymous';
+    el.onerror = () => { fbReady = null; reject(new Error('Could not load Facebook. Check your internet connection or ad blocker, then try again.')); };
+    document.body.appendChild(el);
+  });
+  return fbReady;
+}
+const fromFacebook = (o: string) => /^https:\/\/([a-z0-9-]+\.)?facebook\.com$/.test(o);
+function connectWithFacebook(c: EsConfig): Promise<{ code: string; wabaId: string; phoneNumberId: string }> {
+  return loadFacebook(c).then((FB) => new Promise((resolve, reject) => {
+    let ids: { wabaId: string; phoneNumberId: string } | null = null; let code: string | null = null; let settled = false;
+    const done = (e?: Error) => { if (settled) return; if (e) { settled = true; window.removeEventListener('message', onMsg); reject(e); return; }
+      if (ids && code) { settled = true; window.removeEventListener('message', onMsg); resolve({ code, ...ids }); } };
+    const onMsg = (ev: MessageEvent) => {
+      if (!fromFacebook(ev.origin)) return;
+      let d: any; try { d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch { return; }
+      if (d?.type !== 'WA_EMBEDDED_SIGNUP') return;
+      if (String(d.event).startsWith('FINISH') && d.data?.phone_number_id && d.data?.waba_id) { ids = { wabaId: String(d.data.waba_id), phoneNumberId: String(d.data.phone_number_id) }; done(); }
+      else if (d.event === 'CANCEL') done(new Error('The Facebook window was closed before the number was connected.'));
+      else if (d.event === 'ERROR') done(new Error('Facebook reported a problem while connecting. Please try again.'));
+    };
+    window.addEventListener('message', onMsg);
+    FB.login((res: any) => {
+      if (res?.authResponse?.code) { code = res.authResponse.code; done(); setTimeout(() => done(new Error('Facebook did not say which number was chosen. Please try again.')), 15_000); }
+      else done(new Error('The Facebook window was closed before the number was connected.'));
+    }, { config_id: c.configId, response_type: 'code', override_default_response_type: true, extras: { setup: {}, featureType: '', sessionInfoVersion: '3' } });
+  }));
+}
+
 export function WhatsAppPanel({ onChange }: { onChange: () => void }) {
+  const [es, setEs] = useState<EsConfig>({ available: false });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api('/v1/whatsapp/embedded-signup').then(setEs).catch(() => {}); }, []);
   const [rows, setRows] = useState<any[]>([]);
   const [f, setF] = useState({ phoneNumberId: '', wabaId: '', displayPhone: '', accessToken: '' });
   const load = useCallback(() => { api('/v1/whatsapp/accounts').then((r) => setRows(r.data.filter((x: any) => x.status !== 'disconnected'))).catch(() => {}); onChange(); }, [onChange]);
   useEffect(() => { load(); }, [load]);
-  const { err, note, act } = useAct(load);
+  const { err, note, act, setErr, setNote } = useAct(load);
   const add = (e: FormEvent) => { e.preventDefault(); act(async () => { await api('/v1/whatsapp/accounts', { body: { phoneNumberId: f.phoneNumberId, wabaId: f.wabaId, accessToken: f.accessToken, ...(f.displayPhone ? { displayPhone: f.displayPhone } : {}) } }); setF({ phoneNumberId: '', wabaId: '', displayPhone: '', accessToken: '' }); }, 'Connected. The token is stored encrypted and is never shown again.'); };
-  return (<div>
-    <p className="muted">Use your own WhatsApp Business number (Meta Cloud API). In Meta&apos;s webhook settings, set the callback URL to <code>{origin()}/api/webhooks/whatsapp</code>; the verify token and app secret are configured on the server.</p>
-    {rows.length > 0 && <div className="panel"><table><thead><tr><th>Number</th><th>Phone number ID</th><th>WABA</th><th>Status</th><th></th></tr></thead><tbody>
-      {rows.map((a) => <tr key={a.id}><td>{a.display_phone ?? '—'}</td><td>{a.phone_number_id}</td><td>{a.waba_id}</td><td><span className="badge">{a.status}</span></td>
-        <td><button className="ghost" onClick={() => confirm('Disconnect this number and delete its token?') && act(() => api(`/v1/whatsapp/accounts/${a.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></td></tr>)}</tbody></table></div>}
-    <form className="panel" onSubmit={add}><b>Connect a number</b>
+  const viaFacebook = async () => {
+    setBusy(true); setErr(''); setNote('');
+    try {
+      const out = await api('/v1/whatsapp/embedded-signup', { body: await connectWithFacebook(es) });
+      setNote(out.note ?? 'Connected. Your customers can now message this number; chats appear under WhatsApp chats.'); load();
+    } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+  };
+  const manual = (<form className="panel" onSubmit={add}><b>{es.available ? 'Connect by hand' : 'Connect a number'}</b>
       <label>Phone number ID</label><input required pattern="\d{5,20}" value={f.phoneNumberId} onChange={(e) => setF({ ...f, phoneNumberId: e.target.value })} />
       <label>WhatsApp Business Account ID</label><input required pattern="\d{5,20}" value={f.wabaId} onChange={(e) => setF({ ...f, wabaId: e.target.value })} />
       <label>Display number (optional)</label><input value={f.displayPhone} onChange={(e) => setF({ ...f, displayPhone: e.target.value })} />
       <label>Access token (system user token)</label><input required type="password" autoComplete="off" style={{ width: '100%' }} value={f.accessToken} onChange={(e) => setF({ ...f, accessToken: e.target.value })} />
-      <p><button className="primary">Connect</button></p></form>
+      <p><button className="primary">Connect</button></p></form>);
+  return (<div>
+    {es.available
+      ? <div className="panel"><b>Connect with Facebook</b>
+          <p className="muted">A Facebook window opens: log in, choose your business, then pick your WhatsApp number (or add a new one and verify it with the code Meta sends). Nothing to copy.</p>
+          <p><button className="primary" disabled={busy} onClick={viaFacebook}>{busy ? 'Waiting for Facebook…' : 'Connect with Facebook'}</button></p></div>
+      : <p className="muted">Use your own WhatsApp Business number (Meta Cloud API). In Meta&apos;s webhook settings, set the callback URL to <code>{origin()}/api/webhooks/whatsapp</code>; the verify token and app secret are configured on the server.</p>}
+    {rows.length > 0 && <div className="panel"><table><thead><tr><th>Number</th><th>Phone number ID</th><th>WABA</th><th>Status</th><th></th></tr></thead><tbody>
+      {rows.map((a) => <tr key={a.id}><td>{a.display_phone ?? '—'}</td><td>{a.phone_number_id}</td><td>{a.waba_id}</td><td><span className="badge">{a.status}</span></td>
+        <td><button className="ghost" onClick={() => confirm('Disconnect this number and delete its token?') && act(() => api(`/v1/whatsapp/accounts/${a.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></td></tr>)}</tbody></table></div>}
+    {es.available ? <details><summary className="muted">Connect by hand instead (advanced: a system user token from Meta Business Settings)</summary>{manual}</details> : manual}
     <Msg err={err} note={note} /></div>);
 }
 

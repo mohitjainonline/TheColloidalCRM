@@ -29,6 +29,8 @@ x-app-env: &app-env
   QUEUE_DRIVER: pgboss
   META_APP_SECRET: ${META_APP_SECRET:-}
   META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
+  META_APP_ID: ${META_APP_ID:-}                  # Embedded Signup (P33): public app id
+  META_ES_CONFIG_ID: ${META_ES_CONFIG_ID:-}      # Facebook Login for Business configuration (WhatsApp Embedded Signup)
   META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v21.0}
   CORE_SIGNING_KEY: ${CORE_SIGNING_KEY:-}            # apps gateway; generate: openssl genpkey -algorithm ed25519 | base64 -w0
   APP_ENDPOINTS: ${APP_ENDPOINTS:-}

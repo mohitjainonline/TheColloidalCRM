@@ -8,6 +8,7 @@ import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
 import { callAppOp, type AppOpDeps } from '../apps-clients/app-op.js';
 import { parseMetaWebhook, verifyMetaSignature, type InboundMessage, type StatusUpdate } from './meta.js';
+import { MetaError, newPin, type MetaGraph } from './embedded-signup.js';
 
 /**
  * WhatsApp in core (P17): only what must be platform-wide.
@@ -20,6 +21,7 @@ export interface WhatsappDeps extends AppOpDeps {
   pool: Pool; adminPool: Pool; vault: SecretVault; gate: EntitlementGate;
   appSecret?: string;        // META_APP_SECRET (signature check)
   verifyToken?: string;      // META_WEBHOOK_VERIFY_TOKEN (subscription handshake)
+  meta?: MetaGraph;          // Embedded Signup (P33): META_APP_ID + META_APP_SECRET + META_ES_CONFIG_ID
 }
 
 const uuid = z.string().uuid();
@@ -81,26 +83,59 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
     });
   });
 
-  // ====================================================================== connect a number (registry + vault)
-  // Manual/system-user-token connect. The guided Meta Embedded Signup flow (needs the platform's Meta app) is a later addition.
+  /** Stores a connected number: the token (and PIN) in the vault, the number -> workspace registry. A number belongs to one workspace only. */
+  const saveAccount = async (tid: string, uid: string, a: { phoneNumberId: string; wabaId: string; displayPhone?: string | null; secret: Record<string, string>; via: 'manual' | 'embedded_signup'; subscribed: boolean }) => {
+    const connId = randomUUID();
+    return withTenant(d.pool, tid, async (c) => {
+      const { data, keyVersion } = d.vault.encrypt(JSON.stringify(a.secret), `${tid}:${connId}`);
+      await c.query(`INSERT INTO connections (id, tenant_id, kind, provider, status, secret_enc, key_version, config, external_account_id, created_by)
+                     VALUES ($1,$2,'whatsapp','meta_whatsapp','connected',$3,$4,$5,$6,$7)`,
+        [connId, tid, data, keyVersion, JSON.stringify({ wabaId: a.wabaId, via: a.via }), a.wabaId, uid]);
+      // phone_number_id is globally unique: a number can belong to one tenant only (a duplicate => 409, nothing else leaks)
+      const r = (await c.query(`INSERT INTO wa_accounts (tenant_id, connection_id, waba_id, phone_number_id, display_phone, webhook_subscribed) VALUES ($1,$2,$3,$4,$5,$6)
+                                RETURNING id, waba_id, phone_number_id, display_phone, webhook_subscribed`,
+        [tid, connId, a.wabaId, a.phoneNumberId, a.displayPhone ?? null, a.subscribed])).rows[0];
+      await audit(c, tid, uid, 'whatsapp.connect', 'wa_account', r.id, { phoneNumberId: a.phoneNumberId, via: a.via });
+      return { ...r, connectionId: connId, status: 'connected' };
+    });
+  };
+  /** Is this number already connected to a workspace (any)? Checked before touching Meta, so nothing changes there for a duplicate. */
+  const numberTaken = async (phoneNumberId: string) => (await d.adminPool.query(
+    `SELECT 1 FROM wa_accounts wa JOIN connections c ON c.id = wa.connection_id WHERE wa.phone_number_id=$1 AND c.status='connected'`, [phoneNumberId])).rowCount! > 0;
+
+  // ====================================================================== Embedded Signup (P33): "Connect with Facebook"
+  // What the browser needs to open Facebook's popup (public values only; the app secret never leaves the server)
+  app.get('/v1/whatsapp/embedded-signup', { preHandler: requirePerm('integration.manage') }, async () => d.meta?.publicConfig() ?? { available: false });
+
+  // The popup finished: the browser sends Facebook's one-time code and the account + number the person picked.
+  // The ids come from the browser, so they are checked with the business's own token before anything is saved.
+  app.post('/v1/whatsapp/embedded-signup', { preHandler: requirePerm('integration.manage') }, async (req, reply) => {
+    if (!d.meta?.available) throw new AppError(404, 'not_available', 'Connecting with Facebook is not set up on this server yet. Use the manual form.');
+    const b = z.object({ code: z.string().min(10).max(2000), wabaId: z.string().regex(/^\d{5,20}$/), phoneNumberId: z.string().regex(/^\d{5,20}$/) }).strict().parse(req.body);
+    if (await numberTaken(b.phoneNumberId)) throw new AppError(409, 'number_taken', 'This WhatsApp number is already connected to a workspace.');
+    const token = await d.meta.exchangeCode(b.code);
+    const num = (await d.meta.phoneNumbers(token, b.wabaId).catch(() => [])).find((p) => p.id === b.phoneNumberId);
+    if (!num) throw new AppError(403, 'number_not_granted', 'Facebook did not give access to this number. Please connect again and pick the number in the popup.');
+    // our app receives the account's messages; then the number is turned on for the Cloud API
+    try { await d.meta.subscribe(token, b.wabaId); }
+    catch { throw new AppError(502, 'meta_subscribe_failed', 'Meta did not let us receive messages for this account. Please try again.'); }
+    const pin = newPin();
+    let registered = true;
+    try { await d.meta.register(token, b.phoneNumberId, pin); }
+    catch (e) { if (!(e instanceof MetaError)) throw e; registered = false; }   // e.g. already registered with its own PIN: messages still work
+    const row = await saveAccount(req.user.tid, req.user.sub, { phoneNumberId: b.phoneNumberId, wabaId: b.wabaId, displayPhone: num.display_phone_number ?? null,
+      secret: registered ? { accessToken: token, pin } : { accessToken: token }, via: 'embedded_signup', subscribed: true });
+    return reply.status(201).send({ ...row, verifiedName: num.verified_name ?? null, registered,
+      ...(registered ? {} : { note: 'Connected. Meta did not turn the number on for the Cloud API from here; if messages do not arrive, open WhatsApp Manager and finish the number\'s setup there.' }) });
+  });
+
+  // ====================================================================== connect a number by hand (system user token)
   app.post('/v1/whatsapp/accounts', { preHandler: requirePerm('integration.manage') }, async (req, reply) => {
     const b = z.object({
       phoneNumberId: z.string().regex(/^\d{5,20}$/), wabaId: z.string().regex(/^\d{5,20}$/),
       displayPhone: z.string().max(30).optional(), accessToken: z.string().min(10).max(1000)
     }).strict().parse(req.body);
-    const connId = randomUUID();
-    const row = await withTenant(d.pool, req.user.tid, async (c) => {
-      const { data, keyVersion } = d.vault.encrypt(JSON.stringify({ accessToken: b.accessToken }), `${req.user.tid}:${connId}`);
-      await c.query(`INSERT INTO connections (id, tenant_id, kind, provider, status, secret_enc, key_version, config, external_account_id, created_by)
-                     VALUES ($1,$2,'whatsapp','meta_whatsapp','connected',$3,$4,$5,$6,$7)`,
-        [connId, req.user.tid, data, keyVersion, JSON.stringify({ wabaId: b.wabaId }), b.wabaId, req.user.sub]);
-      // phone_number_id is globally unique: a number can belong to one tenant only (a duplicate => 409, nothing else leaks)
-      const r = (await c.query(`INSERT INTO wa_accounts (tenant_id, connection_id, waba_id, phone_number_id, display_phone) VALUES ($1,$2,$3,$4,$5)
-                                RETURNING id, waba_id, phone_number_id, display_phone, webhook_subscribed`,
-        [req.user.tid, connId, b.wabaId, b.phoneNumberId, b.displayPhone ?? null])).rows[0];
-      await audit(c, req.user.tid, req.user.sub, 'whatsapp.connect', 'wa_account', r.id, { phoneNumberId: b.phoneNumberId });
-      return { ...r, connectionId: connId, status: 'connected' };
-    });
+    const row = await saveAccount(req.user.tid, req.user.sub, { phoneNumberId: b.phoneNumberId, wabaId: b.wabaId, displayPhone: b.displayPhone, secret: { accessToken: b.accessToken }, via: 'manual', subscribed: false });
     return reply.status(201).send(row);
   });
 
@@ -112,13 +147,23 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
 
   app.delete('/v1/whatsapp/accounts/:id', { preHandler: requirePerm('integration.manage') }, async (req, reply) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
-    await withTenant(d.pool, req.user.tid, async (c) => {
-      const r = await c.query(
-        `UPDATE connections SET secret_enc=NULL, status='disconnected', disconnected_at=now()
-          WHERE id=(SELECT connection_id FROM wa_accounts WHERE id=$1) AND status<>'disconnected' RETURNING id`, [id]);
-      if (!r.rowCount) throw notFound('Account not found');
+    const gone = await withTenant(d.pool, req.user.tid, async (c) => {
+      const before = (await c.query<{ id: string; secret_enc: Buffer | null; key_version: number; config: { wabaId?: string; via?: string } }>(
+        `SELECT cn.id, cn.secret_enc, cn.key_version, cn.config FROM connections cn WHERE cn.id=(SELECT connection_id FROM wa_accounts WHERE id=$1) AND cn.status<>'disconnected' FOR UPDATE`, [id])).rows[0];
+      if (!before) throw notFound('Account not found');
+      await c.query(`UPDATE connections SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE id=$1`, [before.id]);
+      await c.query(`UPDATE wa_accounts SET active=false WHERE connection_id=$1`, [before.id]);   // the number can be connected again
       await audit(c, req.user.tid, req.user.sub, 'whatsapp.disconnect', 'wa_account', id);
+      return before;
     });
+    // connected with Facebook: also stop Meta sending this account's messages to us (best effort; our side is already off)
+    if (gone.config?.via === 'embedded_signup' && gone.config.wabaId && gone.secret_enc && d.meta) {
+      try {
+        const { accessToken } = JSON.parse(d.vault.decrypt(gone.secret_enc, gone.key_version, `${req.user.tid}:${gone.id}`)) as { accessToken: string };
+        const others = (await d.adminPool.query(`SELECT 1 FROM wa_accounts wa JOIN connections c ON c.id=wa.connection_id WHERE wa.waba_id=$1 AND c.status='connected'`, [gone.config.wabaId])).rowCount;
+        if (!others) await d.meta.unsubscribe(accessToken, gone.config.wabaId);
+      } catch { /* Meta unreachable or the token was revoked: nothing reaches the workspace anyway (routing needs a connected number) */ }
+    }
     return reply.status(204).send();
   });
 }

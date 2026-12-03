@@ -17,6 +17,7 @@ import { whatsappRoutes } from './modules/whatsapp/routes.js';
 import { aiConnectionRoutes } from './modules/ai/routes.js';
 import { dataStoreRoutes } from './modules/datastore/routes.js';
 import { GoogleSheets } from './modules/datastore/google.js';
+import { MetaGraph } from './modules/whatsapp/embedded-signup.js';
 import { DataRouter } from './modules/datastore/router.js';
 import { EntitlementGate } from './modules/marketplace/entitlements.js';
 import { parseDefaultApps, parseDevApps, syncAppCatalog } from './modules/marketplace/registry.js';
@@ -59,12 +60,13 @@ export interface Deps {
   dataStoreHooks?: DataStoreHooks; // tests only
   appFetch?: typeof fetch;      // HTTP client the apps gateway uses to reach app containers (tests only)
   googleFetch?: typeof fetch;   // HTTP client for Google's OAuth and Sheets APIs (tests inject a fake Google)
+  metaFetch?: typeof fetch;     // HTTP client for Meta's Graph API (Embedded Signup; tests inject a fake Meta)
   platformRazorpay?: PlatformRazorpay; // the platform's Razorpay client for SaaS billing (tests inject a fake)
   exposeBilling?: (b: BillingService) => void; // tests only: run the billing lifecycle on this app's own instance
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -160,7 +162,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
   await aiConnectionRoutes(app, { pool });
   // WhatsApp: core keeps Meta's one webhook address and the number registry; the rest is the WhatsApp app's (P17)
-  await whatsappRoutes(app, { pool, adminPool, vault, gate, signingKey, ...appTarget, appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN });
+  await whatsappRoutes(app, { pool, adminPool, vault, gate, signingKey, ...appTarget, appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN,
+    meta: new MetaGraph({ appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_ES_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION }, metaFetch) });
   // payment gateways' webhook: the public address stays here, the work is done by the Online payments app (P16)
   await paymentWebhookRoutes(app, { adminPool, gate, signingKey, ...appTarget });
 
