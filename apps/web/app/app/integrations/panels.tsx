@@ -106,11 +106,11 @@ export function WhatsAppPanel({ onChange }: { onChange: () => void }) {
       setNote(out.note ?? 'Connected. Your customers can now message this number; chats appear under WhatsApp chats.'); load();
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
-  const manual = (<form className="panel" onSubmit={add}><b>{es.available ? 'Connect by hand' : 'Connect a number'}</b>
-      <label>Phone number ID</label><input required pattern="\d{5,20}" value={f.phoneNumberId} onChange={(e) => setF({ ...f, phoneNumberId: e.target.value })} />
-      <label>WhatsApp Business Account ID</label><input required pattern="\d{5,20}" value={f.wabaId} onChange={(e) => setF({ ...f, wabaId: e.target.value })} />
-      <label>Display number (optional)</label><input value={f.displayPhone} onChange={(e) => setF({ ...f, displayPhone: e.target.value })} />
-      <label>Access token (system user token)</label><input required type="password" autoComplete="off" style={{ width: '100%' }} value={f.accessToken} onChange={(e) => setF({ ...f, accessToken: e.target.value })} />
+  const manual = (<form className="panel" onSubmit={add} autoComplete="off"><b>{es.available ? 'Connect by hand' : 'Connect a number'}</b>
+      <label>Phone number ID</label><input required pattern="\d{5,20}" inputMode="numeric" autoComplete="off" name="wa-phone-number-id" value={f.phoneNumberId} onChange={(e) => setF({ ...f, phoneNumberId: e.target.value })} />
+      <label>WhatsApp Business Account ID</label><input required pattern="\d{5,20}" inputMode="numeric" autoComplete="off" name="wa-business-account-id" value={f.wabaId} onChange={(e) => setF({ ...f, wabaId: e.target.value })} />
+      <label>Display number (optional)</label><input autoComplete="off" name="wa-display-number" value={f.displayPhone} onChange={(e) => setF({ ...f, displayPhone: e.target.value })} />
+      <label>Access token (system user token)</label><input required type="password" autoComplete="new-password" name="wa-access-token" data-1p-ignore data-lpignore="true" style={{ width: '100%' }} value={f.accessToken} onChange={(e) => setF({ ...f, accessToken: e.target.value })} />
       <p><button className="primary">Connect</button></p></form>);
   return (<div>
     {es.available
