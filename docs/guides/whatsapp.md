@@ -8,7 +8,7 @@ Your customers message your WhatsApp Business number. Known customers can see th
 - A **WhatsApp Business number** on Meta's Cloud API, in Meta Business Manager → WhatsApp Manager.
 - A **permanent access token** for that number: in Meta Business Settings → System users, create a system user, give it the WhatsApp account, and generate a token with the `whatsapp_business_messaging` and `whatsapp_business_management` permissions.
 
-> **One-time platform setup (the One team, not each business).** Meta sends all WhatsApp messages for the platform to one address, `https://one.thecolloidal.com/api/webhooks/whatsapp`, signed with the platform's Meta app secret. The server needs `META_APP_SECRET` and `META_WEBHOOK_VERIFY_TOKEN`, and each business's WhatsApp account must be subscribed to the platform's Meta app. Until that is done, messages do not reach One. (As of 2026-11-30 these are not configured on the live server yet.)
+> **One-time platform setup (the One team, not each business).** Meta sends all WhatsApp messages for the platform to one address, `https://one.thecolloidal.com/api/webhooks/whatsapp`, signed with the platform's Meta app secret. The server needs `META_APP_SECRET` and `META_WEBHOOK_VERIFY_TOKEN`, and each business's WhatsApp account must be subscribed to the platform's Meta app. Until that is done, messages do not reach One. (Set on the live server 2026-12-03: Meta app "One by The Colloidal", App ID 1164472739257682; the secret and verify token are in /data/crm.env, backed up. The webhook still has to be added in the Meta app and the app published.)
 
 ## 1. Connect your number
 
