@@ -11,7 +11,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: ['inventory'],
   tablePrefix: 'pay_',
-  engines: ['postgres'],
+  engines: ['postgres', 'mysql', 'sheets'],
   // the Razorpay keys come from core's vault; invoices and payments are the Inventory app's
   permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'inventory:read', 'inventory:record_payment'],
   // core forwards Razorpay's webhook (it keeps the public address) to this operation

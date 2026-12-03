@@ -1,17 +1,19 @@
 import { fileURLToPath } from 'node:url';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type KeyInput, type StoreResolver, type TenantContext } from '@crm/app-sdk';
+import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type KeyInput, type Row, type StoreManagerOptions, type StoreResolver, type TenantContext } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
+import { schema } from './schema.js';
 import { formatScaled, parseScaled } from './money.js';
 import { GatewayApiError, InvalidSignature, RazorpayHttpApi, razorpayAdapter, type PaymentGatewayAdapter, type RazorpayApi } from './razorpay.js';
 
-export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url));
 export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
 
-export function buildStores(resolver: StoreResolver, maxStores?: number): StoreManager {
-  return new StoreManager({ manifest, resolver, migrationsDir: MIGRATIONS_DIR, maxStores });
+/** The app's stores: tables (or Sheet tabs) come from the records schema, so any engine works (R5). */
+export function buildStores(resolver: StoreResolver, maxStores?: number, more: Partial<StoreManagerOptions> = {}): StoreManager {
+  return new StoreManager({ manifest, schema, resolver, migrationsDir: '/nonexistent', maxStores, ...more });
 }
+const only = (r: Row, cols: readonly string[]) => Object.fromEntries(cols.map((k) => [k, r[k] ?? null]));
 
 const uuid = z.string().uuid();
 const notFound = (what: string) => new HttpError(404, 'not_found', `${what} not found`);
@@ -68,10 +70,10 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
         for (const ev of events) {
           // seen before: nothing to do. Recorded only AFTER processing, so a failure part-way lets Razorpay's retry finish
           // the job; a payment can never count twice anyway (Inventory records one per Razorpay payment id).
-          const seen = await store.tx(({ db }) => db.query<{ result: string }>('SELECT result FROM pay_gateway_events WHERE connection_id = $1 AND event_id = $2', [conn.id, ev.eventId]));
-          if (seen.length) { results.push({ eventId: ev.eventId, result: 'duplicate' }); continue; }
-          const linkStatus = (status: string, where = `status IN ('created','partially_paid')`) => ev.linkId
-            ? store.tx(({ db }) => db.execute(`UPDATE pay_requests SET status = $3, updated_at = $4 WHERE connection_id = $1 AND provider_link_id = $2 AND ${where}`, [conn.id, ev.linkId, status, new Date()]))
+          const seen = await store.records(({ rec }) => rec.count('gateway_events', { connection_id: conn.id, event_id: ev.eventId }));
+          if (seen) { results.push({ eventId: ev.eventId, result: 'duplicate' }); continue; }
+          const linkStatus = (status: string) => ev.linkId
+            ? store.records(({ rec }) => rec.update('requests', { connection_id: conn.id, provider_link_id: ev.linkId!, status: { in: ['created', 'partially_paid'] } }, { status, updated_at: new Date() }))
             : Promise.resolve(0);
 
           let result: string;
@@ -86,7 +88,7 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
             if (!inv) result = 'ignored_unknown_invoice';
             else if (ev.currency.toUpperCase() !== ws.currency) result = 'ignored_currency_mismatch';
             else if (ev.type === 'failed') {
-              if (ev.linkId) await store.tx(({ db }) => db.execute(`UPDATE pay_requests SET error = 'payment attempt failed', updated_at = $3 WHERE connection_id = $1 AND provider_link_id = $2`, [conn.id, ev.linkId, new Date()]));
+              if (ev.linkId) await store.records(({ rec }) => rec.update('requests', { connection_id: conn.id, provider_link_id: ev.linkId! }, { error: 'payment attempt failed', updated_at: new Date() }));
               result = 'failed_recorded';   // nothing reaches the books
             } else {
               const r = await core.call<{ duplicate: boolean }>('inventory', '/record_payment', { tenantId: tid, method: 'POST', body: {
@@ -96,8 +98,7 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
               result = r.duplicate ? 'duplicate' : 'captured';
             }
           }
-          await store.tx(({ db }) => db.execute('INSERT INTO pay_gateway_events (connection_id, event_id, event_type, result, received_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING',
-            [conn.id, ev.eventId, ev.type, result, new Date()]));
+          await store.records(({ rec }) => rec.insertIfAbsent('gateway_events', { connection_id: conn.id, event_id: ev.eventId, event_type: ev.type, result, received_at: new Date() }));
           results.push({ eventId: ev.eventId, result });
         }
         return { received: true, results };
@@ -120,13 +121,12 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
         if (!conn) throw new HttpError(422, 'no_payment_gateway', 'Connect a Razorpay account first (App Store → Online payments → Finish setup).');
         const store = await req.store();
         const id = uuidv7(); const now = new Date();
-        await store.tx(({ db }) => db.execute(
-          `INSERT INTO pay_requests (id, invoice_id, invoice_no, customer_id, connection_id, amount, currency, status, created_by, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'creating', $8, $9, $9)`,
-          [id, inv.invoiceId, inv.invoiceNo, inv.customerId, conn.id, formatScaled(amount, 2), inv.currency, req.ctx.userId ?? null, now]));
+        await store.records(({ rec }) => rec.insert('requests', { id, invoice_id: inv.invoiceId, invoice_no: inv.invoiceNo, customer_id: inv.customerId, connection_id: conn.id,
+          amount: formatScaled(amount, 2), currency: inv.currency, status: 'creating', provider_link_id: null, short_url: null, error: null,
+          created_by: req.ctx.userId ?? null, created_at: now, updated_at: now }));
 
         // the call to Razorpay happens outside any transaction
-        const fail = (message: string) => store.tx(({ db }) => db.execute(`UPDATE pay_requests SET status = 'failed', error = $2, updated_at = $3 WHERE id = $1`, [id, message.slice(0, 200), new Date()]));
+        const fail = (message: string) => store.records(({ rec }) => rec.update('requests', { id }, { status: 'failed', error: message.slice(0, 200), updated_at: new Date() }));
         const { keyId, keySecret } = conn.secrets;
         if (!keyId || !keySecret) {
           await fail('gateway credentials incomplete');
@@ -143,26 +143,26 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
           await fail(msg);
           throw new HttpError(502, 'gateway_error', `Could not create the payment link: ${msg}`);
         }
-        const row = await store.tx(async ({ db }) => {
-          await db.execute(`UPDATE pay_requests SET status = 'created', provider_link_id = $2, short_url = $3, updated_at = $4 WHERE id = $1`, [id, link.id, link.shortUrl, new Date()]);
-          return (await db.query('SELECT id, status, short_url, amount, currency FROM pay_requests WHERE id = $1', [id]))[0];
+        const row = await store.records(async ({ rec }) => {
+          await rec.update('requests', { id }, { status: 'created', provider_link_id: link.id, short_url: link.shortUrl, updated_at: new Date() });
+          return (await rec.get('requests', id))!;
         });
-        return reply.code(201).send(row);
+        return reply.code(201).send(only(row, ['id', 'status', 'short_url', 'amount', 'currency']));
       });
 
       app.get('/invoices/:id/requests', async (req) => {
         requirePerm(req.ctx, 'payment.read');
         const inv = await invoiceFor(req);
-        return { data: await (await req.store()).tx(({ db }) => db.query(
-          'SELECT id, status, short_url, provider_link_id, amount, currency, error, created_at FROM pay_requests WHERE invoice_id = $1 ORDER BY created_at DESC', [inv.invoiceId])) };
+        return { data: (await (await req.store()).records(({ rec }) => rec.find('requests', { invoice_id: inv.invoiceId }, { orderBy: [['created_at', 'desc']] })))
+          .map((r) => only(r, ['id', 'status', 'short_url', 'provider_link_id', 'amount', 'currency', 'error', 'created_at'])) };
       });
 
       // the app's own screen: recent payment links (only those of customers this person may see)
       app.get('/requests', async (req) => {
         requirePerm(req.ctx, 'payment.read');
         const q = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
-        const rows = await (await req.store()).tx(({ db }) => db.query<{ customer_id: string }>(
-          `SELECT id, invoice_id, invoice_no, customer_id, amount, currency, status, short_url, error, created_at FROM pay_requests ORDER BY created_at DESC LIMIT ${q.limit}`));
+        const rows = (await (await req.store()).records(({ rec }) => rec.find('requests', {}, { orderBy: [['created_at', 'desc']], limit: q.limit })))
+          .map((r) => only(r, ['id', 'invoice_id', 'invoice_no', 'customer_id', 'amount', 'currency', 'status', 'short_url', 'error', 'created_at']) as { customer_id: string });
         if (!req.ctx.userId || can(req.ctx, 'customer.all')) return { data: rows };
         const mine = new Set((await core.customers.list(req.ctx.tenantId, { assignedTo: req.ctx.userId, limit: 100 })).map((c) => c.id));
         return { data: rows.filter((r) => mine.has(r.customer_id)) };

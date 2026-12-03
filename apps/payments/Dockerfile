@@ -8,7 +8,6 @@ FROM crm-app-base
 WORKDIR /app/apps/payments
 COPY --chown=node apps/payments/package.json ./package.json
 COPY --chown=node --from=build /app/apps/payments/dist ./dist
-COPY --chown=node apps/payments/migrations ./migrations
 COPY --chown=node apps/payments/ui ./ui
 USER node
 ENV PORT=8080

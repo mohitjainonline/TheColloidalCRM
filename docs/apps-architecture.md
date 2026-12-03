@@ -479,6 +479,14 @@ Caddy stays as today (`api.<domain>` → core); apps are never exposed directly.
 - **On a Sheet** every event × endpoint is one row in `wh_deliveries`; the tab's size cap applies until old deliveries are purged (P29).
 - **Tests:** `apps/webhooks/src/engines.test.ts` runs one flow on Postgres, MySQL and an in-memory Google Sheet (endpoints, fan-out once per event, signed delivery, backoff, give up, auto-disable and re-enable, rotate, delete with deliveries); core's Webhooks integration tests run unchanged on hosted Postgres.
 
+**R5, built 2026-12-03: the Online payments app on every engine** (`apps/payments/src/schema.ts`; manifest and core registry `engines: postgres, mysql, sheets`).
+- **No SQL left in the app;** the SQL migration folder is gone. Schema version 1 has the columns of the old `001_init.sql`, so stores made before R5 carry on (checked on a store made by the old SQL).
+- **Gateway events are keyed on Razorpay's event id** (the records layer has one-column keys; Razorpay's event ids are unique across Razorpay). Stores from before R5 keep their key on connection + event id, which dedupes the same way.
+- **Link status updates** ("paid", "expired", "cancelled" only while a link is created or partially paid) are a records `update` with `status in [...]`, so a paid link never turns back to expired on any engine.
+- **Unique (connection, link id)** is a plain unique key: on every engine rows without a link id never clash (SQL unique indexes ignore NULLs; the Sheets check does the same).
+- **Test helper for every app:** `testEngines(cleanup)` in `@crm/app-sdk/testing` gives a fresh empty store on Postgres, MySQL and an in-memory Google Sheet; Webhooks and Payments tests use it.
+- **Tests:** `apps/payments/src/engines.test.ts` on the three engines: link created and link refused by Razorpay, signed webhook recorded once at Inventory, same event and same payment again are duplicates, expiry never undoes a paid link, lists, bad signature refused; core's payment integration tests run unchanged on hosted Postgres.
+
 **P22, built 2026-12-02: Google Sheets, connecting and the tab layout.**
 - **Per app, the person's own Google account.** In an app's Database panel: "Connect Google Sheet" → `POST /v1/data-stores/apps/:slug/google` returns Google's consent address (scope `drive.file` only, offline access) → Google sends the browser to `GET /v1/data-stores/google/callback` → core checks the state, exchanges the code, creates the spreadsheet **"One – \<app\> – \<business\>"** with a `_meta` tab in their Drive, and stores the refresh token in the vault (`data_stores`: `engine 'sheets'`, `database_name` = spreadsheet id). The browser goes back to `/app/apps?sheet=connected|error&reason=…`.
 - **State** (migration 017, `oauth_states`): one row per click, single use, 10 minutes, tied to workspace, person and app (CSRF and replay protection). The callback carries no login token; the state says who started it.

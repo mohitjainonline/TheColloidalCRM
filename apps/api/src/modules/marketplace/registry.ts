@@ -50,7 +50,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Orders page with approvals and status', 'Invoices & payments page with GST PDFs', 'Customer ledger and outstanding', 'Stock page (optional stock check on orders)'],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'Orders', path: '/orders', icon: '🧾' }, { label: 'Invoices & payments', path: '/invoices', icon: '💰' }, { label: 'Stock', path: '/stock', icon: '📦' }] } },
   // its own container (apps/payments, P16); the Razorpay keys stay in core's vault and are read through the internal API
-  { slug: 'payments', runtime: 'container', permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'inventory:read', 'inventory:record_payment'],
+  { slug: 'payments', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'inventory:read', 'inventory:record_payment'],
     provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }], ui: { bundle: '/ui/app.js', nav: [{ label: 'Payment links', path: '/', icon: '💳' }] },
     name: 'Online payments', icon: '💳', tagline: 'Send payment links. Get paid faster.', setup: 'connect', connectKind: 'payment', dependsOn: ['inventory'], priceMonthlyInr: 199, trialDays: 14,
     description: 'Connect your own Razorpay account. Send a payment link for any invoice; payments are recorded automatically once Razorpay confirms them.',

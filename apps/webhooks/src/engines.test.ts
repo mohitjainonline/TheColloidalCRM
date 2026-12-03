@@ -3,15 +3,15 @@
 // Postgres needs DATABASE_OWNER_URL, MySQL needs MYSQL_TEST_URL; the Sheet always runs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import mysql from 'mysql2/promise';
-import { generateKeyPair, signToken, staticResolver, type CoreClient, type StoreConfig } from '@crm/app-sdk';
-import { FakeGoogleSheets, scratchDatabase, userToken } from '@crm/app-sdk/testing';
+import { createHmac, randomUUID } from 'node:crypto';
+import { generateKeyPair, signToken, staticResolver, type CoreClient } from '@crm/app-sdk';
+import { testEngines, userToken } from '@crm/app-sdk/testing';
 import { buildStores, buildWebhooksApp, AUTO_DISABLE_AFTER, MAX_ATTEMPTS } from './app.js';
 
 const keys = generateKeyPair();
 const cleanup: (() => Promise<void>)[] = [];
 after(async () => { for (const f of cleanup.reverse()) await f().catch(() => {}); });
+const { engines, storeOptions } = testEngines(cleanup);
 
 // core's vault, as the app sees it: seal/open bound to workspace and name
 const fakeCore = { vault: {
@@ -19,30 +19,10 @@ const fakeCore = { vault: {
   open: async (tid: string, name: string, s: string) => { const [t, n, v] = JSON.parse(Buffer.from(s.slice(3), 'base64').toString()); assert.deepEqual([t, n], [tid, name]); return v as string; }
 } } as unknown as CoreClient;
 
-const google = new FakeGoogleSheets();
-const engines: { name: string; skip: string | false; config: () => Promise<StoreConfig> }[] = [
-  { name: 'postgres', skip: process.env.DATABASE_OWNER_URL ? false : 'no DATABASE_OWNER_URL', config: async () => {
-    const db = await scratchDatabase('wh'); cleanup.push(db.drop);
-    return { id: db.url, engine: 'postgres', connection: db.url };
-  } },
-  { name: 'mysql', skip: process.env.MYSQL_TEST_URL ? false : 'no MYSQL_TEST_URL', config: async () => {
-    const tls = (uri: string) => ({ uri, ssl: { rejectUnauthorized: false } });
-    const name = `wh_${randomBytes(6).toString('hex')}`;
-    const a = await mysql.createConnection(tls(process.env.MYSQL_TEST_URL!)); await a.query(`CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`); await a.end();
-    cleanup.push(async () => { const c = await mysql.createConnection(tls(process.env.MYSQL_TEST_URL!)); await c.query(`DROP DATABASE IF EXISTS \`${name}\``); await c.end(); });
-    const u = new URL(process.env.MYSQL_TEST_URL!); u.pathname = `/${name}`;
-    return { id: u.toString(), engine: 'mysql', connection: tls(u.toString()) as unknown as string };
-  } },
-  { name: 'sheets', skip: false, config: async () => {
-    const id = google.create(`wh-${randomBytes(4).toString('hex')}`);
-    return { id, engine: 'sheets', connection: { spreadsheetId: id, accessToken: 'at' } as unknown as string };
-  } }
-];
-
 for (const eng of engines) {
   test(`webhooks on ${eng.name}: endpoints, fan-out once, signed delivery, backoff, give up, auto-disable, delete`, { skip: eng.skip }, async () => {
     const cfg = await eng.config();
-    const stores = buildStores(staticResolver(() => cfg), undefined, { sheetsClient: { fetch: google.fetch, sleep: async () => {}, retries: 2 } });
+    const stores = buildStores(staticResolver(() => cfg), undefined, storeOptions);
     cleanup.push(() => stores.close());
     let reply = 200; const got: { url: string; headers: Record<string, string>; body: string }[] = [];
     const app = await buildWebhooksApp({ corePublicKey: keys.publicKey, stores, core: fakeCore, lookup: async () => ['93.184.216.34'],
@@ -92,9 +72,9 @@ for (const eng of engines) {
     assert.deepEqual(await op('deliver', { endpointId: b.id }), { delivered: 0, failed: 3 });
     let d = await deliveries(b.id);
     assert.ok(d.every((x) => x.status === 'pending' && x.attempts === 1 && x.error === 'HTTP 500' && new Date(x.next_attempt_at).getTime() > Date.now() + 30_000));
-    const stores2 = stores; // make the rows due again by moving their time back, as the clock would
+    // make the rows due again by moving their time back, as the clock would
     for (let i = 2; i <= MAX_ATTEMPTS; i++) {
-      await (await stores2.forTenant(T)).records(({ rec }) => rec.update('deliveries', { endpoint_id: b.id, status: 'pending' }, { next_attempt_at: new Date(Date.now() - 1000) }));
+      await (await stores.forTenant(T)).records(({ rec }) => rec.update('deliveries', { endpoint_id: b.id, status: 'pending' }, { next_attempt_at: new Date(Date.now() - 1000) }));
       await op('deliver', { endpointId: b.id });
     }
     d = await deliveries(b.id);

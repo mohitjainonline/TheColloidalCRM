@@ -1,5 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
+import mysql from 'mysql2/promise';
+import type { StoreConfig } from '../store/types.js';
+import { FakeGoogleSheets } from './fake-google-sheets.js';
 import { signToken, type KeyInput } from '../auth/tokens.js';
 
 /** Test helpers for apps built on the SDK. Not for production code. */
@@ -30,4 +33,33 @@ export function coreToken(corePrivateKey: KeyInput, o: { app: string; tenantId: 
 
 /** The records contract (R1): what every engine must do the same way; adapters' tests run it on their engine. */
 export { recordsContract, contractSchema, type ContractCase, type ContractTx } from '../records/contract.js';
-export { FakeGoogleSheets } from './fake-google-sheets.js';
+export { FakeGoogleSheets };
+
+/**
+ * The engines an app's tests run on (R4+): Postgres (needs DATABASE_OWNER_URL), MySQL (MYSQL_TEST_URL) and a Google Sheet
+ * on an in-memory Google (always). `config()` makes a fresh, empty store and registers its removal in `cleanup`.
+ * Pass `storeOptions` to StoreManager so a Sheets store talks to the in-memory Google.
+ */
+export function testEngines(cleanup: (() => Promise<void>)[]) {
+  const google = new FakeGoogleSheets();
+  const tls = (uri: string) => ({ uri, ssl: { rejectUnauthorized: false } });
+  const my = process.env.MYSQL_TEST_URL;
+  const engines: { name: 'postgres' | 'mysql' | 'sheets'; skip: string | false; config: () => Promise<StoreConfig> }[] = [
+    { name: 'postgres', skip: hasDatabase ? false : 'no DATABASE_OWNER_URL', config: async () => {
+      const db = await scratchDatabase('eng'); cleanup.push(db.drop);
+      return { id: db.url, engine: 'postgres', connection: db.url };
+    } },
+    { name: 'mysql', skip: my ? false : 'no MYSQL_TEST_URL', config: async () => {
+      const name = `eng_${randomBytes(6).toString('hex')}`;
+      const a = await mysql.createConnection(tls(my!)); await a.query(`CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`); await a.end();
+      cleanup.push(async () => { const c = await mysql.createConnection(tls(my!)); await c.query(`DROP DATABASE IF EXISTS \`${name}\``); await c.end(); });
+      const u = new URL(my!); u.pathname = `/${name}`;
+      return { id: u.toString(), engine: 'mysql', connection: tls(u.toString()) as unknown as string };
+    } },
+    { name: 'sheets', skip: false, config: async () => {
+      const id = google.create(`eng-${randomBytes(4).toString('hex')}`);
+      return { id, engine: 'sheets', connection: { spreadsheetId: id, accessToken: 'at-test' } as unknown as string };
+    } }
+  ];
+  return { engines, google, storeOptions: { sheetsClient: { fetch: google.fetch, sleep: async () => {}, retries: 2 } } };
+}
