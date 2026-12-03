@@ -6,7 +6,7 @@ export const SITE = {
   product: 'One',
   byline: 'by The Colloidal',
   company: 'The Colloidal',                        // registered business name (confirmed by the owner, 2026-11-28)
-  address: 'New Delhi, Delhi 110059, India',
+  address: 'C-5 and 6, Vikas Enclave, Vikas Nagar, Uttam Nagar, New Delhi, Delhi 110059, India',
   email: 'thecolloidal@gmail.com',
   phone: '+91 88023 06776',
   grievanceOfficer: 'Mohit Jain',
