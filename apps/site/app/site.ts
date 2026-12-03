@@ -1,20 +1,20 @@
 /**
- * Everything the public website says about the company, in one place. Fill in the [bracketed] values before the site goes
- * live on thecolloidal.com: Meta (WhatsApp), Razorpay and the DPDP Act all expect real contact details.
+ * Everything the public website says about the company, in one place (contact details given by the owner, 2026-12-03).
+ * Meta (WhatsApp), Razorpay and the DPDP Act all expect real contact details.
  */
 export const SITE = {
   product: 'One',
   byline: 'by The Colloidal',
   company: 'The Colloidal',                        // registered business name (confirmed by the owner, 2026-11-28)
-  address: '[Registered address, city, state, PIN]',
-  email: '[support email]',
-  phone: '[support phone, +91 ...]',
-  grievanceOfficer: '[Name of the Grievance Officer]',
-  grievanceEmail: '[grievance email]',
-  jurisdictionCity: '[city]',                     // courts for disputes (Terms)
+  address: 'New Delhi, Delhi 110059, India',
+  email: 'thecolloidal@gmail.com',
+  phone: '+91 88023 06776',
+  grievanceOfficer: 'Mohit Jain',
+  grievanceEmail: 'mohit.jainonline@gmail.com',
+  jurisdictionCity: 'Delhi',                     // courts for disputes (Terms)
   appUrl: 'https://one.thecolloidal.com',          // the CRM app (One): where people sign up and log in
   hosting: 'Hetzner Online GmbH (data centre in Helsinki, Finland)',
-  updated: '28 November 2026'
+  updated: '3 December 2026'
 };
 
 export const APPS = [
