@@ -8,7 +8,6 @@ FROM crm-app-base
 WORKDIR /app/apps/webhooks
 COPY --chown=node apps/webhooks/package.json ./package.json
 COPY --chown=node --from=build /app/apps/webhooks/dist ./dist
-COPY --chown=node apps/webhooks/migrations ./migrations
 USER node
 ENV PORT=8080
 EXPOSE 8080

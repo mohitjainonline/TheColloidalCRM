@@ -67,6 +67,8 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
   - ✅ **R2 (built 2026-12-02): Google Sheets adapter** — per-workspace cache, write lock, ek `batchUpdate` per transaction (atomic), unique keys memory me check, size caps (70% warn, 100% block), 429 backoff, hand-edit detection (revision cell). Fake Google pe wahi tests.
   - ✅ **R3 (built 2026-12-03): MySQL adapter** — MySQL 8 (mysql2, TLS), `$n`→`?`, VARCHAR for indexed text, exact decimals, GET_LOCK per database, breaker; test MySQL 8.4 container in `test-integration.sh`; same records contract + events tests pass.
   - **R4-R8: apps port** — Webhooks, Payments, AI, WhatsApp, Inventory (sabse bada) ek-ek karke records layer pe; har app ke tests har engine pe.
+    - ✅ **R4 (built 2026-12-03): Webhooks** — records schema (v1 = purana 001_init, purane stores bina badlav chalte hain), koi SQL nahi; Postgres, MySQL, Sheets teeno pe same test pass.
+    - R5 Payments, R6 AI, R7 WhatsApp, R8 Inventory.
   - **R9: test matrix** (`TEST_ENGINE=postgres|mysql|sheets`) + **copy tool** ek engine se doosre me (Sheet → DB, DB → DB).
   - Baad me: MSSQL, Mongo adapters isi API pe.
 

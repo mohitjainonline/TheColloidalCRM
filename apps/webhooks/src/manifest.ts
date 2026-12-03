@@ -15,7 +15,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: [],
   tablePrefix: 'wh_',
-  engines: ['postgres'],
+  engines: ['postgres', 'mysql', 'sheets'],
   permissions: ['core:vault'],                    // endpoint signing secrets are sealed by core's vault
   // core's worker asks for due deliveries regularly; core's catalogue asks how many endpoints are on
   provides: [{ name: 'deliver', scope: 'webhooks:deliver', write: true }, { name: 'counts', scope: 'webhooks:read' }],
