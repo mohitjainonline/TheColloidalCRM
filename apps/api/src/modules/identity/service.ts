@@ -44,16 +44,49 @@ export class IdentityService {
         'INSERT INTO users (email, password_hash, full_name) VALUES ($1,$2,$3) RETURNING id', [email, passwordHash, i.fullName.trim()]
       )).rows[0]!;
 
-      const tenantId = await this.createTenant(c, i.businessName.trim());
-      const roleId = (await c.query<{ id: string }>('SELECT id FROM roles WHERE tenant_id=$1 AND name=$2', [tenantId, 'owner'])).rows[0]!.id;
-      await c.query('INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,$3)', [tenantId, user.id, roleId]);
-      await this.audit(c, tenantId, user.id, 'tenant.created', 'tenant', tenantId, ctx);
-
-      return { userId: user.id, tokens: await this.issueSession(c, user.id, tenantId, ctx) };
+      return { userId: user.id, tokens: await this.ownerWorkspace(c, user.id, i.businessName, ctx) };
     });
 
     await this.sendOtp(userId, email).catch((e) => console.error('otp send failed', (e as Error).message));
     return tokens;
+  }
+
+  /** A new workspace with this person as its owner, and a session in it. */
+  private async ownerWorkspace(c: PoolClient, userId: string, businessName: string, ctx: RequestCtx): Promise<Tokens> {
+    const tenantId = await this.createTenant(c, businessName.trim());
+    const roleId = (await c.query<{ id: string }>('SELECT id FROM roles WHERE tenant_id=$1 AND name=$2', [tenantId, 'owner'])).rows[0]!.id;
+    await c.query('INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,$3)', [tenantId, userId, roleId]);
+    await this.audit(c, tenantId, userId, 'tenant.created', 'tenant', tenantId, ctx);
+    return this.issueSession(c, userId, tenantId, ctx);
+  }
+
+  // ---------------------------------------------------------------- sign in / sign up with Facebook
+  /**
+   * The person was confirmed by Meta (FacebookLogin.profile). A known Facebook identity signs in. A new one signs up
+   * (Facebook's email, already confirmed by Facebook; no password) once a business name is given; until then the
+   * answer is `needsSignup`. An email that already has an account is NOT linked automatically: that person signs in
+   * with their password (taking over an account by email alone is what this prevents).
+   */
+  async facebook(p: { id: string; name: string | null; email: string | null }, i: { tenantId?: string; businessName?: string; fullName?: string }, ctx: RequestCtx):
+    Promise<Tokens | { needsTenant: true; tenants: { id: string; name: string }[] } | { needsSignup: true; name: string | null; email: string }> {
+    return withTx(this.admin, async (c) => {
+      const known = (await c.query<{ user_id: string; status: string }>(
+        `SELECT ui.user_id, u.status FROM user_identities ui JOIN users u ON u.id = ui.user_id WHERE ui.provider='facebook' AND ui.subject=$1`, [p.id])).rows[0];
+      if (known) {
+        if (known.status !== 'active') throw unauthorized('This account is disabled');
+        await c.query(`UPDATE user_identities SET last_used_at=now() WHERE provider='facebook' AND subject=$1`, [p.id]);
+        return this.enter(c, known.user_id, i.tenantId, ctx, 'auth.login_facebook');
+      }
+      if (!p.email) throw new AppError(400, 'facebook_no_email', 'Facebook did not share your email address. Allow it in the Facebook window, or sign up with email and password.');
+      if ((await c.query('SELECT 1 FROM users WHERE email=$1', [p.email])).rowCount)
+        throw new AppError(409, 'account_exists', 'An account with this email already exists. Sign in with your email and password.');
+      if (!i.businessName?.trim()) return { needsSignup: true as const, name: p.name, email: p.email };
+      const name = i.fullName?.trim() || p.name || p.email.split('@')[0]!;
+      const user = (await c.query<{ id: string }>(
+        'INSERT INTO users (email, password_hash, full_name, email_verified_at) VALUES ($1,NULL,$2,now()) RETURNING id', [p.email, name])).rows[0]!;
+      await c.query(`INSERT INTO user_identities (provider, subject, user_id, email, last_used_at) VALUES ('facebook',$1,$2,$3,now())`, [p.id, user.id, p.email]);
+      return this.ownerWorkspace(c, user.id, i.businessName, ctx);
+    });
   }
 
   private async createTenant(c: PoolClient, name: string): Promise<string> {
@@ -89,20 +122,7 @@ export class IdentityService {
       if (!u || !ok || u.status !== 'active') {
         throw Object.assign(unauthorized('Invalid email or password'), { failedLogin: u?.id ?? null });
       }
-      const memberships = (await c.query<{ id: string; name: string }>(
-        `SELECT t.id, t.display_name AS name FROM memberships m JOIN tenants t ON t.id=m.tenant_id
-          WHERE m.user_id=$1 AND m.status='active' AND t.status='active' ORDER BY m.created_at`, [u.id])).rows;
-      if (memberships.length === 0) throw unauthorized('No active workspace');
-
-      let tenantId = i.tenantId;
-      if (!tenantId) {
-        if (memberships.length > 1) return { needsTenant: true as const, tenants: memberships };
-        tenantId = memberships[0]!.id;
-      }
-      if (!memberships.some((m) => m.id === tenantId)) throw unauthorized('No access to this workspace');
-
-      await this.audit(c, tenantId, u.id, 'auth.login', 'user', u.id, ctx);
-      return this.issueSession(c, u.id, tenantId, ctx);
+      return this.enter(c, u.id, i.tenantId, ctx, 'auth.login');
     }).catch(async (e) => {
       if (e && typeof e === 'object' && 'failedLogin' in e) {
         await this.admin.query(
@@ -113,6 +133,23 @@ export class IdentityService {
       }
       throw e;
     });
+  }
+
+  /** A signed-in person enters one of their workspaces (asked to choose when they have several). */
+  private async enter(c: PoolClient, userId: string, wanted: string | undefined, ctx: RequestCtx, action: string):
+    Promise<Tokens | { needsTenant: true; tenants: { id: string; name: string }[] }> {
+    const memberships = (await c.query<{ id: string; name: string }>(
+      `SELECT t.id, t.display_name AS name FROM memberships m JOIN tenants t ON t.id=m.tenant_id
+        WHERE m.user_id=$1 AND m.status='active' AND t.status='active' ORDER BY m.created_at`, [userId])).rows;
+    if (memberships.length === 0) throw unauthorized('No active workspace');
+    let tenantId = wanted;
+    if (!tenantId) {
+      if (memberships.length > 1) return { needsTenant: true as const, tenants: memberships };
+      tenantId = memberships[0]!.id;
+    }
+    if (!memberships.some((m) => m.id === tenantId)) throw unauthorized('No access to this workspace');
+    await this.audit(c, tenantId, userId, action, 'user', userId, ctx);
+    return this.issueSession(c, userId, tenantId, ctx);
   }
 
   async refresh(refreshToken: string, ctx: RequestCtx): Promise<Tokens> {

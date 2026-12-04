@@ -26,6 +26,9 @@ const schema = z.object({
   // Facebook Login for Business -> Configurations, WhatsApp Embedded Signup template). Both ids are public values.
   META_APP_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/).optional()),
   META_ES_CONFIG_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/).optional()),
+  // Sign in / sign up with Facebook: a Facebook Login for Business configuration (user access token; public_profile,
+  // email). With META_APP_ID and META_APP_SECRET set = "Continue with Facebook" on the login page. Public value.
+  META_LOGIN_CONFIG_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/).optional()),
   META_GRAPH_VERSION: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^v\d+\.\d+$/).default('v21.0')), // check Meta's current supported version before launch
   DEFAULT_APPS: z.string().default(''), // apps NEW workspaces start with: '' (nothing, the product default), 'all', or a comma list; tests use 'all'
   // apps gateway (P5): core signs a short-lived token for every request it forwards to an app container

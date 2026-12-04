@@ -8,6 +8,7 @@ import type { Pool } from '@crm/db';
 import { AppError, SecretVault, type Config } from '@crm/shared';
 import { IdentityService } from './modules/identity/service.js';
 import { identityRoutes } from './modules/identity/routes.js';
+import { FacebookLogin } from './modules/identity/facebook.js';
 import { crmRoutes } from './modules/crm/routes.js';
 import { catalogRoutes } from './modules/catalog/routes.js';
 import { pricingRoutes } from './modules/pricing/routes.js';
@@ -116,7 +117,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
     config.JWT_SECRET,
     parseDefaultApps(config.DEFAULT_APPS)
   );
-  await identityRoutes(app, identity, config.AUTH_RATE_LIMIT_MAX);
+  await identityRoutes(app, identity, config.AUTH_RATE_LIMIT_MAX,
+    new FacebookLogin({ appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_LOGIN_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION }, metaFetch));
 
   // ---- v1 API (tenant data: always via withTenant / RLS pool)
   const vault = new SecretVault(config.MASTER_KEY);

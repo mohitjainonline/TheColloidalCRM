@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, errText } from '../../../lib/api';
 import { openProtected } from '../../ui';
+import { loadFacebook, type FbConfig } from '../../../lib/facebook';
 
 const origin = () => (typeof window === 'undefined' ? '' : window.location.origin);
 function Msg({ err, note }: { err: string; note: string }) { return <>{err && <div className="err">{err}</div>}{note && <div className="ok">{note}</div>}</>; }
@@ -53,20 +54,7 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
  * Meta's Embedded Signup (P33): Facebook's popup, where the business picks or creates its WhatsApp account and number.
  * The popup reports the chosen ids by postMessage and gives a one-time code; the server checks both with Meta.
  */
-type EsConfig = { available: boolean; appId?: string; configId?: string; graphVersion?: string };
-declare global { interface Window { FB?: any; fbAsyncInit?: () => void } }
-let fbReady: Promise<any> | null = null;
-function loadFacebook(c: EsConfig): Promise<any> {
-  if (fbReady) return fbReady;
-  fbReady = new Promise((resolve, reject) => {
-    window.fbAsyncInit = () => { window.FB.init({ appId: c.appId, autoLogAppEvents: true, xfbml: false, version: c.graphVersion }); resolve(window.FB); };
-    const el = document.createElement('script');
-    el.src = 'https://connect.facebook.net/en_US/sdk.js'; el.async = true; el.defer = true; el.crossOrigin = 'anonymous';
-    el.onerror = () => { fbReady = null; reject(new Error('Could not load Facebook. Check your internet connection or ad blocker, then try again.')); };
-    document.body.appendChild(el);
-  });
-  return fbReady;
-}
+type EsConfig = FbConfig;
 const fromFacebook = (o: string) => /^https:\/\/([a-z0-9-]+\.)?facebook\.com$/.test(o);
 function connectWithFacebook(c: EsConfig): Promise<{ code: string; wabaId: string; phoneNumberId: string }> {
   return loadFacebook(c).then((FB) => new Promise((resolve, reject) => {
