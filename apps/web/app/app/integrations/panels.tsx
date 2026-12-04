@@ -73,7 +73,7 @@ function connectWithFacebook(c: EsConfig): Promise<{ code: string; wabaId: strin
     FB.login((res: any) => {
       if (res?.authResponse?.code) { code = res.authResponse.code; done(); setTimeout(() => done(new Error('Facebook did not say which number was chosen. Please try again.')), 15_000); }
       else done(new Error('The Facebook window was closed before the number was connected.'));
-    }, { config_id: c.configId, response_type: 'code', override_default_response_type: true, extras: { setup: {}, featureType: '', sessionInfoVersion: '3' } });
+    }, { config_id: c.configId, response_type: 'code', override_default_response_type: true, extras: { setup: {}, featureType: '', sessionInfoVersion: '3', version: 'v4' } });
   }));
 }
 
