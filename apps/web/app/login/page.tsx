@@ -1,8 +1,9 @@
 'use client';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errText, setSession } from '../../lib/api';
 import { Field } from '../ui';
 import { facebookLoginToken, type FbConfig } from '../../lib/facebook';
+import { renderGoogleButton } from '../../lib/google';
 import '../crm.css';
 
 export default function Login() {
@@ -12,25 +13,34 @@ export default function Login() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [fbc, setFbc] = useState<FbConfig>({ available: false });
-  const [fbToken, setFbToken] = useState<string | null>(null);              // signing up with Facebook: the business name is still needed
-  useEffect(() => { api('/v1/auth/facebook').then(setFbc).catch(() => {}); }, []);
+  // signing up with Facebook or Google: the business name is still needed (the token from their window is kept until then)
+  const [social, setSocial] = useState<{ provider: 'facebook' | 'google'; token: string } | null>(null);
+  const fbToken = social?.token ?? null;
+  const [gClient, setGClient] = useState<string | null>(null);
+  const gBox = useRef<HTMLDivElement>(null);
+  useEffect(() => { api('/v1/auth/facebook').then(setFbc).catch(() => {}); api('/v1/auth/google').then((c) => setGClient(c.available ? c.clientId : null)).catch(() => {}); }, []);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
 
-  async function withFacebook(token: string, extra: { tenantId?: string; businessName?: string; fullName?: string } = {}) {
-    const r = await api('/v1/auth/facebook', { body: { accessToken: token, ...extra } });
-    if (r.needsSignup) { setFbToken(token); setMode('signup'); setF((x) => ({ ...x, fullName: r.name ?? x.fullName, email: r.email })); return; }
-    if (r.needsTenant) { setFbToken(token); setTenants(r.tenants); return; }
+  async function withSocial(provider: 'facebook' | 'google', token: string, extra: { tenantId?: string; businessName?: string; fullName?: string } = {}) {
+    const r = await api(`/v1/auth/${provider}`, { body: { ...(provider === 'google' ? { credential: token } : { accessToken: token }), ...extra } });
+    if (r.needsSignup) { setSocial({ provider, token }); setMode('signup'); setF((x) => ({ ...x, fullName: r.name ?? x.fullName, email: r.email })); return; }
+    if (r.needsTenant) { setSocial({ provider, token }); setTenants(r.tenants); return; }
     setSession(r); window.location.href = '/app';
   }
   async function facebook() {
     setErr(''); setBusy(true);
-    try { await withFacebook(await facebookLoginToken(fbc)); } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+    try { await withSocial('facebook', await facebookLoginToken(fbc)); } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   }
+  useEffect(() => {
+    if (!gClient || !gBox.current || social) return;
+    renderGoogleButton(gBox.current, gClient, (credential) => { setErr(''); setBusy(true); withSocial('google', credential).catch((x) => setErr(errText(x))).finally(() => setBusy(false)); })
+      .catch((x) => setErr(errText(x)));
+  }, [gClient, social]);
 
   async function submit(e: FormEvent, tenantId?: string) {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
-      if (fbToken) { await withFacebook(fbToken, tenantId ? { tenantId } : { businessName: f.businessName, fullName: f.fullName }); return; }
+      if (social) { await withSocial(social.provider, social.token, tenantId ? { tenantId } : { businessName: f.businessName, fullName: f.fullName }); return; }
       const r = mode === 'signup'
         ? await api('/v1/auth/signup', { body: { email: f.email, password: f.password, fullName: f.fullName, businessName: f.businessName } })
         : await api('/v1/auth/login', { body: { email: f.email, password: f.password, ...(tenantId ? { tenantId } : {}) } });
@@ -54,7 +64,7 @@ export default function Login() {
             <Field label="Business name"><input required minLength={2} autoComplete="organization" value={f.businessName} onChange={set('businessName')} /></Field>
           </>}
           {fbToken
-            ? <p className="muted">{mode === 'signup' ? <>Signing up with Facebook as <b>{f.email}</b>. Add your business name to finish.</> : 'Signed in with Facebook.'}</p>
+            ? <p className="muted">{mode === 'signup' ? <>Signing up with {social?.provider === 'google' ? 'Google' : 'Facebook'} as <b>{f.email}</b>. Add your business name to finish.</> : `Signed in with ${social?.provider === 'google' ? 'Google' : 'Facebook'}.`}</p>
             : <>
               <Field label="Email"><input type="email" required autoComplete="email" value={f.email} onChange={set('email')} /></Field>
               <Field label="Password" hint={mode === 'signup' ? 'At least 10 characters.' : undefined}><input type="password" required minLength={mode === 'signup' ? 10 : 1} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={f.password} onChange={set('password')} /></Field>
@@ -62,11 +72,12 @@ export default function Login() {
           {err && <div className="err">{err}</div>}
           {tenants && <div style={{ marginBottom: 12 }}><p className="muted">You belong to more than one business. Choose one:</p><div className="row">{tenants.map((t) => <button key={t.id} type="button" className="ghost" onClick={(e) => submit(e, t.id)}>{t.name ?? t.id}</button>)}</div></div>}
           {!(fbToken && mode === 'login') && <button className="primary" style={{ width: '100%' }} disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in'}</button>}
-          {fbc.available && !fbToken && <>
+          {(fbc.available || gClient) && !social && <>
             <p className="muted" style={{ textAlign: 'center', margin: '14px 0' }}>or</p>
-            <button type="button" className="ghost" style={{ width: '100%' }} disabled={busy} onClick={facebook}>Continue with Facebook</button>
+            {gClient && <div ref={gBox} style={{ display: 'flex', justifyContent: 'center', marginBottom: 10, minHeight: 44 }} />}
+            {fbc.available && <button type="button" className="ghost" style={{ width: '100%' }} disabled={busy} onClick={facebook}>Continue with Facebook</button>}
           </>}
-          {fbToken && <p style={{ textAlign: 'center', marginTop: 12 }}><a href="#" onClick={(e) => { e.preventDefault(); setFbToken(null); setTenants(null); setErr(''); }}>Use email and password instead</a></p>}
+          {social && <p style={{ textAlign: 'center', marginTop: 12 }}><a href="#" onClick={(e) => { e.preventDefault(); setSocial(null); setTenants(null); setErr(''); }}>Use email and password instead</a></p>}
           <p style={{ textAlign: 'center', marginTop: 18 }}>
             {mode === 'signup' ? <>Already have an account? <a href="#" onClick={(e) => { e.preventDefault(); setMode('login'); setErr(''); }}>Sign in</a></> : <>New here? <a href="#" onClick={(e) => { e.preventDefault(); setMode('signup'); setErr(''); }}>Create an account</a></>}
           </p>

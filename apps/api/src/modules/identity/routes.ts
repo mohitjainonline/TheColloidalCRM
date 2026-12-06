@@ -4,6 +4,7 @@ import { AppError } from '@crm/shared';
 import { authenticate } from './guards.js';
 import type { IdentityService, RequestCtx } from './service.js';
 import type { FacebookLogin } from './facebook.js';
+import type { GoogleLogin } from './google-login.js';
 
 const email = z.string().trim().email().max(254);
 const password = z.string().min(10, 'Password must be at least 10 characters').max(128);
@@ -26,7 +27,14 @@ const facebookBody = z.object({
   fullName: z.string().trim().min(1).max(120).optional()
 }).strict();
 
-export async function identityRoutes(app: FastifyInstance, svc: IdentityService, authRateLimitMax = 10, fb?: FacebookLogin): Promise<void> {
+const googleBody = z.object({
+  credential: z.string().min(20).max(4000),
+  tenantId: z.string().uuid().optional(),
+  businessName: z.string().trim().min(2).max(120).optional(),
+  fullName: z.string().trim().min(1).max(120).optional()
+}).strict();
+
+export async function identityRoutes(app: FastifyInstance, svc: IdentityService, authRateLimitMax = 10, fb?: FacebookLogin, google?: GoogleLogin): Promise<void> {
   // Brute-force protection on credential endpoints (on top of the global limit).
   const strict = { config: { rateLimit: { max: authRateLimitMax, timeWindow: '1 minute' } } };
   app.post('/v1/auth/signup', strict, async (req, reply) => {
@@ -42,7 +50,17 @@ export async function identityRoutes(app: FastifyInstance, svc: IdentityService,
   app.post('/v1/auth/facebook', strict, async (req, reply) => {
     const b = facebookBody.parse(req.body);
     if (!fb?.available) throw new AppError(404, 'not_available', 'Signing in with Facebook is not available.');
-    const r = await svc.facebook(await fb.profile(b.accessToken), b, ctxOf(req));
+    const r = await svc.social('facebook', await fb.profile(b.accessToken), b, ctxOf(req));
+    return reply.status('accessToken' in r && b.businessName ? 201 : 200).send(r);
+  });
+
+  // Sign in / sign up with Google: the client id for Google's button, then the ID token (credential) it gives
+  app.get('/v1/auth/google', async () => google?.publicConfig() ?? { available: false });
+  app.post('/v1/auth/google', strict, async (req, reply) => {
+    const b = googleBody.parse(req.body);
+    if (!google?.available) throw new AppError(404, 'not_available', 'Signing in with Google is not available.');
+    const { credential, ...rest } = b;
+    const r = await svc.social('google', await google.profile(credential), rest, ctxOf(req));
     return reply.status('accessToken' in r && b.businessName ? 201 : 200).send(r);
   });
 

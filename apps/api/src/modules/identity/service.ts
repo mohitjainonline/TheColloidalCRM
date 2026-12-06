@@ -60,31 +60,32 @@ export class IdentityService {
     return this.issueSession(c, userId, tenantId, ctx);
   }
 
-  // ---------------------------------------------------------------- sign in / sign up with Facebook
+  // ---------------------------------------------------------------- sign in / sign up with Facebook or Google
   /**
-   * The person was confirmed by Meta (FacebookLogin.profile). A known Facebook identity signs in. A new one signs up
+   * The person was confirmed by Meta or Google (FacebookLogin / GoogleLogin .profile). A known Facebook identity signs in. A new one signs up
    * (Facebook's email, already confirmed by Facebook; no password) once a business name is given; until then the
    * answer is `needsSignup`. An email that already has an account is NOT linked automatically: that person signs in
    * with their password (taking over an account by email alone is what this prevents).
    */
-  async facebook(p: { id: string; name: string | null; email: string | null }, i: { tenantId?: string; businessName?: string; fullName?: string }, ctx: RequestCtx):
+  async social(provider: 'facebook' | 'google', p: { id: string; name: string | null; email: string | null }, i: { tenantId?: string; businessName?: string; fullName?: string }, ctx: RequestCtx):
     Promise<Tokens | { needsTenant: true; tenants: { id: string; name: string }[] } | { needsSignup: true; name: string | null; email: string }> {
     return withTx(this.admin, async (c) => {
       const known = (await c.query<{ user_id: string; status: string }>(
-        `SELECT ui.user_id, u.status FROM user_identities ui JOIN users u ON u.id = ui.user_id WHERE ui.provider='facebook' AND ui.subject=$1`, [p.id])).rows[0];
+        `SELECT ui.user_id, u.status FROM user_identities ui JOIN users u ON u.id = ui.user_id WHERE ui.provider=$2 AND ui.subject=$1`, [p.id, provider])).rows[0];
       if (known) {
         if (known.status !== 'active') throw unauthorized('This account is disabled');
-        await c.query(`UPDATE user_identities SET last_used_at=now() WHERE provider='facebook' AND subject=$1`, [p.id]);
-        return this.enter(c, known.user_id, i.tenantId, ctx, 'auth.login_facebook');
+        await c.query(`UPDATE user_identities SET last_used_at=now() WHERE provider=$2 AND subject=$1`, [p.id, provider]);
+        return this.enter(c, known.user_id, i.tenantId, ctx, `auth.login_${provider}`);
       }
-      if (!p.email) throw new AppError(400, 'facebook_no_email', 'Facebook did not share your email address. Allow it in the Facebook window, or sign up with email and password.');
+      const who = provider === 'google' ? 'Google' : 'Facebook';
+      if (!p.email) throw new AppError(400, `${provider}_no_email`, `${who} did not share a confirmed email address. Allow it in the ${who} window, or sign up with email and password.`);
       if ((await c.query('SELECT 1 FROM users WHERE email=$1', [p.email])).rowCount)
         throw new AppError(409, 'account_exists', 'An account with this email already exists. Sign in with your email and password.');
       if (!i.businessName?.trim()) return { needsSignup: true as const, name: p.name, email: p.email };
       const name = i.fullName?.trim() || p.name || p.email.split('@')[0]!;
       const user = (await c.query<{ id: string }>(
         'INSERT INTO users (email, password_hash, full_name, email_verified_at) VALUES ($1,NULL,$2,now()) RETURNING id', [p.email, name])).rows[0]!;
-      await c.query(`INSERT INTO user_identities (provider, subject, user_id, email, last_used_at) VALUES ('facebook',$1,$2,$3,now())`, [p.id, user.id, p.email]);
+      await c.query(`INSERT INTO user_identities (provider, subject, user_id, email, last_used_at) VALUES ($4,$1,$2,$3,now())`, [p.id, user.id, p.email, provider]);
       return this.ownerWorkspace(c, user.id, i.businessName, ctx);
     });
   }
