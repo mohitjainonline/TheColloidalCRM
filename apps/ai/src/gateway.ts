@@ -1,4 +1,4 @@
-import { uuidv7, type CoreClient, type StoreManager } from '@crm/app-sdk';
+import { uuidv7, type CoreClient, type Records, type StoreManager } from '@crm/app-sdk';
 import { PROVIDERS } from './providers.js';
 import { AiError, type AiConnectionRef, type AiProviderId, type AiRequest, type AiResponse, type AiUsage, type FetchLike } from './types.js';
 
@@ -58,9 +58,7 @@ export class AiGateway {
   async status(tenantId: string) {
     const [conns, ws] = await Promise.all([this.d.core.connections.list(tenantId, 'ai'), this.d.core.workspace.get(tenantId)]);
     const primary = conns.find((x) => ((x.config.role as string | undefined) ?? 'primary') === 'primary');
-    const usage = (await (await this.d.stores.forTenant(tenantId)).tx(({ db }) => db.query<{ requests: number; tokens: number; errors: number }>(
-      `SELECT count(*)::int AS requests, COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)),0)::int AS tokens, count(*) FILTER (WHERE status='error')::int AS errors
-         FROM ai_usage WHERE created_at > $1 AND feature <> 'connection_test'`, [new Date(Date.now() - 86_400_000)])))[0];
+    const usage = await (await this.d.stores.forTenant(tenantId)).records(({ rec }) => usageSince(rec, new Date(Date.now() - 86_400_000)));
     return {
       configured: !!primary,   // when false the UI must show AI features as "not configured" (no platform-owned AI is offered)
       provider: primary?.provider ?? null, model: (primary?.config.model as string | undefined) ?? null,
@@ -113,10 +111,10 @@ export class AiGateway {
 
   private async enforceLimits(tenantId: string, lim: AiLimits): Promise<void> {
     const now = Date.now();
-    const u = (await (await this.d.stores.forTenant(tenantId)).tx(({ db }) => db.query<{ per_min: number; day_req: number; day_tokens: string }>(
-      `SELECT count(*) FILTER (WHERE created_at > $2)::int AS per_min, count(*)::int AS day_req,
-              COALESCE(SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0)),0)::text AS day_tokens
-         FROM ai_usage WHERE created_at > $1 AND feature <> 'connection_test'`, [new Date(now - 86_400_000), new Date(now - 60_000)])))[0]!;
+    const u = await (await this.d.stores.forTenant(tenantId)).records(async ({ rec }) => ({
+      per_min: await rec.count('usage', { created_at: { gt: new Date(now - 60_000) }, feature: { ne: 'connection_test' } }),
+      ...(await usageSince(rec, new Date(now - 86_400_000)).then((x) => ({ day_req: x.requests, day_tokens: x.tokens })))
+    }));
     if (u.per_min >= lim.perMinute) throw new AiError('quota_exceeded', 'AI request rate limit reached for your workspace; try again in a minute', true);
     if (u.day_req >= lim.dailyRequests) throw new AiError('quota_exceeded', 'Daily AI request limit reached for your workspace');
     if (Number(u.day_tokens) >= lim.dailyTokens) throw new AiError('quota_exceeded', 'Daily AI token limit reached for your workspace');
@@ -124,14 +122,20 @@ export class AiGateway {
 
   private async record(ctx: AiCallContext, conn: AiConnectionRef, model: string, usage: AiUsage, status: 'ok' | 'error', code: string | null, ms: number): Promise<void> {
     try { // metadata only. Logging problems must never fail the person's request
-      await (await this.d.stores.forTenant(ctx.tenantId)).tx(({ db }) => db.execute(
-        `INSERT INTO ai_usage (id, connection_id, feature, model, input_tokens, output_tokens, latency_ms, status, error_code, user_id, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [uuidv7(), conn.id, ctx.feature, model, usage.inputTokens, usage.outputTokens, ms, status, code, ctx.userId, new Date()]));
+      await (await this.d.stores.forTenant(ctx.tenantId)).records(({ rec }) => rec.insert('usage', {
+        id: uuidv7(), connection_id: conn.id, feature: ctx.feature, model, input_tokens: usage.inputTokens, output_tokens: usage.outputTokens,
+        latency_ms: ms, status, error_code: code, user_id: ctx.userId ?? null, created_at: new Date() }));
     } catch { /* intentionally ignored */ }
   }
 
   private async health(tenantId: string, connectionId: string, status: 'connected' | 'error', error: string | null): Promise<void> {
     try { await this.d.core.connections.health(tenantId, connectionId, status, error); } catch { /* ignored */ }
   }
+}
+
+/** Requests, tokens (input + output) and errors since a time, connection tests left out. The same on every engine. */
+export async function usageSince(rec: Records, since: Date): Promise<{ requests: number; tokens: number; errors: number }> {
+  const w = { created_at: { gt: since }, feature: { ne: 'connection_test' } };
+  const [requests, input, output, errors] = await Promise.all([rec.count('usage', w), rec.sum('usage', 'input_tokens', w), rec.sum('usage', 'output_tokens', w), rec.count('usage', { ...w, status: 'error' })]);
+  return { requests, tokens: Number(input) + Number(output), errors };
 }

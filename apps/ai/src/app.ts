@@ -1,16 +1,29 @@
-import { fileURLToPath } from 'node:url';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { HttpError, StoreManager, createAppServer, requirePerm, type CoreClient, type KeyInput, type StoreResolver } from '@crm/app-sdk';
+import { HttpError, StoreManager, createAppServer, requirePerm, type CoreClient, type KeyInput, type StoreManagerOptions, type StoreResolver } from '@crm/app-sdk';
+import { schema } from './schema.js';
 import { manifest } from './manifest.js';
 import { AiGateway } from './gateway.js';
 import { AiError, type FetchLike } from './types.js';
 import { aiHttpError, commandSchema, confirmBody, confirmProposal, createOrderProposal, extractItems, getProposal, listProposals, matchItems, rejectProposal, runCommand, viewProposal, visibleCustomer, type User } from './assistant.js';
 
-export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url));
+/** The app's stores: tables (or Sheet tabs) come from the records schema, so any engine works (R6). */
+export function buildStores(resolver: StoreResolver, maxStores?: number, more: Partial<StoreManagerOptions> = {}): StoreManager {
+  return new StoreManager({ manifest, schema, resolver, migrationsDir: '/nonexistent', maxStores, ...more });
+}
 
-export function buildStores(resolver: StoreResolver, maxStores?: number): StoreManager {
-  return new StoreManager({ manifest, resolver, migrationsDir: MIGRATIONS_DIR, maxStores });
+/** Usage per day, feature and model (what the provider reported; connection tests left out), newest day first. */
+function usageByDay(rows: Record<string, unknown>[]) {
+  const out = new Map<string, { day: string; feature: string; model: string; requests: number; errors: number; input_tokens: number; output_tokens: number }>();
+  for (const r of rows) {
+    const day = new Date(r.created_at as Date).toISOString().slice(0, 10);
+    const k = `${day}|${r.feature}|${r.model}`;
+    const g = out.get(k) ?? { day, feature: String(r.feature), model: String(r.model), requests: 0, errors: 0, input_tokens: 0, output_tokens: 0 };
+    g.requests++; if (r.status === 'error') g.errors++;
+    g.input_tokens += Number(r.input_tokens ?? 0); g.output_tokens += Number(r.output_tokens ?? 0);
+    out.set(k, g);
+  }
+  return [...out.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.feature.localeCompare(b.feature)));
 }
 
 const uuid = z.string().uuid();
@@ -44,10 +57,8 @@ export function buildAiApp(o: { corePublicKey: KeyInput; stores: StoreManager; c
         need(req, 'integration.manage');
         const { days } = z.object({ days: z.coerce.number().int().min(1).max(90).default(7) }).parse(req.query);
         return { note: 'Token counts are what the provider reported; costs are billed by your provider and are not estimated here.',
-          data: await (await req.store()).tx(({ db }) => db.query(
-            `SELECT date_trunc('day', created_at)::date AS day, feature, model, count(*)::int AS requests, count(*) FILTER (WHERE status='error')::int AS errors,
-                    COALESCE(SUM(input_tokens),0)::int AS input_tokens, COALESCE(SUM(output_tokens),0)::int AS output_tokens
-               FROM ai_usage WHERE created_at > $1 AND feature <> 'connection_test' GROUP BY 1,2,3 ORDER BY 1 DESC, 2`, [new Date(Date.now() - days * 86_400_000)])) };
+          data: usageByDay(await (await req.store()).records(({ rec }) => rec.find('usage',
+            { created_at: { gt: new Date(Date.now() - days * 86_400_000) }, feature: { ne: 'connection_test' } }, { limit: 50_000 }))) };
       });
 
       // ------------------------------------------------------------ sales assistant: customer summary
@@ -82,7 +93,7 @@ export function buildAiApp(o: { corePublicKey: KeyInput; stores: StoreManager; c
         return ai(async () => {
           const items = await extractItems(gateway, u, 'order_extract', b.text);
           const matched = await matchItems(core, u.tid, items);
-          const proposal = await (await req.store()).tx(({ db }) => createOrderProposal(db, core, u, b.customerId, matched, b.text));
+          const proposal = await (await req.store()).records(({ rec: db }) => createOrderProposal(db, core, u, b.customerId, matched, b.text));
           return reply.code(201).send({ proposal, advisory: 'AI-generated draft. No order exists until you confirm it; prices are set by the server at confirmation.' });
         });
       });
@@ -90,29 +101,29 @@ export function buildAiApp(o: { corePublicKey: KeyInput; stores: StoreManager; c
         need(req, 'ai.use');
         const b = commandSchema.parse(req.body);
         const store = await req.store();
-        return ai(() => runCommand(gateway, core, (fn) => store.tx(({ db }) => fn(db)), user(req), b.text));
+        return ai(() => runCommand(gateway, core, (fn) => store.records(({ rec }) => fn(rec)), user(req), b.text));
       });
       app.get('/proposals', async (req) => {
         need(req, 'ai.use');
         const q = z.object({ status: z.enum(['proposed', 'confirmed', 'rejected']).optional() }).parse(req.query);
-        return { data: await (await req.store()).tx(({ db }) => listProposals(db, user(req), q.status)) };
+        return { data: await (await req.store()).records(({ rec: db }) => listProposals(db, user(req), q.status)) };
       });
       app.get('/proposals/:id', async (req) => {
         need(req, 'ai.use');
         const { id } = z.object({ id: uuid }).parse(req.params);
-        const p = viewProposal(await (await req.store()).tx(({ db }) => getProposal(db, user(req), id)));
+        const p = viewProposal(await (await req.store()).records(({ rec: db }) => getProposal(db, user(req), id)));
         return { id: p.id, kind: p.kind, status: p.status, payload: p.payload, result: p.result, expiresAt: p.expiresAt };
       });
       app.post('/proposals/:id/confirm', async (req) => {
         need(req, 'ai.use');
         const { id } = z.object({ id: uuid }).parse(req.params);
         const body = confirmBody.parse(req.body ?? {});
-        return (await req.store()).tx(({ db }) => confirmProposal(db, core, user(req), id, body));
+        return (await req.store()).records(({ rec: db }) => confirmProposal(db, core, user(req), id, body));
       });
       app.post('/proposals/:id/reject', async (req) => {
         need(req, 'ai.use');
         const { id } = z.object({ id: uuid }).parse(req.params);
-        return (await req.store()).tx(({ db }) => rejectProposal(db, user(req), id));
+        return (await req.store()).records(({ rec: db }) => rejectProposal(db, user(req), id));
       });
     }
   });

@@ -69,7 +69,8 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
   - **R4-R8: apps port** — Webhooks, Payments, AI, WhatsApp, Inventory (sabse bada) ek-ek karke records layer pe; har app ke tests har engine pe.
     - ✅ **R4 (built and live 2026-12-03): Webhooks** — records schema (v1 = purana 001_init, purane stores bina badlav chalte hain), koi SQL nahi; Postgres, MySQL, Sheets teeno pe same test pass.
     - ✅ **R5 (built and live 2026-12-03): Payments** — records schema (v1 = purana 001_init), gateway events Razorpay event id pe keyed; teeno engines pe test pass. SDK me `testEngines()` helper.
-    - R6 AI, R7 WhatsApp, R8 Inventory.
+    - ✅ **R6 (built 2026-12-06): AI** — records schema (v1 = purana 001_init), limits count/sum se, usage per day app me group; teeno engines pe test pass.
+    - R7 WhatsApp, R8 Inventory.
   - **R9: test matrix** (`TEST_ENGINE=postgres|mysql|sheets`) + **copy tool** ek engine se doosre me (Sheet → DB, DB → DB).
   - Baad me: MSSQL, Mongo adapters isi API pe.
 

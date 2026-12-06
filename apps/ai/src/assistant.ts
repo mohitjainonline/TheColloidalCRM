@@ -3,7 +3,7 @@
 //  - the model only PROPOSES; names are matched to real records by core; every write waits for a person to confirm
 //  - permissions are checked for the tool at proposal time AND again at confirm time
 import { z } from 'zod';
-import { HttpError, uuidv7, type CoreClient, type Db } from '@crm/app-sdk';
+import { HttpError, uuidv7, type CoreClient, type Records, type Row as RecRow } from '@crm/app-sdk';
 import { formatScaled, parseScaled } from './money.js';
 import type { AiGateway } from './gateway.js';
 import { AiError } from './types.js';
@@ -80,15 +80,17 @@ export async function matchItems(core: CoreClient, tenantId: string, items: z.in
 
 // ------------------------------------------------------------------ proposals (this app's store)
 type Row = { id: string; kind: string; status: string; customer_id: string | null; payload: any; result: any; expires_at: Date | string; created_at: Date | string };
+type Db = Records;
 const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
+const asRow = (r: RecRow) => r as unknown as Row;
 const view = (r: Row) => ({ id: r.id, kind: r.kind, status: r.status, customerId: r.customer_id, payload: json(r.payload), result: json(r.result), expiresAt: r.expires_at, createdAt: r.created_at });
 const DAY = 86_400_000;
 
 async function insertProposal(db: Db, u: User, kind: 'order_draft' | 'cancel_order', customerId: string, payload: unknown, sourceText: string) {
   const id = uuidv7(); const now = new Date();
-  await db.execute(`INSERT INTO ai_proposals (id, kind, customer_id, payload, source_text, created_by, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [id, kind, customerId, JSON.stringify(payload), sourceText.slice(0, 2000), u.sub, now, new Date(now.getTime() + DAY)]);
-  return view((await db.query<Row>('SELECT * FROM ai_proposals WHERE id = $1', [id]))[0]!);
+  await db.insert('proposals', { id, kind, customer_id: customerId, payload: payload as Record<string, unknown>, source_text: sourceText.slice(0, 2000), status: 'proposed',
+    result: null, created_by: u.sub, created_at: now, expires_at: new Date(now.getTime() + DAY), decided_at: null });
+  return view(asRow((await db.get('proposals', id))!));
 }
 
 export async function createOrderProposal(db: Db, core: CoreClient, u: User, customerId: string, items: DraftItem[], sourceText: string) {
@@ -113,12 +115,12 @@ export async function createCancelProposal(db: Db, core: CoreClient, u: User, or
 }
 
 export async function getProposal(db: Db, u: User, id: string): Promise<Row> {
-  const r = (await db.query<Row>('SELECT * FROM ai_proposals WHERE id = $1 AND created_by = $2', [id, u.sub]))[0];
+  const r = (await db.find('proposals', { id, created_by: u.sub }))[0];
   if (!r) throw notFound('Proposal not found');
-  return r;
+  return asRow(r);
 }
 export async function listProposals(db: Db, u: User, status?: string) {
-  return (await db.query<Row>(`SELECT * FROM ai_proposals WHERE created_by = $1 AND ($2::text IS NULL OR status = $2) ORDER BY created_at DESC LIMIT 50`, [u.sub, status ?? null])).map(view);
+  return (await db.find('proposals', { created_by: u.sub, ...(status ? { status } : {}) }, { orderBy: [['created_at', 'desc']], limit: 50 })).map((r) => view(asRow(r)));
 }
 export const viewProposal = view;
 
@@ -135,7 +137,8 @@ export async function confirmProposal(db: Db, core: CoreClient, u: User, id: str
   const need = p.kind === 'order_draft' ? 'order.create' : 'order.cancel';
   if (!has(u, need)) throw forbidden(`You no longer have permission to do this (${need})`);
 
-  const claimed = await db.execute(`UPDATE ai_proposals SET status = 'confirmed', decided_at = $2 WHERE id = $1 AND status = 'proposed' AND expires_at > $2`, [id, new Date()]);
+  const at = new Date();
+  const claimed = await db.update('proposals', { id, status: 'proposed', expires_at: { gt: at } }, { status: 'confirmed', decided_at: at });
   if (!claimed) throw new HttpError(409, 'proposal_decided', 'This proposal was already decided');
 
   const payload = json(p.payload);
@@ -165,12 +168,12 @@ export async function confirmProposal(db: Db, core: CoreClient, u: User, id: str
     await core.call('inventory', '/change_order_status', { tenantId: u.tid, userId: u.sub, method: 'POST', body: { orderId: payload.orderId, to: 'cancelled', reason: String(payload.reason).slice(0, 500) } });
     result = { orderId: payload.orderId, orderNo: payload.orderNo, status: 'cancelled' };
   }
-  await db.execute('UPDATE ai_proposals SET result = $2 WHERE id = $1', [id, JSON.stringify(result)]);
+  await db.update('proposals', { id }, { result });
   return view({ ...p, status: 'confirmed', result });
 }
 
 export async function rejectProposal(db: Db, u: User, id: string) {
-  const done = await db.execute(`UPDATE ai_proposals SET status = 'rejected', decided_at = $3 WHERE id = $1 AND created_by = $2 AND status = 'proposed'`, [id, u.sub, new Date()]);
+  const done = await db.update('proposals', { id, created_by: u.sub, status: 'proposed' }, { status: 'rejected', decided_at: new Date() });
   if (!done) { await getProposal(db, u, id); throw new HttpError(409, 'proposal_decided', 'This proposal was already decided'); }
   return view(await getProposal(db, u, id));
 }
