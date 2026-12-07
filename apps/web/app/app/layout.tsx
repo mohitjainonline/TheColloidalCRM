@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { api, can, clearSession, getSession } from '../../lib/api';
@@ -23,6 +23,27 @@ function Shell({ children }: { children: ReactNode }) {
   const { ws, has, plugins } = useWorkspace();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
+  // phone menu: the page behind does not scroll; Escape closes; swipe left on the menu closes it, swipe right from the
+  // screen's left edge opens it
+  useEffect(() => {
+    document.body.style.overflow = open ? 'hidden' : '';
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('keydown', esc);
+    return () => { document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
+  }, [open]);
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const start = (e: TouchEvent) => { const t = e.touches[0]!; touch.current = { x: t.clientX, y: t.clientY }; };
+    const end = (e: TouchEvent) => {
+      const s0 = touch.current; touch.current = null; if (!s0) return;
+      const t = e.changedTouches[0]!; const dx = t.clientX - s0.x; const dy = Math.abs(t.clientY - s0.y);
+      if (dy > 60 || window.innerWidth > 860) return;            // a scroll, or a wide screen: not a menu gesture
+      if (!open && s0.x < 24 && dx > 60) setOpen(true);
+      if (open && dx < -60) setOpen(false);
+    };
+    document.addEventListener('touchstart', start, { passive: true }); document.addEventListener('touchend', end, { passive: true });
+    return () => { document.removeEventListener('touchstart', start); document.removeEventListener('touchend', end); };
+  }, [open]);
   const logout = async () => { const s = getSession(); try { if (s) await api('/v1/auth/logout', { body: { refreshToken: s.refreshToken } }); } catch { /* ignore */ } clearSession(); window.location.href = '/login'; };
   const link = (i: Item) => <Link key={i.href} href={i.href} className={path === i.href ? 'on' : ''}><span className="ico">{i.icon}</span>{i.label}</Link>;
   // apps in their own containers bring their own menu entries (shown in a sandboxed frame at /app/x/<slug>/...)
@@ -30,8 +51,9 @@ function Shell({ children }: { children: ReactNode }) {
   const mine = [...APPS.filter((i) => has(i.app!) && (!i.perm || can(i.perm))), ...framed];
   return (
     <div className="shell">
-      <nav className={`side ${open ? 'open' : ''}`}>
-        <div className="brand"><span className="logo">1</span>One</div>
+      {open && <div className="side-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />}
+      <nav className={`side ${open ? 'open' : ''}`} aria-label="Menu" onClick={(e) => { if ((e.target as HTMLElement).closest('a')) setOpen(false); }}>
+        <div className="brand"><span className="logo">1</span>One<button className="ghost small side-close" onClick={() => setOpen(false)} aria-label="Close menu">×</button></div>
         {SELL.filter((i) => (!i.app || has(i.app)) && (!i.perm || can(i.perm))).map(link)}
         {mine.length > 0 && <div className="group">Your apps</div>}
         {mine.map(link)}
@@ -44,7 +66,7 @@ function Shell({ children }: { children: ReactNode }) {
       </nav>
       <div className="main">
         <div className="topbar">
-          <button className="ghost small hamburger" onClick={() => setOpen(!open)} aria-label="Menu">☰</button>
+          <button className="ghost small hamburger" onClick={() => setOpen(!open)} aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open}>☰</button>
           <div className="ws">{ws?.name ?? ''}</div>
           <Bell />
         </div>

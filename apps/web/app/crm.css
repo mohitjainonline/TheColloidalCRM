@@ -25,6 +25,7 @@ h1 { font-size:1.6rem; margin:0; letter-spacing:-.01em; } h2 { font-size:1.2rem;
 .side a.on { background:var(--accent-soft); color:var(--accent); font-weight:600; }
 .side .ico { width:22px; text-align:center; }
 .side .spacer { flex:1; }
+.side .side-close { display:none; }
 .main { min-width:0; }
 .topbar { display:flex; align-items:center; gap:12px; padding:12px 28px; border-bottom:1px solid var(--line); background:var(--surface); position:sticky; top:0; z-index:5; }
 .topbar .ws { font-weight:600; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -106,7 +107,9 @@ code { background:var(--soft); padding:1px 6px; border-radius:6px; font-size:.88
 
 @media (max-width:860px) {
   .shell { grid-template-columns:1fr; }
-  .side { position:fixed; inset:0 auto 0 0; width:260px; z-index:40; transform:translateX(-100%); transition:transform .2s; box-shadow:var(--shadow-lg); }
+  .side { position:fixed; inset:0 auto 0 0; width:min(280px, 84vw); height:100vh; height:100dvh; z-index:40; transform:translateX(-100%); transition:transform .2s ease; box-shadow:var(--shadow-lg); padding-bottom:max(16px, env(safe-area-inset-bottom)); overscroll-behavior:contain; }
+  .side-backdrop { position:fixed; inset:0; background:rgba(15,18,32,.45); z-index:39; }
+  .side .side-close { display:inline-block; margin-left:auto; font-size:1.3rem; line-height:1; padding:4px 12px; min-height:36px; }
   .side.open { transform:none; }
   .hamburger { display:inline-block; }
   .content { padding:18px 14px; } .topbar { padding:10px 14px; }
