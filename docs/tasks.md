@@ -70,7 +70,8 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
     - ✅ **R4 (built and live 2026-12-03): Webhooks** — records schema (v1 = purana 001_init, purane stores bina badlav chalte hain), koi SQL nahi; Postgres, MySQL, Sheets teeno pe same test pass.
     - ✅ **R5 (built and live 2026-12-03): Payments** — records schema (v1 = purana 001_init), gateway events Razorpay event id pe keyed; teeno engines pe test pass. SDK me `testEngines()` helper.
     - ✅ **R6 (built 2026-12-06, live 2026-12-07): AI** — records schema (v1 = purana 001_init), limits count/sum se, usage per day app me group; teeno engines pe test pass.
-    - R7 WhatsApp, R8 Inventory.
+    - ✅ **R7 (built 2026-12-07): WhatsApp** — records schema (v1 = purana 001_init, v2 = queued index), conversation per number named lock se, receipts sirf aage; teeno engines pe test pass.
+    - R8 Inventory.
   - **R9: test matrix** (`TEST_ENGINE=postgres|mysql|sheets`) + **copy tool** ek engine se doosre me (Sheet → DB, DB → DB).
   - Baad me: MSSQL, Mongo adapters isi API pe.
 
@@ -85,6 +86,8 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - ✅ **P34 (built 2026-12-04, not live, off until configured): Sign in / Sign up with Facebook** — login page par "Continue with Facebook". Server token ko Meta se check karta hai (debug_token: valid + hamare app ka, appsecret_proof ke saath /me). Naya person: business name maang ke account + workspace (email Facebook se confirmed, password nahi). Pehle se juda Facebook: seedha login. Jis email ka account pehle se hai use kabhi apne aap nahi jodte (account takeover se bachav): password se login karne ko kehte hain. Migration 019 `user_identities`. **Chalu karne ke liye:** WhatsApp App Review pass hone ke baad Facebook Login for Business me doosri Configuration (User access token, `public_profile` + `email`) → `META_LOGIN_CONFIG_ID`, aur `email` ke liye Advanced Access review. Abhi ke review me likha hai ki hum Facebook se sign-in nahi karate, isliye tab tak band.
 - ✅ **P35 (built 2026-12-06, live 2026-12-07): Sign in / Sign up with Google** — login page par Google ka "Sign in with Google" button (Google Identity Services). Server ID token ko Google ke tokeninfo se check karta hai: hamare client id ke liye, Google ka, expire nahi hua, email verified. Baaki Facebook jaisa (business name se signup, purane email ka takeover nahi). Migration 020. **Chalu karne ke liye:** Google Cloud me OAuth client (Web application; JavaScript origin `https://one.thecolloidal.com`) → `GOOGLE_CLIENT_ID` (wahi client Google Sheets ke liye bhi).
 - Baad me: Settings me "Connect Facebook" (password wale account ko Facebook se jodna).
+
+- ✅ **P36 (built 2026-12-07, not live): Notification center + live WhatsApp chats** — shell me 🔔 (aaj / pehle, unread count, mark read, desktop alerts opt-in); apps `core:notify` se bhejte hain; WhatsApp ka naya message = ek notification per chat (count ke saath), sirf jinhe wo chat dikhni chahiye; chats screen apne aap update (list 5 s, khuli chat 3 s), deep link `/c/<id>`. Migration 021.
 
 ## F. Hosted DB + guides
 - ✅ **P31 (done 2026-11-28, before P11; size limit reported, not enforced; price open): Hosted Postgres add-on** (paid app): auto provisioning, backups, export.

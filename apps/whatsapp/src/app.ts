@@ -1,17 +1,23 @@
 import { fileURLToPath } from 'node:url';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type Db, type KeyInput, type StoreResolver, type TenantContext } from '@crm/app-sdk';
+import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type KeyInput, type Records, type StoreManagerOptions, type StoreResolver, type TenantContext } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
+import { schema } from './schema.js';
 import { emptyState, runBot, type BotState } from './bot.js';
 import { MetaGraphSender, PermanentSendError, TransientSendError, type WhatsAppSender } from './meta.js';
 
-export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url));
 export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
 
-export function buildStores(resolver: StoreResolver, maxStores?: number): StoreManager {
-  return new StoreManager({ manifest, resolver, migrationsDir: MIGRATIONS_DIR, maxStores });
+/** The app's stores: tables (or Sheet tabs) come from the records schema, so any engine works (R7). */
+export function buildStores(resolver: StoreResolver, maxStores?: number, more: Partial<StoreManagerOptions> = {}): StoreManager {
+  return new StoreManager({ manifest, schema, resolver, migrationsDir: '/nonexistent', maxStores, ...more });
 }
+const RANK: Record<string, number> = { queued: 0, sent: 1, delivered: 2, read: 3 };
+const ms = (v: unknown) => (v ? new Date(v as Date).getTime() : null);
+/** The customer's latest consent (append-only rows; the latest counts). */
+const latestConsent = async (rec: Records, customerId: string) =>
+  (await rec.find('consents', { customer_id: customerId }, { orderBy: [['recorded_at', 'desc'], ['id', 'desc']], limit: 1 }))[0]?.status as string | undefined;
 
 const uuid = z.string().uuid();
 const MAX_ATTEMPTS = 5;
@@ -39,63 +45,91 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
   const { core, stores } = o;
   const sender = o.sender ?? new MetaGraphSender(o.graphVersion ?? process.env.META_GRAPH_VERSION ?? 'v21.0');
 
-  const queue = (db: Db, conversationId: string, body: string, force = false, sentBy: string | null = null) =>
-    db.execute(`INSERT INTO wa_messages (id, conversation_id, direction, type, body, status, force_send, sent_by, created_at) VALUES ($1, $2, 'out', 'text', $3, 'queued', $4, $5, $6)`,
-      [uuidv7(), conversationId, body, force, sentBy, tick()]);
+  const queue = (rec: Records, conversationId: string, body: string, force = false, sentBy: string | null = null) =>
+    rec.insert('messages', { id: uuidv7(), conversation_id: conversationId, direction: 'out', type: 'text', body, status: 'queued', provider_message_id: null, error: null,
+      attempts: 0, force_send: force, sent_by: sentBy, created_at: tick() });
+
+  /**
+   * The bell: a new message tells the team (one notification per chat, counted). Who sees it is the inbox rule: people
+   * with comms.read who see every customer, or the person the customer is assigned to. Never fails the message.
+   */
+  const tellTeam = async (tenantId: string, m: Inbound, convId: string, customer: { id: string; business_name?: string | null; assigned_user_id?: string | null } | undefined) => {
+    const who = customer?.business_name || `+${m.from}`;
+    const preview = m.type === 'text' && m.text ? m.text.replace(/\s+/g, ' ').slice(0, 140) : `(${m.type})`;
+    try { await core.notifications.notify(tenantId, {
+      kind: 'whatsapp.message', groupKey: `conv:${convId}`, link: `/app/x/whatsapp/c/${convId}`,
+      title: customer ? `WhatsApp: ${who}` : `WhatsApp: new number ${who}`, body: preview,
+      perm: 'comms.read', allPerm: 'customer.all', ...(customer?.assigned_user_id ? { userId: customer.assigned_user_id } : {})
+    }); } catch { /* the bell is a convenience: a failure here never affects the message */ }
+  };
 
   /** One inbound message: dedupe → known customer? → store → (consent | bot) → queue replies. One transaction per message. */
   const ingest = async (tenantId: string, m: Inbound, currency: () => Promise<string>): Promise<string> => {
+    let seenConv: { id: string; customer: Parameters<typeof tellTeam>[3] } | null = null;
+    const result = await ingestTx(tenantId, m, currency, (id, customer) => { seenConv = { id, customer }; });
+    const s = seenConv as { id: string; customer: Parameters<typeof tellTeam>[3] } | null;
+    if (s && result !== 'duplicate') await tellTeam(tenantId, m, s.id, s.customer);
+    return result;
+  };
+  const ingestTx = async (tenantId: string, m: Inbound, currency: () => Promise<string>, seen: (convId: string, customer: Parameters<typeof tellTeam>[3]) => void): Promise<string> => {
     const store = await stores.forTenant(tenantId);
-    return store.tx(async ({ db, publish }) => {
+    const phone = `+${m.from}`;
+    const customer = (await core.customers.list(tenantId, { whatsapp: phone, limit: 1 }))[0];   // asked before the transaction
+    return store.records(async ({ rec: db, publish }) => {
       // Meta re-delivers: the same message id is processed once (a parallel duplicate waits here, then sees it was done)
-      if (!(await db.execute('INSERT INTO wa_processed (message_id, received_at) VALUES ($1, $2) ON CONFLICT DO NOTHING', [m.id, new Date()]))) return 'duplicate';
-      const phone = `+${m.from}`;
-      const customer = (await core.customers.list(tenantId, { whatsapp: phone, limit: 1 }))[0];
+      if (!(await db.insertIfAbsent('processed', { message_id: m.id, received_at: new Date() }))) return 'duplicate';
+      // one conversation per business number and customer number, also when two messages arrive at once
+      await db.lock(`wa-conv:${m.waAccountId}:${phone}`);
       const now = tick();
-      const conv = (await db.query<{ id: string; state: BotState | string | null }>(
-        `INSERT INTO wa_conversations (id, wa_account_id, contact_address, customer_id, customer_name, window_expires_at, last_message_at, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-         ON CONFLICT (wa_account_id, contact_address) DO UPDATE SET window_expires_at = EXCLUDED.window_expires_at, last_message_at = EXCLUDED.last_message_at,
-           customer_id = COALESCE(EXCLUDED.customer_id, wa_conversations.customer_id), customer_name = COALESCE(EXCLUDED.customer_name, wa_conversations.customer_name)
-         RETURNING id, state`,
-        [uuidv7(), m.waAccountId, phone, customer?.id ?? null, customer?.business_name ?? null, new Date(now.getTime() + WINDOW_MS), now]))[0]!;
-      await db.execute(`INSERT INTO wa_messages (id, conversation_id, direction, type, body, provider_message_id, status, created_at) VALUES ($1, $2, 'in', $3, $4, $5, 'delivered', $6)`,
-        [uuidv7(), conv.id, m.type, m.text ?? null, m.id, now]);
+      const window = new Date(now.getTime() + WINDOW_MS);
+      let conv = (await db.find('conversations', { wa_account_id: m.waAccountId, contact_address: phone }, { limit: 1, forUpdate: true }))[0];
+      if (conv) {
+        await db.update('conversations', { id: conv.id as string }, { window_expires_at: window, last_message_at: now,
+          ...(customer ? { customer_id: customer.id, customer_name: customer.business_name ?? null } : {}) });
+      } else {
+        conv = { id: uuidv7(), wa_account_id: m.waAccountId, contact_address: phone, customer_id: customer?.id ?? null, customer_name: customer?.business_name ?? null,
+          state: {}, window_expires_at: window, last_message_at: now, created_at: now };
+        await db.insert('conversations', conv);
+      }
+      const convId = conv.id as string;
+      seen(convId, customer);
+      await db.insert('messages', { id: uuidv7(), conversation_id: convId, direction: 'in', type: m.type, body: m.text ?? null, provider_message_id: m.id, status: 'delivered',
+        error: null, attempts: 0, force_send: false, sent_by: null, created_at: now });
 
       // unknown sender: never create a customer or reveal anything; hand over to the team
       if (!customer) {
-        await queue(db, conv.id, 'Thanks for contacting us. This number is not registered yet, our team will get in touch with you shortly.', true);
-        await publish('whatsapp.unknown_contact', { phone, name: m.profileName ?? null, conversationId: conv.id });
+        await queue(db, convId, 'Thanks for contacting us. This number is not registered yet, our team will get in touch with you shortly.', true);
+        await publish('whatsapp.unknown_contact', { phone, name: m.profileName ?? null, conversationId: convId });
         return 'unknown_contact';
       }
 
       // consent: the customer wrote to us first (opt-in recorded once); STOP / START respected
       const text = (m.text ?? '').trim();
       const word = text.toLowerCase();
-      const last = (await db.query<{ status: string }>('SELECT status FROM wa_consents WHERE customer_id = $1 ORDER BY recorded_at DESC, id DESC LIMIT 1', [customer.id]))[0];
+      const last = await latestConsent(db, customer.id);
       const setConsent = (status: 'opted_in' | 'opted_out', source: string) =>
-        db.execute('INSERT INTO wa_consents (id, customer_id, status, source, recorded_at) VALUES ($1, $2, $3, $4, $5)', [uuidv7(), customer.id, status, source, tick()]);
+        db.insert('consents', { id: uuidv7(), customer_id: customer.id, status, source, recorded_at: tick() });
       if (['stop', 'unsubscribe', 'opt out', 'optout'].includes(word)) {
         await setConsent('opted_out', 'whatsapp_keyword');
-        await queue(db, conv.id, 'You have been unsubscribed and will not receive further messages. Reply START to subscribe again.', true);
+        await queue(db, convId, 'You have been unsubscribed and will not receive further messages. Reply START to subscribe again.', true);
         return 'opted_out';
       }
       if (word === 'start' || word === 'subscribe') {
         await setConsent('opted_in', 'whatsapp_keyword');
-        await queue(db, conv.id, 'Welcome back! Send "menu" to see what you can do.');
+        await queue(db, convId, 'Welcome back! Send "menu" to see what you can do.');
         return 'opted_in';
       }
       if (!last) await setConsent('opted_in', 'inbound_message');
-      if (last?.status === 'opted_out') return 'ignored_opted_out';   // opted out: stay silent until START
+      if (last === 'opted_out') return 'ignored_opted_out';   // opted out: stay silent until START
 
       if (m.type !== 'text' || !text) {
-        await queue(db, conv.id, 'I can only read text messages for now. Send "menu" to see what you can do.');
+        await queue(db, convId, 'I can only read text messages for now. Send "menu" to see what you can do.');
         return 'unsupported_type';
       }
-      const saved = typeof conv.state === 'string' ? JSON.parse(conv.state) as BotState : conv.state;
+      const saved = (typeof conv.state === 'string' ? JSON.parse(conv.state) : conv.state) as BotState | null;
       const out = await runBot({ core, tenantId, currency: await currency(), customer, state: saved?.cart ? saved : emptyState(), text, messageId: m.id });
-      for (const r of out.replies) await queue(db, conv.id, r);
-      await db.execute('UPDATE wa_conversations SET state = $2 WHERE id = $1', [conv.id, JSON.stringify(out.state)]);
+      for (const r of out.replies) await queue(db, convId, r);
+      await db.update('conversations', { id: convId }, { state: out.state as unknown as Record<string, unknown> });
       return out.orderId ? 'order_created' : 'handled';
     });
   };
@@ -103,13 +137,13 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
   /** Delivery receipts only move forward (queued < sent < delivered < read); failures are recorded. */
   const applyStatus = async (tenantId: string, s: z.infer<typeof inboundBody>['statuses'][number]) => {
     const store = await stores.forTenant(tenantId);
-    await store.tx(async ({ db }) => {
+    await store.records(async ({ rec }) => {
       if (s.status === 'failed') {
-        await db.execute(`UPDATE wa_messages SET status = 'failed', error = $2 WHERE provider_message_id = $1 AND direction = 'out' AND status IN ('queued','sent')`, [s.id, s.errorTitle ?? 'delivery_failed']);
+        await rec.update('messages', { provider_message_id: s.id, direction: 'out', status: { in: ['queued', 'sent'] } }, { status: 'failed', error: s.errorTitle ?? 'delivery_failed' });
         return;
       }
-      await db.execute(`UPDATE wa_messages SET status = $2 WHERE provider_message_id = $1 AND direction = 'out'
-          AND array_position(ARRAY['queued','sent','delivered','read'], status) < array_position(ARRAY['queued','sent','delivered','read'], $2::text)`, [s.id, s.status]);
+      const earlier = Object.keys(RANK).filter((k) => RANK[k]! < RANK[s.status]!);   // only forward: queued < sent < delivered < read
+      await rec.update('messages', { provider_message_id: s.id, direction: 'out', status: { in: earlier } }, { status: s.status });
     });
   };
 
@@ -122,31 +156,32 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
   const flush = async (tenantId: string, limit = 50): Promise<number> => {
     const accounts = new Map((await core.connections.list(tenantId, 'whatsapp')).map((c) => [String(c.config.waAccountId), { token: c.secrets.accessToken, phoneNumberId: String(c.config.phoneNumberId) }]));
     const store = await stores.forTenant(tenantId);
-    return store.tx(async ({ db }) => {
-      const rows = await db.query<{ id: string; body: string; attempts: number; force_send: boolean; contact_address: string; window_expires_at: Date | string | null; customer_id: string | null; wa_account_id: string }>(
-        `SELECT m.id, m.body, m.attempts, m.force_send, c.contact_address, c.window_expires_at, c.customer_id, c.wa_account_id
-           FROM wa_messages m JOIN wa_conversations c ON c.id = m.conversation_id
-          WHERE m.direction = 'out' AND m.status = 'queued' ORDER BY m.created_at LIMIT ${Math.min(200, Math.max(1, limit))} FOR UPDATE OF m SKIP LOCKED`);
+    return store.records(async ({ rec: db }) => {
+      const queued = await db.claim('messages', { direction: 'out', status: 'queued' }, { orderBy: [['created_at', 'asc']], limit: Math.min(200, Math.max(1, limit)) });
+      const convs = queued.length ? new Map((await db.find('conversations', { id: { in: [...new Set(queued.map((q) => q.conversation_id))] } })).map((c) => [c.id as string, c])) : new Map();
+      const rows = queued.flatMap((q) => {
+        const c = convs.get(q.conversation_id as string);
+        return c ? [{ id: q.id as string, body: q.body as string, attempts: q.attempts as number, force_send: q.force_send as boolean, contact_address: c.contact_address as string,
+          window_expires_at: c.window_expires_at as Date | null, customer_id: c.customer_id as string | null, wa_account_id: c.wa_account_id as string }] : [];
+      });
       let sent = 0;
       for (const m of rows) {
-        const fail = (reason: string) => db.execute(`UPDATE wa_messages SET status = 'failed', error = $2 WHERE id = $1`, [m.id, reason]);
+        const fail = (reason: string) => db.update('messages', { id: m.id }, { status: 'failed', error: reason });
         const acc = accounts.get(m.wa_account_id);
         if (!acc?.token) { await fail('connection_disconnected'); continue; }
         if (!m.window_expires_at || new Date(m.window_expires_at).getTime() < Date.now()) { await fail('outside_24h_window_template_required'); continue; }
         if (m.customer_id && !m.force_send) {
-          const consent = (await db.query<{ status: string }>('SELECT status FROM wa_consents WHERE customer_id = $1 ORDER BY recorded_at DESC, id DESC LIMIT 1', [m.customer_id]))[0];
-          if (consent?.status === 'opted_out') { await fail('customer_opted_out'); continue; }
+          if ((await latestConsent(db, m.customer_id)) === 'opted_out') { await fail('customer_opted_out'); continue; }
         }
         try {
           const r = await sender.sendText({ accessToken: acc.token, phoneNumberId: acc.phoneNumberId, to: m.contact_address.replace(/^\+/, ''), body: m.body });
-          await db.execute(`UPDATE wa_messages SET status = 'sent', provider_message_id = $2, error = NULL, attempts = attempts + 1 WHERE id = $1`, [m.id, r.messageId]);
+          await db.update('messages', { id: m.id }, { status: 'sent', provider_message_id: r.messageId, error: null, attempts: { inc: 1 } });
           sent++;
         } catch (e) {
           if (e instanceof TransientSendError && m.attempts + 1 < MAX_ATTEMPTS) {
-            await db.execute('UPDATE wa_messages SET attempts = attempts + 1, error = $2 WHERE id = $1', [m.id, e.message]);   // stays queued: retried later
+            await db.update('messages', { id: m.id }, { attempts: { inc: 1 }, error: e.message });   // stays queued: retried later
           } else {
-            await db.execute(`UPDATE wa_messages SET status = 'failed', attempts = attempts + 1, error = $2 WHERE id = $1`,
-              [m.id, e instanceof PermanentSendError || e instanceof TransientSendError ? e.message : 'send_error']);
+            await db.update('messages', { id: m.id }, { status: 'failed', attempts: { inc: 1 }, error: e instanceof PermanentSendError || e instanceof TransientSendError ? e.message : 'send_error' });
           }
         }
       }
@@ -168,9 +203,9 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
   const conversationFor = async (req: FastifyRequest) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
     const store = await req.store();
-    const conv = (await store.tx(({ db }) => db.query<{ id: string; customer_id: string | null; window_expires_at: Date | string | null }>(
-      'SELECT id, customer_id, window_expires_at FROM wa_conversations WHERE id = $1', [id])))[0];
-    if (!conv) throw notFound('Conversation');
+    const c = await store.records(({ rec }) => rec.get('conversations', id));
+    if (!c) throw notFound('Conversation');
+    const conv = { id: c.id as string, customer_id: c.customer_id as string | null, window_expires_at: c.window_expires_at as Date | null };
     const vis = await visibleCustomers(req.ctx);
     if (vis && (!conv.customer_id || !vis.has(conv.customer_id))) throw notFound('Conversation');
     return { store, conv, open: !!conv.window_expires_at && new Date(conv.window_expires_at).getTime() > Date.now() };
@@ -205,16 +240,17 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         requirePerm(req.ctx, 'comms.read');
         const q = z.object({ limit: z.coerce.number().int().min(1).max(100).default(25), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
         const vis = await visibleCustomers(req.ctx);
-        const rows = await (await req.store()).tx(({ db }) => db.query<{ customer_id: string | null; window_expires_at: Date | string | null }>(
-          `SELECT id, contact_address, customer_id, customer_name AS business_name, last_message_at, window_expires_at FROM wa_conversations
-            ORDER BY last_message_at DESC NULLS LAST LIMIT ${vis ? 500 : q.limit} OFFSET ${vis ? 0 : q.offset}`));
+        const rows = (await (await req.store()).records(({ rec }) => rec.find('conversations', {}, { orderBy: [['last_message_at', 'desc']], limit: vis ? 500 : q.limit, offset: vis ? 0 : q.offset })))
+          .map((r) => ({ id: r.id, contact_address: r.contact_address, customer_id: r.customer_id as string | null, business_name: r.customer_name ?? null, last_message_at: r.last_message_at ?? null, window_expires_at: r.window_expires_at as Date | null }));
         const mine = vis ? rows.filter((r) => r.customer_id && vis.has(r.customer_id)).slice(q.offset, q.offset + q.limit) : rows;
         return { data: mine.map(({ window_expires_at, ...r }) => ({ ...r, window_open: !!window_expires_at && new Date(window_expires_at).getTime() > Date.now() })) };
       });
       app.get('/conversations/:id/messages', async (req) => {
         requirePerm(req.ctx, 'comms.read');
         const { store, conv } = await conversationFor(req);
-        return { data: await store.tx(({ db }) => db.query('SELECT id, direction, type, body, status, error, created_at FROM wa_messages WHERE conversation_id = $1 ORDER BY created_at, id LIMIT 200', [conv.id])) };
+        const cols = ['id', 'direction', 'type', 'body', 'status', 'error', 'created_at'] as const;
+        return { data: (await store.records(({ rec }) => rec.find('messages', { conversation_id: conv.id }, { orderBy: [['created_at', 'asc'], ['id', 'asc']], limit: 200 })))
+          .map((m) => Object.fromEntries(cols.map((k) => [k, m[k] ?? null]))) };
       });
       app.post('/conversations/:id/messages', async (req, reply) => {
         requirePerm(req.ctx, 'comms.send');
@@ -222,11 +258,11 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const { store, conv, open } = await conversationFor(req);
         if (!open) throw new HttpError(422, 'outside_24h_window', 'The 24-hour window is closed; an approved template is required (not available yet)');
         const id = uuidv7();
-        await store.tx(({ db }) => db.execute(`INSERT INTO wa_messages (id, conversation_id, direction, type, body, status, sent_by, created_at) VALUES ($1, $2, 'out', 'text', $3, 'queued', $4, $5)`,
-          [id, conv.id, text, req.ctx.userId ?? null, tick()]));
+        await store.records(({ rec }) => rec.insert('messages', { id, conversation_id: conv.id, direction: 'out', type: 'text', body: text, status: 'queued', provider_message_id: null,
+          error: null, attempts: 0, force_send: false, sent_by: req.ctx.userId ?? null, created_at: tick() }));
         await flush(req.ctx.tenantId).catch((e) => req.log.error({ err: e }, 'whatsapp send failed'));
-        const row = (await store.tx(({ db }) => db.query<{ status: string; error: string | null }>('SELECT status, error FROM wa_messages WHERE id = $1', [id])))[0]!;
-        return reply.code(202).send({ id, ...row });
+        const row = (await store.records(({ rec }) => rec.get('messages', id)))!;
+        return reply.code(202).send({ id, status: row.status, error: row.error ?? null });
       });
       app.get('/status', async (req) => {
         requirePerm(req.ctx, 'comms.read');

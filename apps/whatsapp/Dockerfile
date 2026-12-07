@@ -8,7 +8,6 @@ FROM crm-app-base
 WORKDIR /app/apps/whatsapp
 COPY --chown=node apps/whatsapp/package.json ./package.json
 COPY --chown=node --from=build /app/apps/whatsapp/dist ./dist
-COPY --chown=node apps/whatsapp/migrations ./migrations
 COPY --chown=node apps/whatsapp/ui ./ui
 USER node
 ENV PORT=8080

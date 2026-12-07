@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { api, can, clearSession, getSession } from '../../lib/api';
 import { ToastProvider, WorkspaceProvider, useWorkspace } from '../ui';
 import '../crm.css';
+import { Bell } from './bell';
 
 type Item = { href: string; label: string; icon: string; perm?: string; app?: string };
 const SELL: Item[] = [
@@ -45,6 +46,7 @@ function Shell({ children }: { children: ReactNode }) {
         <div className="topbar">
           <button className="ghost small hamburger" onClick={() => setOpen(!open)} aria-label="Menu">☰</button>
           <div className="ws">{ws?.name ?? ''}</div>
+          <Bell />
         </div>
         <main className="content">
           {ws?.dataUnavailable && <div className="notice bad"><b>We cannot reach your database right now.</b> Check that it is running and that our server is allowed to connect. Your data is safe; try again in a moment.</div>}

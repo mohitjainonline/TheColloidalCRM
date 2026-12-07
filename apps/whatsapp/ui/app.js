@@ -23,20 +23,38 @@ document.head.append(h('style', {}, `h2{margin:0 0 4px}.sub{color:#5b6475;margin
 .bubble.out{align-self:flex-end;background:#dcf5e3}.err{color:#b11;font-size:.8rem}.notice{background:#fff3d6;border-radius:10px;padding:10px 14px;margin-top:10px}.empty{text-align:center;padding:36px 16px}
 .row{display:flex;gap:8px;margin-top:10px}@media(max-width:700px){.chat{grid-template-columns:1fr}}`));
 
-let convs = null; let cur = null; let msgs = []; let status = null;
+let convs = null; let cur = null; let msgs = []; let status = null; let drawn = false;
+const seen = new Map();                 // conversation id -> last_message_at when the person last looked (green dot for newer)
 const listEl = h('div', { class: 'card' }); const paneEl = h('div', { class: 'card', style: 'display:flex;flex-direction:column' });
+const bubbles = h('div', { class: 'bubbles' });
+const idOf = (p) => (/^\/c\/([0-9a-f-]{36})$/i.exec(p || '') || [])[1] || null;
 
 async function loadList() {
   const r = await crm.api('/conversations?limit=100');
-  if (r.status !== 200) { crm.toast(r.data?.error?.message || 'Could not load chats', true); convs = convs || []; return; }
+  if (r.status !== 200) { if (!convs) crm.toast(r.data?.error?.message || 'Could not load chats', true); convs = convs || []; return; }
   convs = r.data.data;
   if (cur) cur = convs.find((c) => c.id === cur.id) || cur;
 }
-async function loadMsgs() { if (!cur) return; const r = await crm.api(`/conversations/${cur.id}/messages`); if (r.status === 200) msgs = r.data.data; }
+async function loadMsgs() { if (!cur) return false; const r = await crm.api(`/conversations/${cur.id}/messages`); if (r.status !== 200) return false;
+  const sig = (l) => l.map((m) => `${m.id}:${m.status}:${m.error || ''}`).join('|');
+  const changed = sig(r.data.data) !== sig(msgs); msgs = r.data.data; return changed; }
+const isNew = (c) => c.last_message_at && (!cur || cur.id !== c.id) && (!seen.has(c.id) || new Date(c.last_message_at) > new Date(seen.get(c.id)));
 
+async function open(c) {
+  cur = c; seen.set(c.id, c.last_message_at); msgs = []; crm.navigate(`/c/${c.id}`);
+  drawPane(); drawList(); await loadMsgs(); drawBubbles(true);
+}
 function drawList() {
-  listEl.replaceChildren(...convs.map((c) => h('div', { class: `conv ${cur && cur.id === c.id ? 'on' : ''}`, onclick: async () => { cur = c; msgs = []; drawPane(); await loadMsgs(); drawPane(); drawList(); } },
-    h('b', {}, c.business_name || c.contact_address), h('div', { class: 'muted', style: 'font-size:.85rem' }, c.business_name ? c.contact_address : 'Not a customer yet'))));
+  listEl.replaceChildren(...convs.map((c) => h('div', { class: `conv ${cur && cur.id === c.id ? 'on' : ''}`, onclick: () => open(c) },
+    h('b', {}, isNew(c) ? '🟢 ' : '', c.business_name || c.contact_address), h('div', { class: 'muted', style: 'font-size:.85rem' }, c.business_name ? c.contact_address : 'Not a customer yet'))));
+}
+/** Only the bubbles are redrawn on updates, so a half-typed reply and the scroll position stay as they are. */
+function drawBubbles(toBottom) {
+  const atBottom = bubbles.scrollHeight - bubbles.scrollTop - bubbles.clientHeight < 40;
+  bubbles.replaceChildren(...msgs.map((m) => h('div', { class: `bubble ${m.direction}` }, m.body || '',
+    h('div', { class: 'muted', style: 'font-size:.75rem' }, time(m.created_at), m.direction === 'out' ? ` · ${m.status}` : ''),
+    m.error ? h('div', { class: 'err' }, WHY[m.error] || 'Could not be sent') : null)));
+  if (toBottom || atBottom) bubbles.scrollTop = bubbles.scrollHeight;
 }
 function drawPane() {
   if (!cur) { paneEl.replaceChildren(h('p', { class: 'muted' }, 'Choose a chat on the left.')); return; }
@@ -47,21 +65,20 @@ function drawPane() {
     const r = await crm.api(`/conversations/${cur.id}/messages`, { method: 'POST', body: { text } });
     btn.disabled = false;
     if (r.status !== 202) { crm.toast(r.data?.error?.message || 'Could not send', true); return; }
-    input.value = ''; await loadMsgs(); drawPane();
+    input.value = ''; await loadMsgs(); drawBubbles(true);
   } }, input, btn);
-  const bubbles = h('div', { class: 'bubbles' }, msgs.map((m) => h('div', { class: `bubble ${m.direction}` }, m.body || '',
-    h('div', { class: 'muted', style: 'font-size:.75rem' }, time(m.created_at), m.direction === 'out' ? ` · ${m.status}` : ''),
-    m.error ? h('div', { class: 'err' }, WHY[m.error] || 'Could not be sent') : null)));
+  bubbles.replaceChildren();
   paneEl.replaceChildren(h('b', { style: 'margin-bottom:8px' }, cur.business_name || cur.contact_address), bubbles,
     !can('comms.send') ? null : cur.window_open ? form : h('div', { class: 'notice' }, 'The customer has not written in the last 24 hours, so WhatsApp does not allow a free-form reply yet.'));
-  bubbles.scrollTop = bubbles.scrollHeight;
+  drawBubbles(true);
 }
 
-async function render() {
+async function render(path) {
   if (!can('comms.read')) { root.replaceChildren(h('p', {}, 'You do not have access to chats.')); return; }
   const st = await crm.api('/status'); status = st.status === 200 ? st.data : null;
   await loadList();
-  const head = [h('h2', {}, 'WhatsApp chats'), h('p', { class: 'sub' }, 'Customers who message your business number.')];
+  const head = [h('h2', {}, 'WhatsApp chats'), h('p', { class: 'sub' }, 'Customers who message your business number. New messages show up here by themselves.')];
+  drawn = false;
   if (status && !status.connected) {
     root.replaceChildren(...head, h('div', { class: 'card empty' }, h('div', { style: 'font-size:2rem' }, '💬'), h('h3', {}, 'Connect your WhatsApp number'),
       h('p', { class: 'muted' }, 'Open the App Store, find WhatsApp Business and press “Finish setup”. Chats appear here once your number is connected.')));
@@ -69,13 +86,31 @@ async function render() {
   }
   if (!convs.length) {
     root.replaceChildren(...head, h('div', { class: 'card empty' }, h('div', { style: 'font-size:2rem' }, '💬'), h('h3', {}, 'No chats yet'),
-      h('p', { class: 'muted' }, 'When a customer messages your WhatsApp Business number, the conversation shows up here and you can reply.')));
+      h('p', { class: 'muted' }, 'When a customer messages your WhatsApp Business number, the conversation shows up here (no need to refresh) and you can reply.')));
     return;
   }
+  // a link to one chat (from the bell): open it; otherwise keep what was open
+  const want = idOf(path ?? ctx.path);
+  for (const c of convs) if (!seen.has(c.id)) seen.set(c.id, c.last_message_at);
+  const target = want ? convs.find((c) => c.id === want) : null;
+  if (target) { cur = target; seen.set(target.id, target.last_message_at); msgs = []; await loadMsgs(); }
   drawList(); drawPane();
   root.replaceChildren(...head, h('div', { class: 'chat' }, listEl, paneEl));
+  drawn = true;
 }
-setInterval(async () => { if (!convs || !convs.length) return; await loadList(); drawList(); }, 15000);
-setInterval(async () => { if (!cur) return; await loadMsgs(); drawPane(); }, 8000);
-crm.onPath(() => render());
+
+// live updates while the page is visible: the list every 5 s (a first chat appears by itself), the open chat every 3 s
+const visible = () => document.visibilityState !== 'hidden';
+setInterval(async () => {
+  if (!visible() || !can('comms.read')) return;
+  const before = convs ? convs.length : 0;
+  await loadList();
+  if (!drawn) { if (convs.length && (before === 0 || !drawn)) render(); return; }
+  drawList();
+}, 5000);
+setInterval(async () => {
+  if (!visible() || !cur || !drawn) return;
+  if (await loadMsgs()) { seen.set(cur.id, cur.last_message_at); drawBubbles(false); }
+}, 3000);
+crm.onPath((p) => { if (drawn && cur && idOf(p) === cur.id) return; render(p); });   // our own navigate() comes back here: nothing to do
 render();

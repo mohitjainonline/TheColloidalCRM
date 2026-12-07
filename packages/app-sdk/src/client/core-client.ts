@@ -134,6 +134,16 @@ export class CoreClient {
     open: (tenantId: string, ref: string, sealed: string) => this.request<{ value: string }>('/internal/core/vault/open', tenantId, 'POST', { ref, sealed }).then((r) => r.value)
   };
 
+  /**
+   * Tell the workspace's people about something new (permission core:notify): it shows in the bell. `perm` = who may see
+   * it; with `allPerm`, only people who have it or `userId`. Same `groupKey` within a day = one notification with a count.
+   * `link` is a place in the shell (/app/...). Never put secrets or more than a short preview in it.
+   */
+  readonly notifications = {
+    notify: (tenantId: string, n: { kind: string; title: string; body?: string; link?: string; perm: string; allPerm?: string; userId?: string; groupKey?: string }) =>
+      this.request<{ id: string }>('/internal/core/notifications', tenantId, 'POST', n)
+  };
+
   /** Calls another app's internal API, e.g. call('inventory', '/reserve', { tenantId, method: 'POST', body }). */
   call<T = unknown>(targetApp: string, path: string, c: CallOptions): Promise<T> {
     if (!/^[a-z][a-z0-9-]{1,30}$/.test(targetApp)) throw new Error(`bad app slug "${targetApp}"`);

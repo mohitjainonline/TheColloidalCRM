@@ -16,6 +16,7 @@ import { appCaller } from './auth.js';
 import { coreCustomerRoutes } from './core-customers.js';
 import { coreProductRoutes } from './core-products.js';
 import { coreWorkspaceRoutes } from './core-workspace.js';
+import { notificationRoutes } from '../notifications/routes.js';
 import { coreConnectionRoutes } from './core-connections.js';
 import { coreVaultRoutes } from './core-vault.js';
 
@@ -53,6 +54,8 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
   await coreConnectionRoutes(app, { adminPool: d.adminPool, vault: d.vault, caller: callerFor });
   // P19: sealed secrets for apps (MASTER_KEY stays in core)
   await coreVaultRoutes(app, { vault: d.vault, caller: callerFor });
+  // notification center: apps tell people (core:notify); people read them in the bell (/v1/notifications)
+  await notificationRoutes(app, { pool: d.control, adminPool: d.adminPool, caller: callerFor });
 
   // P7: where THIS workspace keeps the calling app's data
   app.get('/internal/datastores/:app', async (req) => {

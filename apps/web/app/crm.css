@@ -113,3 +113,17 @@ code { background:var(--soft); padding:1px 6px; border-radius:6px; font-size:.88
   .chat { grid-template-columns:1fr; }
   .auth { grid-template-columns:1fr; } .auth .hero { display:none; }
 }
+/* notification center (bell) */
+.bell { position:relative; }
+.bell > button { position:relative; font-size:1.1rem; padding:6px 10px; min-height:36px; }
+.bell-count { position:absolute; top:-6px; right:-6px; background:var(--bad); color:#fff; border-radius:99px; font-size:.7rem; font-weight:700; padding:1px 6px; min-width:18px; }
+.bell-panel { position:absolute; right:0; top:calc(100% + 8px); width:min(380px, 92vw); max-height:70vh; overflow:auto; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 12px 32px rgba(0,0,0,.18); z-index:20; }
+.bell-head { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line); }
+.bell-group { font-size:.75rem; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); padding:10px 14px 4px; }
+.bell-item { display:block; width:100%; text-align:left; background:none; border:0; border-bottom:1px solid var(--line); padding:10px 14px; cursor:pointer; color:var(--fg); }
+.bell-item:hover { background:var(--soft); }
+.bell-item.unread { background:var(--accent-soft); }
+.bell-top { display:flex; justify-content:space-between; gap:8px; }
+.bell-body { font-size:.85rem; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bell-foot { padding:10px 14px; font-size:.85rem; }
+button.linkish { background:none; border:0; color:var(--accent); cursor:pointer; padding:0; font:inherit; }

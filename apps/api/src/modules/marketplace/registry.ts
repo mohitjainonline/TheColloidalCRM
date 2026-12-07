@@ -56,8 +56,8 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     description: 'Connect your own Razorpay account. Send a payment link for any invoice; payments are recorded automatically once Razorpay confirms them.',
     adds: ['Payment link on invoices', 'Automatic payment recording'] },
   // its own container (apps/whatsapp, P17); core keeps Meta's one webhook address and the number registry
-  { slug: 'whatsapp', runtime: 'container',
-    permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'inventory:create_order', 'inventory:read'],
+  { slug: 'whatsapp', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+    permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read'],
     provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }], emits: ['whatsapp.unknown_contact'],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }] },
     name: 'WhatsApp Business', icon: '💬', tagline: 'Take orders and chat on WhatsApp.', setup: 'connect', connectKind: 'whatsapp', dependsOn: ['inventory'], priceMonthlyInr: 499, trialDays: 14,
