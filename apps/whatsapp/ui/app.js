@@ -16,9 +16,12 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 const time = (v) => new Date(v).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 /** Why a message was not sent, in plain words. Meta's own reason (a short title, never a secret) is shown when we have no better text. */
-const why = (e) => WHY[e] || (/auth|token|expired|session/i.test(e) ? 'Not sent: WhatsApp did not accept the access token (it may have expired). Reconnect the number: App Store → WhatsApp Business → setup.'
-  : /recipient|not a valid whatsapp|phone number/i.test(e) ? 'Not sent: this number cannot receive WhatsApp messages.' : `Could not be sent (${String(e).slice(0, 80)})`);
-const WHY = { outside_24h_window_template_required: 'Not sent: more than 24 hours since the customer wrote (WhatsApp rules).', customer_opted_out: 'Not sent: the customer asked to stop messages.', connection_disconnected: 'Not sent: WhatsApp is disconnected.' };
+const why = (e) => WHY[e] || (/auth|token|expired|session/i.test(e) ? WHY.access_token_invalid : `Could not be sent (${String(e).replace(/EAA[A-Za-z0-9]+/g, '…').slice(0, 60)})`);
+const WHY = { access_token_invalid: 'Not sent: WhatsApp did not accept the access token (it may have expired). Reconnect the number: App Store → WhatsApp Business → setup.',
+  permission_missing: 'Not sent: the access token does not have WhatsApp permissions.', recipient_not_allowed: 'Not sent: a Meta test number can only message the numbers added in Meta (Step 1 → Recipient).',
+  recipient_unreachable: 'Not sent: this number cannot receive WhatsApp messages.', too_many_to_this_number: 'Not sent: too many messages to this number in a short time. Try again later.',
+  number_restricted: 'Not sent: Meta has restricted your WhatsApp number.', number_not_registered: 'Not sent: your WhatsApp number is not registered with Meta yet.',
+ outside_24h_window_template_required: 'Not sent: more than 24 hours since the customer wrote (WhatsApp rules).', customer_opted_out: 'Not sent: the customer asked to stop messages.', connection_disconnected: 'Not sent: WhatsApp is disconnected.' };
 
 document.head.append(h('style', {}, `h2{margin:0 0 4px}.sub{color:#5b6475;margin:0 0 16px}.muted{color:#5b6475}.card{background:#fff;border:1px solid #e6e9f0;border-radius:12px;padding:12px}
 .chat{display:grid;grid-template-columns:minmax(200px,280px) 1fr;gap:12px;min-height:70vh}.conv{padding:9px 10px;border-radius:9px;cursor:pointer}.conv:hover{background:#f5f7fb}.conv.on{background:#e5eeff}
