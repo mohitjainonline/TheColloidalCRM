@@ -650,6 +650,8 @@ www.thecolloidal.com {
 }
 ```
 
+**Incident, 2026-12-07 18:31 UTC: the disk filled up and Postgres stopped.** Every image build left the previous image untagged; after many builds they took 28 GB of the 38 GB disk. Postgres could not write its checkpoint ("No space left on device") and restarted in a loop; the API and worker restarted with it, the site was down for some minutes. Fix: `docker image prune -f` (untagged images only) freed 6.8 GB; Postgres recovered by itself to its last committed write (no data lost: 19 workspaces, 19 people, 10 customers, migrations up to 021 as before); the apps' circuit breakers closed again on their own within minutes. Prevention: `scripts/build-apps.sh` and the nightly `deploy/backup.sh` now remove untagged images, and the backup warns at 80 % disk. Rollback images (`*:before-*`) are kept until removed on purpose.
+
 ## 10. RAM plan
 
 Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 MB, worker 26 MB, web 39 MB, postgres 70 MB, caddy 14 MB; 2.1 GB available. Swap was 0; a 2 GB `/swapfile` was added the same day (`/etc/fstab`, `vm.swappiness=10` in `/etc/sysctl.d/99-crm-swap.conf`).

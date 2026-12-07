@@ -43,4 +43,8 @@ if [ -n "${BACKUP_REMOTE:-}" ] && command -v rclone >/dev/null; then
   rclone copy "$OUT" "$BACKUP_REMOTE/db/$TS"
 fi
 find "$DATA_DIR/backups/db" -mindepth 1 -maxdepth 1 -type d -mtime +"$KEEP_DAYS" -exec rm -rf {} +
+# disk guard (2026-12-07 the disk filled up with old images and Postgres stopped): remove untagged images, warn early
+docker image prune -f >/dev/null 2>&1 || true
+USED=$(df --output=pcent / | tail -1 | tr -dc 0-9)
+if [ "${USED:-0}" -ge 80 ]; then echo "WARNING: disk ${USED}% used: remove old rollback images (docker image ls | grep before-)" >&2; fi
 echo "backup ok: $OUT ($(du -sh "$OUT" | cut -f1), hosted databases: $(echo $HOSTED | wc -w))"

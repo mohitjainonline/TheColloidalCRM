@@ -15,3 +15,6 @@ for s in "${slugs[@]}"; do
   docker build -q -f "apps/$s/Dockerfile" -t "crm-app-$s" . >/dev/null
   echo "built crm-app-$s (image $(docker image ls "crm-app-$s" --format '{{.Size}}'), of which the app itself is small: the rest is crm-app-base)"
 done
+# every build leaves the previous image untagged ("dangling"); on 2026-12-07 these filled the disk and stopped Postgres.
+# Remove them (never an image a container uses, never a tagged rollback image).
+docker image prune -f >/dev/null && echo "disk after build: $(df -h / | awk 'NR==2{print $4" free ("$5" used)"}')"
