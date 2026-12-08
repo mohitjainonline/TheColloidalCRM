@@ -1,14 +1,18 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, usePathname, useRouter } from 'next/navigation';
 import { apiRaw, perms } from '../../../../../lib/api';
 import { FRAME_ACTIONS, FRAME_METHODS, FRAME_PROTOCOL, buildSrcdoc, safeAppPath } from '../../../../../lib/appFrame';
 import { Empty, NeedsApp, openProtected, useToast, useWorkspace } from '../../../../ui';
 
 /** /app/x/<slug>/<path...>: an app's own UI (container apps), in a sandboxed frame with the crm bridge (lib/appFrame.ts). */
 export default function AppPage() {
-  const { slug, path } = useParams<{ slug: string; path?: string[] }>();
-  return <NeedsApp slug={slug}><AppFrame slug={slug} path={`/${(path ?? []).map(encodeURIComponent).join('/')}`} /></NeedsApp>;
+  const { slug } = useParams<{ slug: string }>();
+  // the app's path comes from the address bar (in-app navigation uses history.pushState, which Next keeps in usePathname)
+  const pathname = usePathname();
+  const prefix = `/app/x/${slug}`;
+  const path = pathname.startsWith(prefix) ? pathname.slice(prefix.length) || '/' : '/';
+  return <NeedsApp slug={slug}><AppFrame slug={slug} path={path} /></NeedsApp>;
 }
 
 function AppFrame({ slug, path }: { slug: string; path: string }) {
@@ -55,7 +59,8 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
         reply({ type: 'api:result', id: m.id, status: r.status, data: r.data });
       } else if (m.type === 'navigate') {
         const p = safeAppPath(m.path);
-        if (p) { pathRef.current = p; router.push(`/app/x/${slug}${p === '/' ? '' : p}`); }
+        // only the address bar follows (Next keeps it in sync); router.push would remount the page and reload the whole app
+        if (p) { pathRef.current = p; window.history.pushState(null, '', `/app/x/${slug}${p === '/' ? '' : p}`); }
       } else if (m.type === 'action') {
         // a named action of another app, allowed for this app only (lib/appFrame.ts FRAME_ACTIONS), with the person's own login
         const a = typeof m.name === 'string' && Object.hasOwn(FRAME_ACTIONS, m.name) ? FRAME_ACTIONS[m.name]! : undefined;
