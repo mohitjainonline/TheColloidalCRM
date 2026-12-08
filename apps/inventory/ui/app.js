@@ -36,7 +36,7 @@ const INVOICE_STATUS = { issued: ['Unpaid', 'warn'], partially_paid: ['Part paid
 const badge = (map, v) => { const [label, tone] = map[v] || [v, '']; return h('span', { class: `badge ${tone}` }, label); };
 const NEXT = { confirmed: ['processing', 'Start packing'], processing: ['dispatched', 'Mark as sent'], dispatched: ['delivered', 'Mark as delivered'], delivered: ['completed', 'Complete'] };
 const MOVES = { opening: 'Opening stock', adjustment: 'Manual change', reserve: 'Reserved for an order', release: 'Order cancelled', consume: 'Sent to customer' };
-const METHODS = [['cash', 'Cash'], ['bank_transfer', 'Bank transfer / UPI'], ['cheque', 'Cheque']];
+const METHODS = [['upi', 'UPI'], ['cash', 'Cash'], ['bank_transfer', 'Bank transfer'], ['cheque', 'Cheque']];
 
 document.head.append(h('style', {}, `
 h2{margin:0 0 4px}.sub{color:var(--muted);margin:0 0 16px}.muted{color:var(--muted)}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}

@@ -22,7 +22,7 @@ const orderIn = z.object({ customerId: uuid, lines: z.array(lineIn).min(1).max(2
 const money = z.union([z.string().regex(/^\d+(\.\d{1,2})?$/), z.number().positive()]);
 const paymentIn = z.object({
   customerId: uuid, invoiceId: uuid.nullable().optional(), amount: money,
-  method: z.enum(['manual', 'bank_transfer', 'cash', 'cheque']).default('manual'), reference: z.string().max(100).optional(), paidAt: z.string().datetime().optional()
+  method: z.enum(['manual', 'upi', 'bank_transfer', 'cash', 'cheque']).default('manual'), reference: z.string().max(100).optional(), paidAt: z.string().datetime().optional()
 }).strict();
 
 /** The app's stores: tables (or Sheet tabs) come from the records schema, so any engine works (R8). */

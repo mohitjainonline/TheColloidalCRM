@@ -6,7 +6,7 @@ export interface RecordPaymentInput {
   customerId: string;
   invoiceId?: string | null;
   amount: bigint;                    // paise
-  method: 'gateway' | 'manual' | 'bank_transfer' | 'cash' | 'cheque';
+  method: 'gateway' | 'manual' | 'upi' | 'bank_transfer' | 'cash' | 'cheque';
   currency: string;
   provider?: string | null;          // e.g. the Razorpay connection id; with providerRef a gateway payment is recorded once
   providerRef?: string | null;

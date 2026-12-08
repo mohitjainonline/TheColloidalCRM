@@ -74,7 +74,7 @@ for (const eng of engines) {
     assert.deepEqual([(await as('POST', `/orders/${o1.json().id}/invoice`, {})).statusCode], [409]);
 
     // payments: a partial cash payment, then the rest by the gateway (once, even if Razorpay repeats it)
-    const p1 = await as('POST', '/payments', { customerId: CUST, invoiceId: I.id, amount: '1000.00', method: 'cash' });
+    const p1 = await as('POST', '/payments', { customerId: CUST, invoiceId: I.id, amount: '1000.00', method: 'upi' });   // UPI: the most common way to pay in India
     assert.equal(p1.statusCode, 201, p1.body);
     assert.equal((await as('GET', `/invoices/${I.id}`)).json().status, 'partially_paid');
     const g = { customerId: CUST, invoiceId: I.id, amount: '1625.00', currency: 'INR', provider: 'conn:x', providerRef: 'pay_123' };

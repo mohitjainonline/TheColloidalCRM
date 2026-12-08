@@ -71,7 +71,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
     - ✅ **R5 (built and live 2026-12-03): Payments** — records schema (v1 = purana 001_init), gateway events Razorpay event id pe keyed; teeno engines pe test pass. SDK me `testEngines()` helper.
     - ✅ **R6 (built 2026-12-06, live 2026-12-07): AI** — records schema (v1 = purana 001_init), limits count/sum se, usage per day app me group; teeno engines pe test pass.
     - ✅ **R7 (built 2026-12-07): WhatsApp** — records schema (v1 = purana 001_init, v2 = queued index), conversation per number named lock se, receipts sirf aage; teeno engines pe test pass.
-    - ✅ **R8 (built 2026-12-08): Inventory** — records schema (v1 = purana 001_init); SDK me `date` type; stock / invoice / numbers ke niyam app me lock ke saath; teeno engines pe poora business flow test pass. Ab har app har database pe.
+    - ✅ **R8 (built and live 2026-12-08): Inventory** — records schema (v1 = purana 001_init); SDK me `date` type; stock / invoice / numbers ke niyam app me lock ke saath; teeno engines pe poora business flow test pass. Ab har app har database pe.
   - **R9: test matrix** (`TEST_ENGINE=postgres|mysql|sheets`) + **copy tool** ek engine se doosre me (Sheet → DB, DB → DB).
   - Baad me: MSSQL, Mongo adapters isi API pe.
 
