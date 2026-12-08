@@ -16,6 +16,6 @@ function loadGoogle(): Promise<any> {
 export function renderGoogleButton(el: HTMLElement, clientId: string, onCredential: (credential: string) => void): Promise<void> {
   return loadGoogle().then((g) => {
     g.accounts.id.initialize({ client_id: clientId, callback: (r: { credential?: string }) => { if (r?.credential) onCredential(r.credential); }, ux_mode: 'popup' });
-    g.accounts.id.renderButton(el, { type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', width: Math.min(el.clientWidth || 320, 400) });
+    g.accounts.id.renderButton(el, { type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', width: Math.min(el.clientWidth || 320, 400), locale: navigator.language || 'en' });   // the person's language, not the one Google guesses from the network
   });
 }
