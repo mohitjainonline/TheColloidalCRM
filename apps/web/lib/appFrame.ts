@@ -37,6 +37,11 @@ const BOOTSTRAP = `(() => {
     onPath: (f) => { pathListeners.push(f); },
     toast: (text, bad) => post({ type: 'toast', text: String(text).slice(0, 300), bad: !!bad })
   });
+  // phones: tables become cards; each cell gets its column name (data-label) from the table's header
+  const label = () => { for (const t of document.querySelectorAll('table')) { const hs = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim()); if (!hs.length) continue;
+    t.setAttribute('data-rt', ''); for (const tr of t.querySelectorAll('tbody tr')) [...tr.children].forEach((td, i) => { if (!td.hasAttribute('data-label')) td.setAttribute('data-label', hs[i] || ''); }); } };
+  let queued = false; new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; label(); }); })
+    .observe(document.documentElement, { childList: true, subtree: true });
   post({ type: 'hello' });
 })();`;
 
@@ -47,9 +52,20 @@ export function buildSrcdoc(bundle: string, title: string): string {
   const esc = (s: string) => s.replace(/<\/(script)/gi, '<\\/$1');
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">
 <title>${title.replace(/[<>&"]/g, '')}</title>
-<style>body{font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;padding:16px;color:#1d2433;background:transparent}
-button{font:inherit;padding:7px 14px;border-radius:8px;border:1px solid #c9d1e0;background:#fff;cursor:pointer}button.primary{background:#2f6fed;border-color:#2f6fed;color:#fff}
-input,select,textarea{font:inherit;padding:7px 10px;border-radius:8px;border:1px solid #c9d1e0}table{border-collapse:collapse;width:100%}td,th{padding:6px 8px;border-bottom:1px solid #e6e9f0;text-align:left}</style>
+<style>:root{color-scheme:light dark;--bg:#f6f7fb;--surface:#fff;--fg:#1b2030;--muted:#667085;--line:#e6e8f0;--soft:#f1f3f9;--accent:#4f46e5;--accent-fg:#fff;--accent-soft:#eef0ff;--ok:#12805c;--ok-soft:#e6f6ef;--warn:#b54708;--warn-soft:#fff4e5;--bad:#c0362c;--bad-soft:#fdecea}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1220;--surface:#171b2d;--fg:#e8ebf5;--muted:#98a2b3;--line:#2a3048;--soft:#1e2338;--accent:#7c83ff;--accent-fg:#0f1220;--accent-soft:#232857;--ok:#4ade9d;--ok-soft:#10382b;--warn:#fbb04b;--warn-soft:#3b2a10;--bad:#ff7b72;--bad-soft:#3d1a18}}
+*{box-sizing:border-box}body{font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;padding:16px;color:var(--fg);background:transparent;overflow-wrap:anywhere}
+h1,h2,h3,h4,b,strong{color:var(--fg)}a{color:var(--accent)}img{max-width:100%}
+button{font:inherit;padding:8px 14px;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--fg);cursor:pointer;min-height:40px}button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+input,select,textarea{font:inherit;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--fg);max-width:100%;min-height:40px}
+table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-size:.8rem;font-weight:600}
+@media (max-width:640px){body{padding:12px;font-size:16px}
+table[data-rt],table[data-rt] tbody,table[data-rt] tr,table[data-rt] td{display:block;width:100%}table[data-rt] thead{display:none}
+table[data-rt] tr{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;background:var(--surface)}
+table[data-rt] td{border:0;padding:3px 0;display:flex;justify-content:space-between;align-items:baseline;gap:12px;text-align:right}
+table[data-rt] td::before{content:attr(data-label);color:var(--muted);font-size:.82rem;text-align:left;flex-shrink:0}
+table[data-rt] td:first-child{display:block;text-align:left;font-size:1.02rem;padding-bottom:6px}table[data-rt] td:first-child::before,table[data-rt] td[data-label=""]::before{display:none}
+table[data-rt] td[data-label=""]{justify-content:flex-end}}</style>
 <script>${esc(BOOTSTRAP)}</script></head><body><div id="app"></div><script type="module">${esc(bundle)}</script></body></html>`;
 }
 

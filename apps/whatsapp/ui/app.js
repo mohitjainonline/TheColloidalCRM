@@ -23,15 +23,17 @@ const WHY = { access_token_invalid: 'Not sent: WhatsApp did not accept the acces
   number_restricted: 'Not sent: Meta has restricted your WhatsApp number.', number_not_registered: 'Not sent: your WhatsApp number is not registered with Meta yet.',
  outside_24h_window_template_required: 'Not sent: more than 24 hours since the customer wrote (WhatsApp rules).', customer_opted_out: 'Not sent: the customer asked to stop messages.', connection_disconnected: 'Not sent: WhatsApp is disconnected.' };
 
-document.head.append(h('style', {}, `h2{margin:0 0 4px}.sub{color:#5b6475;margin:0 0 16px}.muted{color:#5b6475}.card{background:#fff;border:1px solid #e6e9f0;border-radius:12px;padding:12px}
-.chat{display:grid;grid-template-columns:minmax(200px,280px) 1fr;gap:12px;min-height:70vh}.conv{padding:9px 10px;border-radius:9px;cursor:pointer}.conv:hover{background:#f5f7fb}.conv.on{background:#e5eeff}
-.bubbles{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;max-height:60vh;padding:4px}.bubble{max-width:75%;padding:8px 11px;border-radius:12px;background:#f1f3f8;white-space:pre-wrap}
-.bubble.out{align-self:flex-end;background:#dcf5e3}.err{color:#b11;font-size:.8rem}.notice{background:#fff3d6;border-radius:10px;padding:10px 14px;margin-top:10px}.empty{text-align:center;padding:36px 16px}
-.row{display:flex;gap:8px;margin-top:10px}@media(max-width:700px){.chat{grid-template-columns:1fr}}`));
+document.head.append(h('style', {}, `h2{margin:0 0 4px}.sub{color:var(--muted);margin:0 0 16px}.muted{color:var(--muted)}.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
+.chat{display:grid;grid-template-columns:minmax(200px,280px) 1fr;gap:12px;min-height:70vh}.conv{padding:9px 10px;border-radius:9px;cursor:pointer}.conv:hover{background:var(--soft)}.conv.on{background:var(--accent-soft)}
+.bubbles{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;max-height:60vh;padding:4px}.bubble{max-width:75%;padding:8px 11px;border-radius:12px;background:var(--soft);white-space:pre-wrap}
+.bubble.out{align-self:flex-end;background:var(--ok-soft)}.err{color:var(--bad);font-size:.8rem}.notice{background:var(--warn-soft);border-radius:10px;padding:10px 14px;margin-top:10px}.empty{text-align:center;padding:36px 16px}
+.row{display:flex;gap:8px;margin-top:10px}.row input{flex:1;min-width:0}.back{display:none;margin-bottom:8px}.conv b{display:block}@media(max-width:700px){.chat{grid-template-columns:1fr;min-height:0}.chat.has-cur>.list{display:none}.chat:not(.has-cur)>.pane{display:none}.back{display:inline-block}.bubbles{max-height:none;height:calc(100vh - 260px);min-height:240px}.bubble{max-width:85%}.conv{padding:12px 10px;border-bottom:1px solid var(--line);border-radius:0}}`));
 
 let convs = null; let cur = null; let msgs = []; let status = null; let drawn = false;
 const seen = new Map();                 // conversation id -> last_message_at when the person last looked (green dot for newer)
-const listEl = h('div', { class: 'card' }); const paneEl = h('div', { class: 'card', style: 'display:flex;flex-direction:column' });
+const listEl = h('div', { class: 'card list' }); const paneEl = h('div', { class: 'card pane', style: 'display:flex;flex-direction:column' });
+const chatEl = h('div', { class: 'chat' }, listEl, paneEl);
+const mark = () => chatEl.classList.toggle('has-cur', !!cur);
 const bubbles = h('div', { class: 'bubbles' });
 const idOf = (p) => (/^\/c\/([0-9a-f-]{36})$/i.exec(p || '') || [])[1] || null;
 
@@ -48,7 +50,7 @@ const isNew = (c) => c.last_message_at && (!cur || cur.id !== c.id) && (!seen.ha
 
 async function open(c) {
   cur = c; seen.set(c.id, c.last_message_at); msgs = []; crm.navigate(`/c/${c.id}`);
-  drawPane(); drawList(); await loadMsgs(); drawBubbles(true);
+  mark(); drawPane(); drawList(); await loadMsgs(); drawBubbles(true);
 }
 function drawList() {
   listEl.replaceChildren(...convs.map((c) => h('div', { class: `conv ${cur && cur.id === c.id ? 'on' : ''}`, onclick: () => open(c) },
@@ -64,6 +66,7 @@ function drawBubbles(toBottom) {
 }
 function drawPane() {
   if (!cur) { paneEl.replaceChildren(h('p', { class: 'muted' }, 'Choose a chat on the left.')); return; }
+  const back = h('button', { class: 'back', type: 'button', onclick: () => { cur = null; mark(); crm.navigate('/'); drawList(); drawPane(); } }, '← Chats');
   const input = h('input', { style: 'flex:1', placeholder: 'Type a reply…', maxlength: '1000', 'aria-label': 'Reply' });
   const btn = h('button', { class: 'primary' }, 'Send');
   const form = h('form', { class: 'row', onsubmit: async (e) => {
@@ -74,7 +77,7 @@ function drawPane() {
     input.value = ''; await loadMsgs(); drawBubbles(true);
   } }, input, btn);
   bubbles.replaceChildren();
-  paneEl.replaceChildren(h('b', { style: 'margin-bottom:8px' }, cur.business_name || cur.contact_address), bubbles,
+  paneEl.replaceChildren(back, h('b', { style: 'margin-bottom:8px' }, cur.business_name || cur.contact_address), bubbles,
     !can('comms.send') ? null : cur.window_open ? form : h('div', { class: 'notice' }, 'The customer has not written in the last 24 hours, so WhatsApp does not allow a free-form reply yet.'));
   drawBubbles(true);
 }
@@ -100,8 +103,8 @@ async function render(path) {
   for (const c of convs) if (!seen.has(c.id)) seen.set(c.id, c.last_message_at);
   const target = want ? convs.find((c) => c.id === want) : null;
   if (target) { cur = target; seen.set(target.id, target.last_message_at); msgs = []; await loadMsgs(); }
-  drawList(); drawPane();
-  root.replaceChildren(...head, h('div', { class: 'chat' }, listEl, paneEl));
+  drawList(); drawPane(); mark();
+  root.replaceChildren(...head, chatEl);
   drawn = true;
 }
 
@@ -118,5 +121,5 @@ setInterval(async () => {
   if (!visible() || !cur || !drawn) return;
   if (await loadMsgs()) { seen.set(cur.id, cur.last_message_at); drawBubbles(false); }
 }, 3000);
-crm.onPath((p) => { if (drawn && cur && idOf(p) === cur.id) return; render(p); });   // our own navigate() comes back here: nothing to do
+crm.onPath((p) => { if (drawn && cur && idOf(p) === cur.id) return; if (drawn && !idOf(p)) { cur = null; mark(); drawList(); drawPane(); return; } render(p); });   // our own navigate() comes back here: nothing to do
 render();

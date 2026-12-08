@@ -130,3 +130,17 @@ code { background:var(--soft); padding:1px 6px; border-radius:6px; font-size:.88
 .bell-body { font-size:.85rem; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .bell-foot { padding:10px 14px; font-size:.85rem; }
 button.linkish { background:none; border:0; color:var(--accent); cursor:pointer; padding:0; font:inherit; }
+
+/* phones: every table in the content becomes cards; each cell shows its column name (data-label, set by the shell) */
+@media (max-width:640px) {
+  .content { padding:14px 12px; }
+  .content table[data-rt], .content table[data-rt] tbody, .content table[data-rt] tr, .content table[data-rt] td { display:block; width:100%; }
+  .content table[data-rt] thead { display:none; }
+  .content table[data-rt] tr { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-bottom:10px; background:var(--surface); }
+  .content table[data-rt] td { border:0; padding:3px 0; display:flex; justify-content:space-between; align-items:baseline; gap:12px; text-align:right; }
+  .content table[data-rt] td::before { content:attr(data-label); color:var(--muted); font-size:.82rem; text-align:left; flex-shrink:0; }
+  .content table[data-rt] td:first-child { display:block; text-align:left; font-size:1.02rem; padding-bottom:6px; }
+  .content table[data-rt] td:first-child::before, .content table[data-rt] td[data-label=""]::before { display:none; }
+  .content table[data-rt] td[data-label=""] { justify-content:flex-end; }
+  .content .panel { overflow-x:auto; }
+}

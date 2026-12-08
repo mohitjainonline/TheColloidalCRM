@@ -31,6 +31,18 @@ function Shell({ children }: { children: ReactNode }) {
     document.addEventListener('keydown', esc);
     return () => { document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
   }, [open]);
+  // phones: tables become cards; each cell gets its column name from the table's header (pages stay as they are)
+  useEffect(() => {
+    const label = () => { for (const t of document.querySelectorAll<HTMLTableElement>('.content table')) {
+      const hs = [...t.querySelectorAll('thead th')].map((th) => th.textContent?.trim() ?? ''); if (!hs.length) continue;
+      t.setAttribute('data-rt', '');
+      for (const tr of t.querySelectorAll('tbody tr')) [...tr.children].forEach((td, i) => { if (!td.hasAttribute('data-label')) td.setAttribute('data-label', hs[i] ?? ''); });
+    } };
+    let queued = false;
+    const mo = new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; label(); }); });
+    mo.observe(document.body, { childList: true, subtree: true }); label();
+    return () => mo.disconnect();
+  }, []);
   const touch = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
     const start = (e: TouchEvent) => { const t = e.touches[0]!; touch.current = { x: t.clientX, y: t.clientY }; };

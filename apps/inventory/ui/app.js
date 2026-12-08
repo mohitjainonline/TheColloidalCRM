@@ -39,15 +39,15 @@ const MOVES = { opening: 'Opening stock', adjustment: 'Manual change', reserve: 
 const METHODS = [['cash', 'Cash'], ['bank_transfer', 'Bank transfer / UPI'], ['cheque', 'Cheque']];
 
 document.head.append(h('style', {}, `
-h2{margin:0 0 4px}.sub{color:#5b6475;margin:0 0 16px}.muted{color:#5b6475}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.right{margin-left:auto}.card{background:#fff;border:1px solid #e6e9f0;border-radius:12px;overflow:auto}.num{text-align:right;white-space:nowrap}
-tr.click{cursor:pointer}tr.click:hover{background:#f5f7fb}.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.82rem;background:#eef1f6}
-.badge.ok{background:#e3f6ea;color:#17683a}.badge.warn{background:#fff3d6;color:#7a5200}.badge.bad{background:#fde5e5;color:#9b1c1c}.badge.info{background:#e5eeff;color:#1d4ea8}
-button.small{padding:4px 10px;font-size:.88rem}button.danger{border-color:#d33;color:#b11}button:disabled{opacity:.5;cursor:default}
-.empty{text-align:center;padding:36px 16px}.empty .icon{font-size:2rem}.notice{background:#f5f7fb;border-radius:10px;padding:10px 14px;margin:10px 0}.notice.warn{background:#fff3d6}
-.err{color:#b11;margin-top:8px}label.f{display:block;margin:0 0 12px}label.f span{display:block;font-weight:600;margin-bottom:4px}label.f small{color:#5b6475}
+h2{margin:0 0 4px}.sub{color:var(--muted);margin:0 0 16px}.muted{color:var(--muted)}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.right{margin-left:auto}.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:auto}.num{text-align:right;white-space:nowrap}
+tr.click{cursor:pointer}tr.click:hover{background:var(--soft)}.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.82rem;background:var(--line)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}.badge.warn{background:var(--warn-soft);color:var(--warn)}.badge.bad{background:var(--bad-soft);color:var(--bad)}.badge.info{background:var(--accent-soft);color:var(--accent)}
+button.small{padding:4px 10px;font-size:.88rem}button.danger{border-color:var(--bad);color:var(--bad)}button:disabled{opacity:.5;cursor:default}
+.empty{text-align:center;padding:36px 16px}.empty .icon{font-size:2rem}.notice{background:var(--soft);border-radius:10px;padding:10px 14px;margin:10px 0}.notice.warn{background:var(--warn-soft)}
+.err{color:var(--bad);margin-top:8px}label.f{display:block;margin:0 0 12px}label.f span{display:block;font-weight:600;margin-bottom:4px}label.f small{color:var(--muted)}
 .overlay{position:fixed;inset:0;background:rgba(20,26,38,.45);display:flex;align-items:flex-start;justify-content:center;padding:40px 12px;overflow:auto;z-index:9}
-.modal{background:#fff;border-radius:14px;max-width:520px;width:100%;padding:20px;box-shadow:0 10px 40px rgba(0,0,0,.2)}.modal.wide{max-width:780px}
+.modal{background:var(--surface);border-radius:14px;max-width:520px;width:100%;padding:20px;box-shadow:0 10px 40px rgba(0,0,0,.2)}.modal.wide{max-width:780px}
 .modal h3{margin:0 0 14px}.foot{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}.tabs{margin-bottom:14px}`));
 
 function modal(title, body, footer = [], wide = false) {
