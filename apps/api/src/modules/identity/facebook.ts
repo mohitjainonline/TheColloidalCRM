@@ -11,10 +11,11 @@ export interface FacebookProfile { id: string; name: string | null; email: strin
 
 export class FacebookLogin {
   private readonly fetch: typeof fetch;
-  constructor(private readonly c: { appId?: string; appSecret?: string; configId?: string; graphVersion: string }, f?: typeof fetch) { this.fetch = f ?? fetch; }
+  constructor(private readonly c: { appId?: string; appSecret?: string; configId?: string; graphVersion: string; ownApp?: boolean }, f?: typeof fetch) { this.fetch = f ?? fetch; }
 
-  get available(): boolean { return !!(this.c.appId && this.c.appSecret && this.c.configId); }
-  publicConfig() { return this.available ? { available: true, appId: this.c.appId, configId: this.c.configId, graphVersion: this.c.graphVersion } : { available: false }; }
+  /** A separate login app needs its id and secret; the shared WhatsApp app also needs a Login for Business configuration. */
+  get available(): boolean { return !!(this.c.appId && this.c.appSecret && (this.c.ownApp || this.c.configId)); }
+  publicConfig() { return this.available ? { available: true, appId: this.c.appId, ...(this.c.configId ? { configId: this.c.configId } : { scope: 'public_profile,email' }), graphVersion: this.c.graphVersion } : { available: false }; }
 
   private async get<T>(path: string, query: Record<string, string>): Promise<T> {
     const u = new URL(`https://graph.facebook.com/${this.c.graphVersion}/${path}`);

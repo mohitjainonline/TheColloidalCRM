@@ -1,7 +1,7 @@
 'use client';
 /** Facebook's JS SDK, loaded once, for Embedded Signup (WhatsApp) and "Continue with Facebook" (login). */
 declare global { interface Window { FB?: any; fbAsyncInit?: () => void } }
-export type FbConfig = { available: boolean; appId?: string; configId?: string; graphVersion?: string };
+export type FbConfig = { available: boolean; appId?: string; configId?: string; scope?: string; graphVersion?: string };
 
 let fbReady: Promise<any> | null = null;
 export function loadFacebook(c: FbConfig): Promise<any> {
@@ -22,6 +22,6 @@ export function facebookLoginToken(c: FbConfig): Promise<string> {
     FB.login((res: any) => {
       if (res?.authResponse?.accessToken) resolve(res.authResponse.accessToken);
       else reject(new Error('The Facebook window was closed before you signed in.'));
-    }, { config_id: c.configId });
+    }, c.configId ? { config_id: c.configId } : { scope: c.scope ?? 'public_profile,email', auth_type: 'rerequest' });   // a separate login app: classic Facebook Login
   }));
 }

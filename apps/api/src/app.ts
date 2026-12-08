@@ -119,7 +119,9 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
     parseDefaultApps(config.DEFAULT_APPS)
   );
   await identityRoutes(app, identity, config.AUTH_RATE_LIMIT_MAX,
-    new FacebookLogin({ appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_LOGIN_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION }, metaFetch),
+    new FacebookLogin(config.META_LOGIN_APP_ID
+      ? { appId: config.META_LOGIN_APP_ID, appSecret: config.META_LOGIN_APP_SECRET, graphVersion: config.META_GRAPH_VERSION, ownApp: true }   // a separate login app
+      : { appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_LOGIN_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION }, metaFetch),
     new GoogleLogin({ clientId: config.GOOGLE_CLIENT_ID }, googleFetch));
 
   // ---- v1 API (tenant data: always via withTenant / RLS pool)

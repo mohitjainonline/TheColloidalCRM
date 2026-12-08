@@ -125,3 +125,25 @@ test('FB: switched off without the configuration id', { skip }, async () => {
   assert.deepEqual([r.statusCode, r.json().error.code], [404, 'not_available']);
   await off.close();
 });
+
+test('FB: a separate login app (no configuration id): public config asks for public_profile + email; tokens are checked against THAT app', { skip }, async () => {
+  const LOGIN_ID = '2222333344445555', LOGIN_SECRET = 'login-app-secret';
+  const seen: string[] = [];
+  const fake = (async (input: string | URL | Request) => {
+    const u = new URL(String(input)); const path = u.pathname.replace(/^\/v\d+\.\d+\//, '');
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (path === 'debug_token') { seen.push(u.searchParams.get('access_token')!); return json({ data: { app_id: u.searchParams.get('input_token') === 'EAAlogin-good-token-1' ? LOGIN_ID : APP_ID, is_valid: true, user_id: '777', type: 'USER' } }); }
+    if (path === 'me') return json({ id: '777', name: 'Login App User', email: `fb-login-app-${run}@test.example` });
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+  const config = { ...loadConfig(), META_APP_ID: APP_ID, META_APP_SECRET: SECRET, META_LOGIN_APP_ID: LOGIN_ID, META_LOGIN_APP_SECRET: LOGIN_SECRET, META_LOGIN_CONFIG_ID: undefined };
+  const a = await buildApp({ config, pool: createPool(config.DATABASE_URL, 1), adminPool: createPool(config.DATABASE_ADMIN_URL!, 1), otpSender: { async send() {} }, metaFetch: fake });
+  assert.deepEqual((await a.inject({ method: 'GET', url: '/v1/auth/facebook' })).json(), { available: true, appId: LOGIN_ID, scope: 'public_profile,email', graphVersion: config.META_GRAPH_VERSION });
+  const ok = await a.inject({ method: 'POST', url: '/v1/auth/facebook', payload: { accessToken: 'EAAlogin-good-token-1' } });
+  assert.deepEqual([ok.statusCode, ok.json().needsSignup], [200, true]);
+  assert.equal(seen[0], `${LOGIN_ID}|${LOGIN_SECRET}`);                       // checked with the login app's own token
+  // a token issued to the WhatsApp app is not a login token
+  const other = await a.inject({ method: 'POST', url: '/v1/auth/facebook', payload: { accessToken: 'EAAwhatsapp-app-token-1' } });
+  assert.deepEqual([other.statusCode, other.json().error.code], [401, 'facebook_token_invalid']);
+  await a.close();
+});
