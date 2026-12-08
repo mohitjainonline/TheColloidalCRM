@@ -652,6 +652,14 @@ www.thecolloidal.com {
 
 **Incident, 2026-12-07 18:31 UTC: the disk filled up and Postgres stopped.** Every image build left the previous image untagged; after many builds they took 28 GB of the 38 GB disk. Postgres could not write its checkpoint ("No space left on device") and restarted in a loop; the API and worker restarted with it, the site was down for some minutes. Fix: `docker image prune -f` (untagged images only) freed 6.8 GB; Postgres recovered by itself to its last committed write (no data lost: 19 workspaces, 19 people, 10 customers, migrations up to 021 as before); the apps' circuit breakers closed again on their own within minutes. Prevention: `scripts/build-apps.sh` and the nightly `deploy/backup.sh` now remove untagged images, and the backup warns at 80 % disk. Rollback images (`*:before-*`) are kept until removed on purpose.
 
+**Phones, live 2026-12-08.** Checked with real screenshots (390 × 844, dark and light) of every page in a test workspace (`Mobile Check (test)`).
+- **App pages follow the theme:** the frame's base styles (`lib/appFrame.ts`) carry the shell's colour variables for light and dark; the apps' own styles use them (no fixed colours left in the Inventory, Payments and WhatsApp UIs).
+- **Tables become cards on phones** (≤ 640 px), in the shell and in every app: the header row hides, each row is a card, each cell shows its column name. The labels are set automatically from the table's header (a small observer in the shell and in the frame), so pages need no changes; an empty header = no label (action buttons).
+- **WhatsApp chats on phones:** the list or one chat at a time, with "← Chats"; the messages area uses the screen height.
+- **In-app navigation** (e.g. opening a chat) moves only the address bar (`history.pushState`); the app's path is read from `usePathname`. Before, `router.push` remounted the page and reloaded the whole app on every click; back / forward now reach the app without a reload.
+- **Phone menu:** backdrop, close button, closes on a link, Escape or a swipe left; a swipe from the left edge opens it; the page behind does not scroll; full height (100dvh, safe area).
+- Rollback: images `crm-web|crm-app-inventory|crm-app-payments|crm-app-whatsapp:before-mobile-20261208`.
+
 ## 10. RAM plan
 
 Measured on the live 4 GB server, 2026-11-28 (idle, almost no traffic): api 39 MB, worker 26 MB, web 39 MB, postgres 70 MB, caddy 14 MB; 2.1 GB available. Swap was 0; a 2 GB `/swapfile` was added the same day (`/etc/fstab`, `vm.swappiness=10` in `/etc/sysctl.d/99-crm-swap.conf`).
