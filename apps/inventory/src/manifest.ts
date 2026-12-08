@@ -11,7 +11,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: [],                 // customers and products are core master data, read through core's API
   tablePrefix: 'inv_',
-  engines: ['postgres'],
+  engines: ['postgres', 'mysql', 'sheets'],
   permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read'],
   // operations for other apps and for core (WhatsApp ordering, AI assistant, online payments, workspace counts)
   provides: [

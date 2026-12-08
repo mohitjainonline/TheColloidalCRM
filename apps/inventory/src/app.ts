@@ -1,9 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { HttpError, StoreManager, createAppServer, requirePerm, type CoreClient, type KeyInput, type StoreResolver } from '@crm/app-sdk';
+import { HttpError, StoreManager, createAppServer, requirePerm, type CoreClient, type KeyInput, type StoreManagerOptions, type StoreResolver } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
-import { actorOf, businessDay, can, inList, notFound, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
+import { schema } from './schema.js';
+import { actorOf, businessDay, can, notFound, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
 import { customerSummary, invoicesFor } from './reports.js';
 import { changeStatus, createOrder, listOrders, loadOrder, outstanding } from './orders.js';
 import { createInvoiceForOrder, invoiceContext, listInvoices, loadInvoice, voidInvoice } from './invoices.js';
@@ -12,7 +13,6 @@ import { adjustStock, ensureLevel, level, levels, movements } from './stock.js';
 import { formatScaled, parseScaled } from './money.js';
 import { renderInvoicePdf } from './pdf.js';
 
-export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url));
 export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
 
 const uuid = z.string().uuid();
@@ -25,8 +25,9 @@ const paymentIn = z.object({
   method: z.enum(['manual', 'bank_transfer', 'cash', 'cheque']).default('manual'), reference: z.string().max(100).optional(), paidAt: z.string().datetime().optional()
 }).strict();
 
-export function buildStores(resolver: StoreResolver, maxStores?: number): StoreManager {
-  return new StoreManager({ manifest, resolver, migrationsDir: MIGRATIONS_DIR, maxStores });
+/** The app's stores: tables (or Sheet tabs) come from the records schema, so any engine works (R8). */
+export function buildStores(resolver: StoreResolver, maxStores?: number, more: Partial<StoreManagerOptions> = {}): StoreManager {
+  return new StoreManager({ manifest, schema, resolver, migrationsDir: '/nonexistent', maxStores, ...more });
 }
 
 /**
@@ -55,20 +56,20 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
   const orderFor = async (req: FastifyRequest, a: Actor) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
     const s = await req.store();
-    const ord = await s.tx(({ db }) => loadOrder(db, id));
+    const ord = await s.records(({ rec: db }) => loadOrder(db, id));
     if (!ord || !(await customerVisible(a, ord.customer_id as string))) throw notFound('Order');
     return { s, ord, id };
   };
 
   return createAppServer({
     manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: UI_DIR,
-    events: {
+    recordEvents: {
       // a new product gets its stock row right away (stock is also created on first use)
       // core's product events carry the product id as entityId (bridged from core's outbox)
-      'product.created': async ({ db }, e) => {
+      'product.created': async ({ rec }, e) => {
         const p = e.payload as { entityId?: string; productId?: string };
         const productId = p.entityId ?? p.productId;
-        if (productId) await ensureLevel(db, productId);
+        if (productId) await ensureLevel(rec, productId);
       }
     },
     api: {
@@ -84,46 +85,46 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
       record_payment: async (req) => {
         const b = z.object({ customerId: uuid, invoiceId: uuid.nullable().optional(), amount: money, currency: z.string().length(3).default('INR'), provider: z.string().max(100), providerRef: z.string().max(200), paidAt: z.string().datetime().optional() }).parse(req.body);
         const ws = await core.workspace.get(req.ctx.tenantId);
-        return (await req.store()).tx((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2), method: 'gateway', currency: b.currency,
+        return (await req.store()).records((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2), method: 'gateway', currency: b.currency,
           provider: b.provider, providerRef: b.providerRef, paidAt: b.paidAt ? new Date(b.paidAt) : null, strict: false, timezone: ws.timezone }));
       },
       // an order's status, moved by another app (e.g. an AI proposal a person confirmed); the person is named in uid
       change_order_status: async (req) => {
         const b = z.object({ orderId: uuid, to: z.enum(['confirmed', 'processing', 'dispatched', 'delivered', 'completed', 'cancelled']), reason: z.string().max(500).optional() }).parse(req.body);
         const a: Actor = { tenantId: req.ctx.tenantId, userId: req.ctx.userId ?? null, perms: ['*'] };
-        return (await req.store()).tx((t) => changeStatus(t, a, b.orderId, b.to, { reason: b.reason }));
+        return (await req.store()).records((t) => changeStatus(t, a, b.orderId, b.to, { reason: b.reason }));
       },
       recent_orders: async (req) => {
         const b = z.object({ customerId: uuid.optional(), orderNo: z.string().trim().min(1).max(40).optional(), limit: z.number().int().min(1).max(50).default(5) }).parse(req.body ?? {});
-        return { data: await (await req.store()).tx(({ db }) => listOrders(db, { customerId: b.customerId, orderNo: b.orderNo, limit: b.limit, offset: 0 })) };
+        return { data: await (await req.store()).records(({ rec: db }) => listOrders(db, { customerId: b.customerId, orderNo: b.orderNo, limit: b.limit, offset: 0 })) };
       },
       // what a person (or the AI assistant) wants to know about one customer
       customer_summary: async (req) => {
         const { customerId } = z.object({ customerId: uuid }).parse(req.body);
         const [c, ws] = await Promise.all([core.customers.get(req.ctx.tenantId, customerId), core.workspace.get(req.ctx.tenantId)]);
-        return (await req.store()).tx(async ({ db }) => ({ customerId, ...(await customerSummary(db, customerId, c.opening_balance, businessDay(ws.timezone))) }));
+        return (await req.store()).records(async ({ rec: db }) => ({ customerId, ...(await customerSummary(db, customerId, c.opening_balance, businessDay(ws.timezone))) }));
       },
       list_invoices: async (req) => {
         const b = z.object({ customerId: uuid.optional(), status: z.enum(['issued', 'partially_paid', 'paid', 'void', 'unpaid', 'overdue']).optional(), limit: z.number().int().min(1).max(100).default(25) }).parse(req.body ?? {});
         const ws = b.status === 'overdue' ? await core.workspace.get(req.ctx.tenantId) : null;
-        return { data: await (await req.store()).tx(({ db }) => invoicesFor(db, { ...b, today: ws ? businessDay(ws.timezone) : undefined })) };
+        return { data: await (await req.store()).records(({ rec: db }) => invoicesFor(db, { ...b, today: ws ? businessDay(ws.timezone) : undefined })) };
       },
       // what a payment link needs: how much is still due on one invoice
       get_invoice: async (req) => {
         const { invoiceId } = z.object({ invoiceId: uuid }).parse(req.body);
-        const inv = await (await req.store()).tx(({ db }) => loadInvoice(db, invoiceId));
+        const inv = await (await req.store()).records(({ rec: db }) => loadInvoice(db, invoiceId));
         if (!inv) throw notFound('Invoice');
         const due = parseScaled(String(inv.total), 2) - parseScaled(String(inv.amount_paid), 2);
         return { invoiceId, invoiceNo: inv.invoice_no, customerId: inv.customer_id, status: inv.status, total: inv.total, amountPaid: inv.amount_paid, due: formatScaled(due, 2), currency: 'INR' };
       },
-      counts: async (req) => (await req.store()).tx(async ({ db }) => ({
-        orders: Number((await db.query<{ n: string }>('SELECT count(*) AS n FROM inv_orders'))[0]!.n),
-        invoices: Number((await db.query<{ n: string }>(`SELECT count(*) AS n FROM inv_invoices WHERE type = 'invoice'`))[0]!.n)
+      counts: async (req) => (await req.store()).records(async ({ rec }) => ({
+        orders: await rec.count('orders'),
+        invoices: await rec.count('invoices', { type: 'invoice' })
       })),
       outstanding: async (req) => {
         const { customerId } = z.object({ customerId: uuid }).parse(req.body);
         const c = await core.customers.get(req.ctx.tenantId, customerId);
-        const owed = await (await req.store()).tx(({ db }) => outstanding(db, customerId, c.opening_balance));
+        const owed = await (await req.store()).records(({ rec: db }) => outstanding(db, customerId, c.opening_balance));
         return { customerId, outstanding: formatScaled(owed, 2) };
       }
     },
@@ -134,7 +135,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const q = page.extend({ customerId: uuid.optional(), status: z.string().max(30).optional() }).parse(req.query);
         const vis = await visibleCustomers(actorOf(req.ctx));
         if (vis && q.customerId && !vis.has(q.customerId)) return { data: [] };
-        const rows = await (await req.store()).tx(({ db }) => listOrders(db, q));
+        const rows = await (await req.store()).records(({ rec: db }) => listOrders(db, q));
         return { data: vis ? rows.filter((r) => vis.has((r as { customer_id: string }).customer_id)) : rows };
       });
       app.get('/orders/:id', async (req) => { requirePerm(req.ctx, 'order.read'); return (await orderFor(req, actorOf(req.ctx))).ord; });
@@ -153,7 +154,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const a = actorOf(req.ctx);
         const { s, id } = await orderFor(req, a);
         const body = z.object({ reason: z.string().trim().min(3).max(500).optional() }).parse(req.body ?? {});
-        return s.tx((t) => changeStatus(t, a, id, to, body));
+        return s.records((t) => changeStatus(t, a, id, to, body));
       };
       app.post('/orders/:id/approve', move('confirmed', 'order.approve'));
       app.post('/orders/:id/cancel', move('cancelled', 'order.cancel'));
@@ -161,7 +162,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         requirePerm(req.ctx, 'order.update');
         const { to } = z.object({ to: z.enum(['processing', 'dispatched', 'delivered', 'completed']) }).parse(req.body);
         const a = actorOf(req.ctx); const { s, id } = await orderFor(req, a);
-        return s.tx((t) => changeStatus(t, a, id, to));
+        return s.records((t) => changeStatus(t, a, id, to));
       });
 
       // ---------------------------------------------------------------- invoices
@@ -170,19 +171,19 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const a = actorOf(req.ctx); const { s, ord, id } = await orderFor(req, a);
         const b = z.object({ placeOfSupply: z.string().regex(/^\d{2}$/).optional() }).parse(req.body ?? {});
         const ctx = await invoiceContext(core, a.tenantId, ord.customer_id as string);
-        return reply.code(201).send(await s.tx((t) => createInvoiceForOrder(t, a, id, ctx, b)));
+        return reply.code(201).send(await s.records((t) => createInvoiceForOrder(t, a, id, ctx, b)));
       });
       app.get('/invoices', async (req) => {
         requirePerm(req.ctx, 'invoice.read');
         const q = page.extend({ customerId: uuid.optional(), status: z.string().max(30).optional() }).parse(req.query);
         const vis = await visibleCustomers(actorOf(req.ctx));
-        const rows = await (await req.store()).tx(({ db }) => listInvoices(db, q));
+        const rows = await (await req.store()).records(({ rec: db }) => listInvoices(db, q));
         return { data: vis ? rows.filter((r) => vis.has((r as { customer_id: string }).customer_id)) : rows };
       });
       const invoiceFor = async (req: FastifyRequest) => {
         const { id } = z.object({ id: uuid }).parse(req.params);
         const s = await req.store();
-        const inv = await s.tx(({ db }) => loadInvoice(db, id));
+        const inv = await s.records(({ rec: db }) => loadInvoice(db, id));
         if (!inv || !(await customerVisible(actorOf(req.ctx), inv.customer_id as string))) throw notFound('Invoice');
         return { s, inv, id };
       };
@@ -192,7 +193,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const { s, id } = await invoiceFor(req);
         const { reason } = z.object({ reason: z.string().trim().min(3).max(500) }).parse(req.body);
         const ws = await core.workspace.get(req.ctx.tenantId);
-        return s.tx((t) => voidInvoice(t, id, reason, ws.timezone));
+        return s.records((t) => voidInvoice(t, id, reason, ws.timezone));
       });
       app.get('/invoices/:id/pdf', async (req, reply) => {
         requirePerm(req.ctx, 'invoice.read');
@@ -207,7 +208,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const b = paymentIn.parse(req.body); const a = actorOf(req.ctx);
         if (!(await customerVisible(a, b.customerId))) throw notFound('Customer');
         const ws = await core.workspace.get(a.tenantId);
-        const r = await (await req.store()).tx((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2),
+        const r = await (await req.store()).records((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2),
           method: b.method, currency: ws.currency, providerRef: b.reference ?? null, provider: b.reference ? 'manual' : null, recordedBy: a.userId, paidAt: b.paidAt ? new Date(b.paidAt) : null, strict: true, timezone: ws.timezone }));
         return reply.code(201).send(r);
       });
@@ -215,7 +216,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         requirePerm(req.ctx, 'payment.read');
         const q = page.extend({ customerId: uuid.optional() }).parse(req.query);
         const vis = await visibleCustomers(actorOf(req.ctx));
-        const rows = await (await req.store()).tx(({ db }) => listPayments(db, q));
+        const rows = await (await req.store()).records(({ rec: db }) => listPayments(db, q));
         return { data: vis ? rows.filter((r) => vis.has((r as { customer_id: string }).customer_id)) : rows };
       });
       const customerLedger = async (req: FastifyRequest) => {
@@ -228,29 +229,29 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
       };
       app.get('/customers/:id/ledger', async (req) => {
         const { c, s } = await customerLedger(req);
-        return s.tx(async ({ db }) => ({ customerId: c.id, openingBalance: c.opening_balance, outstanding: formatScaled(await outstanding(db, c.id, c.opening_balance), 2), entries: await ledger(db, c.id) }));
+        return s.records(async ({ rec: db }) => ({ customerId: c.id, openingBalance: c.opening_balance, outstanding: formatScaled(await outstanding(db, c.id, c.opening_balance), 2), entries: await ledger(db, c.id) }));
       });
       app.get('/customers/:id/outstanding', async (req) => {
         const { c, s } = await customerLedger(req);
-        return { customerId: c.id, outstanding: formatScaled(await s.tx(({ db }) => outstanding(db, c.id, c.opening_balance)), 2) };
+        return { customerId: c.id, outstanding: formatScaled(await s.records(({ rec: db }) => outstanding(db, c.id, c.opening_balance)), 2) };
       });
 
       // ---------------------------------------------------------------- stock
       app.get('/stock/:productId', async (req) => {
         requirePerm(req.ctx, 'inventory.read');
         const { productId } = z.object({ productId: uuid }).parse(req.params);
-        return (await req.store()).tx(({ db }) => level(db, productId));
+        return (await req.store()).records(({ rec: db }) => level(db, productId));
       });
       app.get('/stock/:productId/movements', async (req) => {
         requirePerm(req.ctx, 'inventory.read');
         const { productId } = z.object({ productId: uuid }).parse(req.params);
-        return { data: await (await req.store()).tx(({ db }) => movements(db, productId)) };
+        return { data: await (await req.store()).records(({ rec: db }) => movements(db, productId)) };
       });
       app.post('/stock/adjust', async (req) => {
         requirePerm(req.ctx, 'inventory.write');
         const b = z.object({ productId: uuid, qty: z.coerce.number().refine((v) => v !== 0, 'qty cannot be 0'), type: z.enum(['adjustment', 'opening']).default('adjustment'), reason: z.string().trim().min(3).max(500) }).strict().parse(req.body);
         await core.products.get(req.ctx.tenantId, b.productId).catch(() => { throw notFound('Product'); });
-        return (await req.store()).tx(({ db }) => adjustStock(db, req.ctx.userId ?? null, b.productId, String(b.qty), b.type, b.reason));
+        return (await req.store()).records(({ rec: db }) => adjustStock(db, req.ctx.userId ?? null, b.productId, String(b.qty), b.type, b.reason));
       });
 
       // ---------------------------------------------------------------- lookups for the app's own screens
@@ -269,17 +270,17 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const q = z.object({ q: z.string().trim().max(100).optional(), active: z.enum(['true', 'false']).optional(), limit: z.coerce.number().int().min(1).max(100).default(100) }).parse(req.query);
         const rows = await core.products.list(req.ctx.tenantId, { q: q.q || undefined, active: q.active === undefined ? undefined : q.active === 'true', limit: q.limit });
         const s = await req.store();
-        const [stock, tracking] = await s.tx(async ({ db }) => [await levels(db, rows.map((p) => p.id)), await stockTrackingOn(db)] as const);
+        const [stock, tracking] = await s.records(async ({ rec: db }) => [await levels(db, rows.map((p) => p.id)), await stockTrackingOn(db)] as const);
         return { stockTracking: tracking, data: rows.map((p) => ({ id: p.id, sku: p.sku, name: p.name, uom: p.uom, base_price: p.base_price, tax_rate: p.tax_rate,
           track_stock: p.track_stock, is_active: p.is_active, ...(stock.get(p.id) ?? { onHand: '0.000', reserved: '0.000', available: '0.000' }) })) };
       });
 
       // ---------------------------------------------------------------- settings
-      app.get('/settings', async (req) => ({ stockTracking: await (await req.store()).tx(({ db }) => stockTrackingOn(db)) }));
+      app.get('/settings', async (req) => ({ stockTracking: await (await req.store()).records(({ rec: db }) => stockTrackingOn(db)) }));
       app.put('/settings', async (req) => {
         requirePerm(req.ctx, 'settings.manage');
         const b = z.object({ stockTracking: z.boolean() }).strict().parse(req.body);
-        await (await req.store()).tx(({ db }) => setSetting(db, 'stock_tracking', String(b.stockTracking)));
+        await (await req.store()).records(({ rec: db }) => setSetting(db, 'stock_tracking', String(b.stockTracking)));
         return b;
       });
     }

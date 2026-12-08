@@ -23,7 +23,7 @@ for (const c of recordsContract) {
 
 test('records schema: generated DDL carries the prefix, keys, unique keys, indexes and later columns (nullable)', () => {
   const m = schemaMigrations(contractSchema, postgresDialect);
-  assert.deepEqual(m.map((x) => x.version), [1, 2]);
+  assert.deepEqual(m.map((x) => x.version), [1, 2, 3]);
   assert.match(m[0]!.sql, /CREATE TABLE "rct_items" \("id" uuid NOT NULL, "sku" text NOT NULL, "qty" integer NOT NULL, "price" numeric\(18,2\) NOT NULL, "active" boolean NOT NULL, "data" jsonb, "created_at" timestamptz NOT NULL, "note" text, PRIMARY KEY \("id"\)\)/);
   assert.match(m[0]!.sql, /CREATE UNIQUE INDEX "rct_items__sku_uq" ON "rct_items" \("sku"\)/);
   assert.match(m[1]!.sql, /ALTER TABLE "rct_items" ADD COLUMN "color" text;/);

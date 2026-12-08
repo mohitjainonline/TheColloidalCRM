@@ -12,7 +12,6 @@ RUN npm install --no-save --no-audit --no-fund --ignore-scripts --omit=dev pdfki
 WORKDIR /app/apps/inventory
 COPY --chown=node apps/inventory/package.json ./package.json
 COPY --chown=node --from=build /app/apps/inventory/dist ./dist
-COPY --chown=node apps/inventory/migrations ./migrations
 COPY --chown=node apps/inventory/ui ./ui
 USER node
 ENV PORT=8080

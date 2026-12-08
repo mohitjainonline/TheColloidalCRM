@@ -11,7 +11,8 @@ export const contractSchema: Schema = defineSchema('rct_', [
       created_at: 'timestamp', note: { type: 'text', nullable: true } }, unique: [['sku']], index: [['active', 'created_at']] },
     jobs: { key: 'id', columns: { id: 'text', status: 'text', due_at: 'timestamp', tries: 'int' }, index: [['status', 'due_at']] }
   } },
-  { version: 2, addColumns: { items: { color: 'text' } } }
+  { version: 2, addColumns: { items: { color: 'text' } } },
+  { version: 3, addColumns: { items: { due: 'date' } } }
 ]);
 
 /** `tx` runs fn in ONE transaction on a fresh store (already migrated to contractSchema); a throw rolls it back. */
@@ -22,10 +23,22 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const day = (d: number) => new Date(Date.UTC(2026, 11, d, 10, 0, 0));
 
 export const recordsContract: ContractCase[] = [
+  { name: 'dates: a calendar day round-trips as YYYY-MM-DD (no time zone shift), compares and sorts by day', async run(tx) {
+    await tx(async (r) => {
+      for (const [n, due] of [[1, '2026-01-31'], [2, '2026-02-01'], [3, '2025-12-31'], [4, null]] as const)
+        await r.insert('items', { id: id(n), sku: `D-${n}`, qty: n, price: '1.00', active: true, data: null, created_at: day(n), note: null, due });
+    });
+    const dues = (rows: { due?: unknown }[]) => rows.map((x) => x.due);
+    assert.deepEqual(dues(await tx((r) => r.find('items', { due: { ne: null } }, { orderBy: [['due', 'asc']] }))), ['2025-12-31', '2026-01-31', '2026-02-01']);
+    assert.deepEqual(dues(await tx((r) => r.find('items', { due: { lt: '2026-02-01' } }, { orderBy: [['due', 'desc']] }))), ['2026-01-31', '2025-12-31']);
+    assert.deepEqual(dues(await tx((r) => r.find('items', { due: '2026-02-01' }))), ['2026-02-01']);
+    await tx((r) => r.update('items', { id: id(4) }, { due: '2027-03-01' }));
+    assert.equal((await tx((r) => r.get('items', id(4))))!.due, '2027-03-01');
+  } },
   { name: 'types round-trip exactly: uuid, text, int, decimal as an exact string, bool, json, timestamp, null', async run(tx) {
-    await tx((r) => r.insert('items', { id: id(1), sku: 'A-1', qty: 3, price: '12.50', active: true, data: { a: [1, 'x'], b: null }, created_at: day(1), note: null, color: 'red' }));
+    await tx((r) => r.insert('items', { id: id(1), sku: 'A-1', qty: 3, price: '12.50', active: true, data: { a: [1, 'x'], b: null }, created_at: day(1), note: null, color: 'red', due: '2026-12-31' }));
     const got = await tx((r) => r.get('items', id(1)));
-    assert.deepEqual(got, { id: id(1), sku: 'A-1', qty: 3, price: '12.50', active: true, data: { a: [1, 'x'], b: null }, created_at: day(1), note: null, color: 'red' });
+    assert.deepEqual(got, { id: id(1), sku: 'A-1', qty: 3, price: '12.50', active: true, data: { a: [1, 'x'], b: null }, created_at: day(1), note: null, color: 'red', due: '2026-12-31' });
     assert.equal(await tx((r) => r.get('items', id(99))), undefined);
   } },
   { name: 'find: filters (eq, ne, in, lt..gte, startsWith, null), order, limit, offset; count and sum', async run(tx) {

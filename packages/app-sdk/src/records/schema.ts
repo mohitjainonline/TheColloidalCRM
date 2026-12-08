@@ -10,10 +10,10 @@
  *   ]);
  *
  * Values in code: uuid/text = string, int = number, decimal = string (exact, never a float), bool = boolean,
- * timestamp = Date, json = any JSON value. Columns are NOT NULL unless `nullable: true` (new columns added later are
+ * timestamp = Date, date = 'YYYY-MM-DD' (a calendar day, no time zone: invoice and due dates), json = any JSON value. Columns are NOT NULL unless `nullable: true` (new columns added later are
  * always nullable, so old rows stay valid). Steps only add: tables, columns, unique keys, indexes.
  */
-export type ColType = 'uuid' | 'text' | 'int' | 'decimal' | 'bool' | 'timestamp' | 'json';
+export type ColType = 'uuid' | 'text' | 'int' | 'decimal' | 'bool' | 'timestamp' | 'date' | 'json';
 export interface ColumnDef { type: ColType; nullable?: boolean; scale?: number }
 export interface TableDef { key: string; columns: Record<string, ColType | ColumnDef>; unique?: string[][]; index?: string[][] }
 export interface SchemaStep {
@@ -28,7 +28,7 @@ export interface Table { name: string; key: string; columns: Column[]; unique: s
 export interface Schema { prefix: string; version: number; steps: readonly SchemaStep[]; tables: ReadonlyMap<string, Table> }
 
 const IDENT = /^[a-z][a-z0-9_]{0,40}$/;
-const TYPES: ReadonlySet<ColType> = new Set(['uuid', 'text', 'int', 'decimal', 'bool', 'timestamp', 'json']);
+const TYPES: ReadonlySet<ColType> = new Set(['uuid', 'text', 'int', 'decimal', 'bool', 'timestamp', 'date', 'json']);
 
 const col = (name: string, d: ColType | ColumnDef, forceNullable = false): Column => {
   const c = typeof d === 'string' ? { type: d } : d;

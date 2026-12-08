@@ -39,7 +39,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Products page', 'Price lists', 'Customer-specific prices'] },
   // Orders, GST invoices, payments, ledger and stock: one app in its own container (apps/inventory, stage 13). Replaces the
   // former Orders and Invoices & ledger apps (their subscriptions moved here in migration 015).
-  { slug: 'inventory', runtime: 'container', permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read'],
+  { slug: 'inventory', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read'],
     emits: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received'], consumes: ['product.created'],
     // same as apps/inventory/src/manifest.ts (operations for WhatsApp, AI, payments and core)
     provides: [{ name: 'create_order', scope: 'inventory:create_order', write: true }, { name: 'change_order_status', scope: 'inventory:update_order', write: true },

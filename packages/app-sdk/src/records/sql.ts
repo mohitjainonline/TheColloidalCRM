@@ -23,13 +23,18 @@ export interface SqlDialect {
   tableSuffix?: string;
 }
 
+/** A calendar day as 'YYYY-MM-DD'. node-postgres gives DATE as a local-midnight Date; mysql2 (timezone 'Z') as a UTC-midnight one. */
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const dayOf = (v: unknown, utc: boolean): string => v instanceof Date
+  ? (utc ? `${v.getUTCFullYear()}-${pad2(v.getUTCMonth() + 1)}-${pad2(v.getUTCDate())}` : `${v.getFullYear()}-${pad2(v.getMonth() + 1)}-${pad2(v.getDate())}`)
+  : String(v).slice(0, 10);
 const asDate = (v: unknown) => (v === null || v === undefined ? null : v instanceof Date ? v : new Date(String(v)));
 
 export const postgresDialect: SqlDialect = {
   name: 'postgres',
   ph: (n) => `$${n}`,
   id: (n) => `"${n}"`,
-  type: (c) => ({ uuid: 'uuid', text: 'text', int: 'integer', decimal: `numeric(18,${c.scale})`, bool: 'boolean', timestamp: 'timestamptz', json: 'jsonb' } satisfies Record<ColType, string>)[c.type],
+  type: (c) => ({ uuid: 'uuid', text: 'text', int: 'integer', decimal: `numeric(18,${c.scale})`, bool: 'boolean', timestamp: 'timestamptz', date: 'date', json: 'jsonb' } satisfies Record<ColType, string>)[c.type],
   forUpdate: ' FOR UPDATE',
   skipLocked: ' FOR UPDATE SKIP LOCKED',
   insertIgnore: (t, cols, ph) => `INSERT INTO ${t} (${cols.join(', ')}) VALUES (${ph.join(', ')}) ON CONFLICT DO NOTHING`,
@@ -41,13 +46,14 @@ export const postgresDialect: SqlDialect = {
       case 'decimal': return String(v);
       case 'bool': return v === true || v === 't' || v === 'true' || v === 1;
       case 'timestamp': return asDate(v);
+      case 'date': return dayOf(v, false);
       case 'json': return (typeof v === 'string' ? JSON.parse(v) : v) as Value;
       default: return String(v);
     }
   },
-  write: (c, v) => (v === null || v === undefined ? null : c.type === 'json' ? JSON.stringify(v) : c.type === 'decimal' ? String(v) : v),
+  write: (c, v) => (v === null || v === undefined ? null : c.type === 'json' ? JSON.stringify(v) : c.type === 'decimal' ? String(v) : c.type === 'date' ? dayOf(v, true) : v),
   sumText: (e) => `COALESCE(SUM(${e}), 0)::text`,
-  castParam: (c, ph) => (c.type === 'json' ? `${ph}::jsonb` : c.type === 'decimal' ? `${ph}::numeric` : c.type === 'int' ? `${ph}::integer` : ph)
+  castParam: (c, ph) => (c.type === 'json' ? `${ph}::jsonb` : c.type === 'decimal' ? `${ph}::numeric` : c.type === 'int' ? `${ph}::integer` : c.type === 'date' ? `${ph}::date` : ph)
 };
 
 /** The DDL for each schema step, as migrations the SDK's migrator applies in order (version = step). */
@@ -185,7 +191,7 @@ export const mysqlDialect: SqlDialect = {
   name: 'mysql',
   ph: () => '?',
   id: (n) => `\`${n}\``,
-  type: (c, indexed) => ({ uuid: 'CHAR(36)', text: indexed ? 'VARCHAR(255)' : 'TEXT', int: 'INT', decimal: `DECIMAL(18,${c.scale})`, bool: 'TINYINT(1)', timestamp: 'DATETIME(3)', json: 'JSON' } satisfies Record<ColType, string>)[c.type],
+  type: (c, indexed) => ({ uuid: 'CHAR(36)', text: indexed ? 'VARCHAR(255)' : 'TEXT', int: 'INT', decimal: `DECIMAL(18,${c.scale})`, bool: 'TINYINT(1)', timestamp: 'DATETIME(3)', date: 'DATE', json: 'JSON' } satisfies Record<ColType, string>)[c.type],
   forUpdate: ' FOR UPDATE',
   skipLocked: ' FOR UPDATE SKIP LOCKED',
   insertIgnore: (t, cols, ph, key) => `INSERT INTO ${t} (${cols.join(', ')}) VALUES (${ph.join(', ')}) ON DUPLICATE KEY UPDATE ${key} = ${key}`,
@@ -197,11 +203,12 @@ export const mysqlDialect: SqlDialect = {
       case 'decimal': return String(v);
       case 'bool': return v === 1 || v === true || v === '1';
       case 'timestamp': return v instanceof Date ? v : new Date(String(v).replace(' ', 'T') + 'Z');
+      case 'date': return dayOf(v, true);
       case 'json': return (typeof v === 'string' ? JSON.parse(v) : v) as Value;
       default: return Buffer.isBuffer(v) ? v.toString('utf8') : String(v);
     }
   },
-  write: (c, v) => (v === null || v === undefined ? null : c.type === 'json' ? JSON.stringify(v) : c.type === 'decimal' ? String(v) : c.type === 'bool' ? (v ? 1 : 0) : c.type === 'timestamp' ? (v instanceof Date ? v : new Date(String(v))) : v),
+  write: (c, v) => (v === null || v === undefined ? null : c.type === 'json' ? JSON.stringify(v) : c.type === 'decimal' ? String(v) : c.type === 'bool' ? (v ? 1 : 0) : c.type === 'date' ? dayOf(v, true) : c.type === 'timestamp' ? (v instanceof Date ? v : new Date(String(v))) : v),
   sumText: (e) => `CAST(COALESCE(SUM(${e}), 0) AS CHAR)`,
   castParam: (c, ph) => (c.type === 'json' ? `CAST(${ph} AS JSON)` : ph),
   tableSuffix: ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin'

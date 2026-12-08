@@ -1,5 +1,5 @@
-import { HttpError, type Db, type Tx } from '@crm/app-sdk';
-import { badRequest, businessDay, id, now } from './common.js';
+import { HttpError, type Records, type RecordsTx } from '@crm/app-sdk';
+import { badRequest, businessDay, id, now, pick } from './common.js';
 import { formatScaled, parseScaled } from './money.js';
 
 export interface RecordPaymentInput {
@@ -23,35 +23,30 @@ export interface RecordPaymentResult { duplicate: boolean; paymentId?: string; a
  * Safe under retries and concurrency: invoices are locked first, a provider payment is recorded once (unique provider_ref),
  * one allocation per (payment, invoice), amount_paid can never exceed the total, one ledger row per payment.
  */
-export async function recordPayment(t: Tx, p: RecordPaymentInput): Promise<RecordPaymentResult> {
-  const db = t.db;
+export async function recordPayment(t: RecordsTx, p: RecordPaymentInput): Promise<RecordPaymentResult> {
+  const db = t.rec;
   if (p.amount <= 0n) throw badRequest('Amount must be greater than zero');
 
   // 1) lock the target invoice(s) first (lock order: invoices, then payment rows)
   type Inv = { id: string; invoice_no: string; order_id: string | null; total: string; amount_paid: string; status: string };
   let targets: Inv[];
   if (p.invoiceId) {
-    const inv = (await db.query<Inv>(`SELECT id, invoice_no, order_id, total::text, amount_paid::text, status FROM inv_invoices WHERE id = $1 AND customer_id = $2 AND type = 'invoice' FOR UPDATE`,
-      [p.invoiceId, p.customerId]))[0];
+    const inv = (await db.find('invoices', { id: p.invoiceId, customer_id: p.customerId, type: 'invoice' }, { forUpdate: true }))[0] as Inv | undefined;
     if (!inv) throw badRequest('Invoice not found for this customer');
     const payable = inv.status === 'issued' || inv.status === 'partially_paid';
     if (!payable && p.strict) throw new HttpError(409, 'invoice_not_payable', `Invoice ${inv.invoice_no} is ${inv.status}`);
     targets = payable ? [inv] : [];
   } else {
-    targets = await db.query<Inv>(
-      `SELECT id, invoice_no, order_id, total::text, amount_paid::text, status FROM inv_invoices
-        WHERE customer_id = $1 AND type = 'invoice' AND status IN ('issued', 'partially_paid')
-        ORDER BY due_date, issue_date, invoice_no, id FOR UPDATE`, [p.customerId]);
+    targets = await db.find('invoices', { customer_id: p.customerId, type: 'invoice', status: { in: ['issued', 'partially_paid'] } },
+      { orderBy: [['due_date', 'asc'], ['issue_date', 'asc'], ['invoice_no', 'asc'], ['id', 'asc']], forUpdate: true }) as unknown as Inv[];
   }
 
   // 2) a gateway payment seen before is a no-op
-  if (p.providerRef && (await db.query('SELECT 1 AS x FROM inv_payments WHERE provider = $1 AND provider_ref = $2', [p.provider ?? null, p.providerRef])).length)
+  if (p.providerRef && (await db.count('payments', { provider: p.provider ?? null, provider_ref: p.providerRef })))
     return { duplicate: true, allocations: [], unallocated: '0.00' };
   const paymentId = id(); const paidAt = p.paidAt ?? now();
-  await db.execute(
-    `INSERT INTO inv_payments (id, customer_id, invoice_id, method, amount, currency, status, provider, provider_ref, recorded_by, paid_at, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,'captured',$7,$8,$9,$10,$11)`,
-    [paymentId, p.customerId, p.invoiceId ?? null, p.method, formatScaled(p.amount, 2), p.currency, p.provider ?? null, p.providerRef ?? null, p.recordedBy ?? null, paidAt, now()]);
+  await db.insert('payments', { id: paymentId, customer_id: p.customerId, invoice_id: p.invoiceId ?? null, method: p.method, amount: formatScaled(p.amount, 2), currency: p.currency,
+    status: 'captured', provider: p.provider ?? null, provider_ref: p.providerRef ?? null, recorded_by: p.recordedBy ?? null, paid_at: paidAt, created_at: now() });
 
   let remaining = p.amount;
   const allocations: RecordPaymentResult['allocations'] = [];
@@ -62,28 +57,25 @@ export async function recordPayment(t: Tx, p: RecordPaymentInput): Promise<Recor
     if (due <= 0n) continue;
     const take = remaining < due ? remaining : due;
     const newPaid = paid + take;
-    await db.execute('INSERT INTO inv_payment_allocations (id, payment_id, invoice_id, amount, created_at) VALUES ($1,$2,$3,$4,$5)', [id(), paymentId, inv.id, formatScaled(take, 2), now()]);
-    await db.execute('UPDATE inv_invoices SET amount_paid = $2, status = $3 WHERE id = $1', [inv.id, formatScaled(newPaid, 2), newPaid === total ? 'paid' : 'partially_paid']);
-    if (inv.order_id) await db.execute('UPDATE inv_orders SET payment_status = $2 WHERE id = $1', [inv.order_id, newPaid === total ? 'paid' : 'partial']);
+    await db.insert('payment_allocations', { id: id(), payment_id: paymentId, invoice_id: inv.id, amount: formatScaled(take, 2), created_at: now() });
+    await db.update('invoices', { id: inv.id }, { amount_paid: formatScaled(newPaid, 2), status: newPaid === total ? 'paid' : 'partially_paid' });   // never above the total (take <= due)
+    if (inv.order_id) await db.update('orders', { id: inv.order_id }, { payment_status: newPaid === total ? 'paid' : 'partial' });
     allocations.push({ invoiceId: inv.id, invoiceNo: inv.invoice_no, amount: formatScaled(take, 2) });
     remaining -= take;
   }
   // ledger: the whole receipt reduces what the customer owes (an unallocated part is an advance)
-  await db.execute(
-    `INSERT INTO inv_ledger_entries (id, customer_id, entry_type, debit, credit, ref_type, ref_id, entry_date, narration, created_at)
-     VALUES ($1,$2,'payment',0,$3,'payment',$4,$5,$6,$7)`,
-    [id(), p.customerId, formatScaled(p.amount, 2), paymentId, businessDay(p.timezone, paidAt), `Payment (${p.method})${p.providerRef ? ' ' + p.providerRef : ''}`, now()]);
+  await db.insert('ledger_entries', { id: id(), customer_id: p.customerId, entry_type: 'payment', debit: '0.00', credit: formatScaled(p.amount, 2), ref_type: 'payment', ref_id: paymentId,
+    entry_date: businessDay(p.timezone, paidAt), narration: `Payment (${p.method})${p.providerRef ? ' ' + p.providerRef : ''}`, created_at: now() });
   await t.publish('payment.received', { paymentId, customerId: p.customerId, amount: formatScaled(p.amount, 2), allocations: allocations.length });
   return { duplicate: false, paymentId, allocations, unallocated: formatScaled(remaining, 2) };
 }
 
-export async function ledger(db: Db, customerId: string, limit = 200) {
-  return db.query(`SELECT id, entry_type, debit, credit, ref_type, ref_id, entry_date, narration FROM inv_ledger_entries WHERE customer_id = $1
-     ORDER BY entry_date, created_at, id LIMIT ${Math.min(1000, Math.max(1, limit))}`, [customerId]);
+export async function ledger(rec: Records, customerId: string, limit = 200) {
+  return (await rec.find('ledger_entries', { customer_id: customerId }, { orderBy: [['entry_date', 'asc'], ['created_at', 'asc'], ['id', 'asc']], limit: Math.min(1000, Math.max(1, limit)) }))
+    .map((r) => pick(r, ['id', 'entry_type', 'debit', 'credit', 'ref_type', 'ref_id', 'entry_date', 'narration']));
 }
 
-export async function listPayments(db: Db, q: { customerId?: string; limit: number; offset: number }) {
-  const vals: unknown[] = []; let where = '';
-  if (q.customerId) { vals.push(q.customerId); where = 'WHERE customer_id = $1'; }
-  return db.query(`SELECT id, customer_id, invoice_id, method, amount, currency, provider_ref, paid_at FROM inv_payments ${where} ORDER BY paid_at DESC, id DESC LIMIT ${q.limit} OFFSET ${q.offset}`, vals);
+export async function listPayments(rec: Records, q: { customerId?: string; limit: number; offset: number }) {
+  return (await rec.find('payments', q.customerId ? { customer_id: q.customerId } : {}, { orderBy: [['paid_at', 'desc'], ['id', 'desc']], limit: q.limit, offset: q.offset }))
+    .map((r) => pick(r, ['id', 'customer_id', 'invoice_id', 'method', 'amount', 'currency', 'provider_ref', 'paid_at']));
 }

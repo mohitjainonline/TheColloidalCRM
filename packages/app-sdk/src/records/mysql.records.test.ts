@@ -49,7 +49,7 @@ test('mysql: DDL from the schema (indexed text becomes VARCHAR, exact decimals, 
   await storeFor(url);                                                                      // a restart: nothing twice
   const c = await mysql.createConnection(tls(url));
   const [v] = await c.query('SELECT version FROM rct_schema_version ORDER BY version');
-  assert.deepEqual((v as { version: number }[]).map((x) => x.version), [1, 2]);
+  assert.deepEqual((v as { version: number }[]).map((x) => x.version), [1, 2, 3]);
   await c.end();
   await assert.rejects(storeFor(url, 'T2'), { code: 'datastore_belongs_to_other' });
   assert.deepEqual(toQuestionMarks('SELECT $2, $1, $2', ['a', 'b']), { sql: 'SELECT ?, ?, ?', params: ['b', 'a', 'b'] });

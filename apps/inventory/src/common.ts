@@ -1,4 +1,4 @@
-import { HttpError, uuidv7, type Db, type TenantContext } from '@crm/app-sdk';
+import { HttpError, uuidv7, type Records, type TenantContext } from '@crm/app-sdk';
 
 /** Who is acting: a person (via the gateway) or another app / a channel (userId null). */
 export interface Actor { tenantId: string; userId: string | null; perms: string[] }
@@ -20,22 +20,30 @@ export function addDays(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10);
 }
 
-/** Gap-free document numbers (ORD-00001, INV-00001), taken under a row lock in the caller's transaction. */
-export async function nextNumber(db: Db, code: 'order' | 'invoice'): Promise<string> {
-  const r = (await db.query<{ prefix: string; next_value: number; padding: number }>('SELECT prefix, next_value, padding FROM inv_sequences WHERE code = $1 FOR UPDATE', [code]))[0];
-  if (!r) throw new Error(`Number sequence '${code}' missing`);
-  await db.execute('UPDATE inv_sequences SET next_value = next_value + 1 WHERE code = $1', [code]);
-  return `${r.prefix}${String(r.next_value).padStart(r.padding, '0')}`;
+/** Document number series; a store made by the records schema starts them on first use. */
+const SERIES = { order: { prefix: 'ORD-', padding: 5 }, invoice: { prefix: 'INV-', padding: 5 } } as const;
+
+/** Gap-free document numbers (ORD-00001, INV-00001), taken under a lock in the caller's transaction (never twice). */
+export async function nextNumber(rec: Records, code: 'order' | 'invoice'): Promise<string> {
+  await rec.lock(`inv-seq:${code}`);
+  const r = await rec.get('sequences', code, { forUpdate: true });
+  if (!r) {
+    const d = SERIES[code];
+    await rec.insert('sequences', { code, prefix: d.prefix, next_value: 2, padding: d.padding });
+    return `${d.prefix}${'1'.padStart(d.padding, '0')}`;
+  }
+  await rec.update('sequences', { code }, { next_value: { inc: 1 } });
+  return `${r.prefix as string}${String(r.next_value).padStart(r.padding as number, '0')}`;
 }
 
-export async function setting(db: Db, key: string): Promise<string | undefined> {
-  return (await db.query<{ value: string }>('SELECT value FROM inv_settings WHERE key = $1', [key]))[0]?.value;
+export async function setting(rec: Records, key: string): Promise<string | undefined> {
+  return (await rec.get('settings', key))?.value as string | undefined;
 }
-export async function setSetting(db: Db, key: string, value: string): Promise<void> {
-  if (!(await db.execute('UPDATE inv_settings SET value = $2 WHERE key = $1', [key, value]))) await db.execute('INSERT INTO inv_settings (key, value) VALUES ($1, $2)', [key, value]);
+export async function setSetting(rec: Records, key: string, value: string): Promise<void> {
+  if (!(await rec.update('settings', { key }, { value }))) await rec.insert('settings', { key, value });
 }
-export const stockTrackingOn = async (db: Db) => (await setting(db, 'stock_tracking')) === 'true';
+export const stockTrackingOn = async (rec: Records) => (await setting(rec, 'stock_tracking')) === 'true';
 
 export const id = uuidv7;
-/** IN-list placeholders starting at $start (portable; no array parameters). */
-export const inList = (n: number, start = 1) => Array.from({ length: n }, (_, i) => `$${start + i}`).join(', ');
+/** Only the named fields of a row (what an API answer shows), missing ones as null. */
+export const pick = (r: Record<string, unknown>, cols: readonly string[]) => Object.fromEntries(cols.map((k) => [k, r[k] ?? null]));

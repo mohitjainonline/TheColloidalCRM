@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { HttpError, type CoreClient, type Db, type QuoteLine, type TenantStore, type Tx } from '@crm/app-sdk';
-import { type Actor, badRequest, can, id, nextNumber, notFound, now, seesCustomer, stockTrackingOn } from './common.js';
+import { HttpError, type CoreClient, type QuoteLine, type Records, type RecordsTx, type TenantStore } from '@crm/app-sdk';
+import { type Actor, badRequest, can, id, nextNumber, notFound, now, pick, seesCustomer, stockTrackingOn } from './common.js';
 import { formatScaled, parseScaled } from './money.js';
 import { consumeOrderStock, releaseOrderStock, reserveStock } from './stock.js';
 
@@ -14,29 +14,27 @@ export interface CreateOrderInput {
 }
 type Quote = Extract<QuoteLine, { ok: true }>;
 
-export async function loadOrder(db: Db, orderId: string) {
-  const o = (await db.query<Record<string, unknown>>('SELECT * FROM inv_orders WHERE id = $1', [orderId]))[0];
+const LINE_COLS = ['id', 'line_no', 'product_id', 'sku_snapshot', 'name_snapshot', 'hsn_sac', 'qty', 'uom', 'list_price', 'unit_price', 'discount_amt', 'tax_rate',
+  'tax_amt', 'line_total', 'price_source', 'price_rule_id', 'calc_details', 'track_stock', 'shipped_qty'] as const;
+
+export async function loadOrder(rec: Records, orderId: string) {
+  const o = await rec.get('orders', orderId) as Record<string, unknown> | undefined;
   if (!o) return undefined;
-  o.lines = await db.query(
-    `SELECT id, line_no, product_id, sku_snapshot, name_snapshot, hsn_sac, qty, uom, list_price, unit_price, discount_amt, tax_rate,
-            tax_amt, line_total, price_source, price_rule_id, calc_details, track_stock, shipped_qty
-       FROM inv_order_lines WHERE order_id = $1 ORDER BY line_no`, [orderId]);
+  o.lines = (await rec.find('order_lines', { order_id: orderId }, { orderBy: [['line_no', 'asc']] })).map((l) => pick(l, LINE_COLS));
   return o;
 }
 
-export async function listOrders(db: Db, q: { customerId?: string; status?: string; orderNo?: string; limit: number; offset: number }) {
-  const vals: unknown[] = []; const where: string[] = [];
-  if (q.orderNo) { vals.push(q.orderNo.toUpperCase()); where.push(`upper(order_no) = $${vals.length}`); }
-  if (q.customerId) { vals.push(q.customerId); where.push(`customer_id = $${vals.length}`); }
-  if (q.status) { vals.push(q.status); where.push(`status = $${vals.length}`); }
-  return db.query(`SELECT id, order_no, customer_id, customer_name, source, status, approval_status, payment_status, fulfilment_status, total, created_at
-     FROM inv_orders ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC, id DESC LIMIT ${q.limit} OFFSET ${q.offset}`, vals);
+export async function listOrders(rec: Records, q: { customerId?: string; status?: string; orderNo?: string; limit: number; offset: number }) {
+  // order numbers are stored in capitals (ORD-00001): a search in any case finds them
+  const where = { ...(q.orderNo ? { order_no: q.orderNo.toUpperCase() } : {}), ...(q.customerId ? { customer_id: q.customerId } : {}), ...(q.status ? { status: q.status } : {}) };
+  return (await rec.find('orders', where, { orderBy: [['created_at', 'desc'], ['id', 'desc']], limit: q.limit, offset: q.offset }))
+    .map((o) => pick(o, ['id', 'order_no', 'customer_id', 'customer_name', 'source', 'status', 'approval_status', 'payment_status', 'fulfilment_status', 'total', 'created_at']));
 }
 
 /** Customer ledger balance: opening balance (core) + invoices - payments (this app). */
-export async function outstanding(db: Db, customerId: string, openingBalance: string): Promise<bigint> {
-  const r = (await db.query<{ bal: string | null }>('SELECT SUM(debit - credit)::text AS bal FROM inv_ledger_entries WHERE customer_id = $1', [customerId]))[0];
-  return parseScaled(openingBalance ?? '0', 2) + parseScaled(r?.bal ?? '0', 2);
+export async function outstanding(rec: Records, customerId: string, openingBalance: string): Promise<bigint> {
+  const [debit, credit] = await Promise.all([rec.sum('ledger_entries', 'debit', { customer_id: customerId }), rec.sum('ledger_entries', 'credit', { customer_id: customerId })]);
+  return parseScaled(openingBalance ?? '0', 2) + parseScaled(debit, 2) - parseScaled(credit, 2);
 }
 
 /**
@@ -71,9 +69,9 @@ export async function createOrder(core: CoreClient, store: TenantStore, a: Actor
   const total = linesTotal + shipping;
 
   let ran = false;   // false after once(): the stored result of an earlier request with this key
-  const result = await store.once(`order.create:${idemKey}`, async (t: Tx) => {
+  const result = await store.onceRecords(`order.create:${idemKey}`, async (t: RecordsTx) => {
     ran = true;
-    const db = t.db;
+    const db = t.rec;
     // ---- credit check + approval policy (the rule applied is recorded on the order)
     const policy = (cust.credit_policy ?? ws.settings.creditPolicy) as 'block' | 'approval' | 'flag';
     const limit = cust.credit_limit === null ? null : parseScaled(cust.credit_limit, 2);
@@ -86,27 +84,25 @@ export async function createOrder(core: CoreClient, store: TenantStore, a: Actor
     if (threshold !== null && total > threshold) { needsApproval = true; reason = reason ? `${reason}; order value above approval threshold` : 'order value above approval threshold'; }
     const creditCheck = { policy, limit: limit === null ? null : formatScaled(limit, 2), outstanding: formatScaled(owed, 2), orderTotal: formatScaled(total, 2), exceeded, flagged: exceeded && policy === 'flag', approvalReason: reason };
 
-    if (input.externalRef && (await db.query('SELECT 1 AS x FROM inv_orders WHERE source = $1 AND external_ref = $2', [input.source, input.externalRef])).length)
+    if (input.externalRef && (await db.count('orders', { source: input.source, external_ref: input.externalRef })))
       throw new HttpError(409, 'duplicate_external_ref', 'An order for this message already exists');
 
     const status = needsApproval ? 'pending_approval' : 'confirmed';
     const orderId = id(); const orderNo = await nextNumber(db, 'order'); const at = now();
-    await db.execute(
-      `INSERT INTO inv_orders (id, order_no, customer_id, customer_name, source, external_ref, created_by, salesperson_id, status, approval_status,
-                               subtotal, discount_total, tax_total, shipping_charge, total, payment_terms_days, credit_check, notes, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$19)`,
-      [orderId, orderNo, cust.id, cust.business_name, input.source, input.externalRef ?? null, a.userId, cust.assigned_user_id ?? a.userId, status,
-       needsApproval ? 'pending' : 'not_required', formatScaled(taxable, 2), formatScaled(disc, 2), formatScaled(tax, 2), formatScaled(shipping, 2),
-       formatScaled(total, 2), cust.payment_terms_days, JSON.stringify(creditCheck), input.notes ?? null, at]);
+    await db.insert('orders', {
+      id: orderId, order_no: orderNo, customer_id: cust.id, customer_name: cust.business_name, source: input.source, external_ref: input.externalRef ?? null,
+      created_by: a.userId, salesperson_id: cust.assigned_user_id ?? a.userId, status, approval_status: needsApproval ? 'pending' : 'not_required',
+      payment_status: 'unpaid', fulfilment_status: 'none', subtotal: formatScaled(taxable, 2), discount_total: formatScaled(disc, 2), tax_total: formatScaled(tax, 2),
+      shipping_charge: formatScaled(shipping, 2), total: formatScaled(total, 2), payment_terms_days: cust.payment_terms_days ?? null, credit_check: creditCheck,
+      notes: input.notes ?? null, cancel_reason: null, created_at: at, updated_at: at });
     let n = 1;
     for (const q of quotes) {
       const p = prods.get(q.productId)!;
-      await db.execute(
-        `INSERT INTO inv_order_lines (id, order_id, line_no, product_id, sku_snapshot, name_snapshot, hsn_sac, qty, uom, list_price, unit_price,
-                                      discount_amt, tax_rate, tax_amt, line_total, price_source, price_rule_id, calc_details, track_stock)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-        [id(), orderId, n++, q.productId, q.sku, q.name, p.hsn_sac, q.qty, p.uom, q.listPrice, q.unitPrice, q.discountAmt, q.taxRate, q.taxAmt,
-         q.lineTotal, q.priceSource, q.priceRuleId, JSON.stringify(q.calcDetails ?? null), p.track_stock]);
+      await db.insert('order_lines', {
+        id: id(), order_id: orderId, line_no: n++, product_id: q.productId, sku_snapshot: q.sku, name_snapshot: q.name, hsn_sac: p.hsn_sac ?? null,
+        qty: formatScaled(parseScaled(String(q.qty), 3), 3), uom: p.uom, list_price: String(q.listPrice), unit_price: String(q.unitPrice), discount_amt: String(q.discountAmt),
+        tax_rate: String(q.taxRate), tax_amt: String(q.taxAmt), line_total: String(q.lineTotal), price_source: q.priceSource, price_rule_id: q.priceRuleId ?? null,
+        calc_details: (q.calcDetails ?? null) as Record<string, unknown> | null, track_stock: !!p.track_stock, shipped_qty: '0.000' });
     }
     // ---- stock (sorted: the same lock order for every order, so concurrent orders cannot deadlock)
     if (await stockTrackingOn(db)) for (const q of [...quotes].sort((x, y) => x.productId.localeCompare(y.productId)))
@@ -120,9 +116,8 @@ export async function createOrder(core: CoreClient, store: TenantStore, a: Actor
   return { order: result.order, replayed: !ran };
 }
 
-async function history(db: Db, a: Actor, orderId: string, from: string | null, to: string, reason: string | null) {
-  await db.execute('INSERT INTO inv_order_status_history (id, order_id, from_status, to_status, changed_by, reason, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-    [id(), orderId, from, to, a.userId, reason, now()]);
+async function history(rec: Records, a: Actor, orderId: string, from: string | null, to: string, reason: string | null) {
+  await rec.insert('order_status_history', { id: id(), order_id: orderId, from_status: from, to_status: to, changed_by: a.userId, reason, created_at: now() });
 }
 
 // ------------------------------------------------------------------ lifecycle
@@ -135,26 +130,26 @@ const TRANSITIONS: Record<string, string[]> = {
 };
 
 /** Move an order on. The caller has checked the person may see this customer (assigned) where needed. */
-export async function changeStatus(t: Tx, a: Actor, orderId: string, to: string, opts: { reason?: string } = {}) {
-  const db = t.db;
-  const o = (await db.query<{ id: string; status: string; created_by: string | null }>('SELECT id, status, created_by FROM inv_orders WHERE id = $1 FOR UPDATE', [orderId]))[0];
+export async function changeStatus(t: RecordsTx, a: Actor, orderId: string, to: string, opts: { reason?: string } = {}) {
+  const db = t.rec;
+  const o = await db.get('orders', orderId, { forUpdate: true }) as { id: string; status: string; created_by: string | null; approval_status: string } | undefined;
   if (!o) throw notFound('Order');
   if (!TRANSITIONS[o.status]?.includes(to)) throw new HttpError(409, 'invalid_transition', `Cannot move order from ${o.status} to ${to}`);
   if (o.status === 'pending_approval' && to === 'confirmed') {
     if (o.created_by && o.created_by === a.userId && !a.perms.includes('*')) throw new HttpError(403, 'forbidden', 'You cannot approve your own order');
-    await db.execute(`UPDATE inv_orders SET approval_status = 'approved' WHERE id = $1`, [orderId]);
+    await db.update('orders', { id: orderId }, { approval_status: 'approved' });
   }
   if (to === 'cancelled') {
     if (!opts.reason) throw badRequest('A cancellation reason is required');
     await releaseOrderStock(db, orderId);
-    await db.execute(`UPDATE inv_orders SET cancel_reason = $2, approval_status = CASE WHEN approval_status = 'pending' THEN 'rejected' ELSE approval_status END WHERE id = $1`, [orderId, opts.reason]);
+    await db.update('orders', { id: orderId }, { cancel_reason: opts.reason, ...(o.approval_status === 'pending' ? { approval_status: 'rejected' } : {}) });
   }
   if (to === 'dispatched') {
     await consumeOrderStock(db, orderId);
-    await db.execute('UPDATE inv_order_lines SET shipped_qty = qty WHERE order_id = $1', [orderId]);
-    await db.execute(`UPDATE inv_orders SET fulfilment_status = 'full' WHERE id = $1`, [orderId]);
+    for (const l of await db.find('order_lines', { order_id: orderId })) await db.update('order_lines', { id: l.id as string }, { shipped_qty: l.qty as string });
+    await db.update('orders', { id: orderId }, { fulfilment_status: 'full' });
   }
-  await db.execute('UPDATE inv_orders SET status = $2, updated_at = $3 WHERE id = $1', [orderId, to, now()]);
+  await db.update('orders', { id: orderId }, { status: to, updated_at: now() });
   await history(db, a, orderId, o.status, to, opts.reason ?? null);
   await t.publish('order.status_changed', { orderId, from: o.status, to });
   return loadOrder(db, orderId);

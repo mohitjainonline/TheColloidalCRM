@@ -32,13 +32,13 @@ for (const c of recordsContract) {
 test('sheets: the schema becomes tabs (prefix, header, protected), _meta has one row per step, the store is claimed for one workspace', async () => {
   const { id, stores } = await fresh();
   assert.deepEqual(google.titles(id).sort(), ['_meta', 'rct_idempotency', 'rct_items', 'rct_jobs', 'rct_outbox', 'rct_processed_events', 'rct_store_owner'].sort());
-  assert.deepEqual(google.grid(id, 'rct_items')[0], ['id', 'sku', 'qty', 'price', 'active', 'data', 'created_at', 'note', 'color']);   // step 2 added "color"
-  assert.deepEqual(google.grid(id, '_meta').slice(1).map((r) => [r[0], r[1]]), [['rct_', '1'], ['rct_', '2']]);
+  assert.deepEqual(google.grid(id, 'rct_items')[0], ['id', 'sku', 'qty', 'price', 'active', 'data', 'created_at', 'note', 'color', 'due']);   // steps 2 and 3 added "color" and "due"
+  assert.deepEqual(google.grid(id, '_meta').slice(1).map((r) => [r[0], r[1]]), [['rct_', '1'], ['rct_', '2'], ['rct_', '3']]);
   assert.deepEqual(google.grid(id, 'rct_store_owner'), [['tenant_id'], ['T1']]);
   await assert.rejects(stores.forTenant('T2').then((s) => s.records(async () => 1)), { code: 'datastore_belongs_to_other' });
   const again = storesFor(id);   // a restart: nothing is applied twice
   await (await again.forTenant('T1')).records(async () => 1);
-  assert.equal(google.grid(id, '_meta').length, 3);
+  assert.equal(google.grid(id, '_meta').length, 4);
 });
 
 test('sheets: ONE batchUpdate per transaction whatever it changes; reads come from the cache; values are written as text', async () => {

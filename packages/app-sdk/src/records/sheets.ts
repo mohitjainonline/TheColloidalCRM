@@ -27,6 +27,7 @@ const encode = (c: Column, v: Value): string => {
   if (v === null || v === undefined) return '';
   switch (c.type) {
     case 'timestamp': return (v instanceof Date ? v : new Date(String(v))).toISOString();
+    case 'date': return v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
     case 'json': return JSON.stringify(v);
     case 'bool': return v ? 'true' : 'false';
     case 'int': return String(Math.trunc(Number(v)));

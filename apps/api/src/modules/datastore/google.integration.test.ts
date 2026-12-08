@@ -41,7 +41,7 @@ before(async () => {
   if (!enabled) return;
   const base = loadConfig();
   admin = createPool(base.DATABASE_ADMIN_URL!, 4);
-  const config = { ...base, DEV_APPS: 'hello', CORE_SIGNING_KEY: coreKeys.privateKey, APP_PUBLIC_KEYS: `hello=${Buffer.from(appKeys.publicKey).toString('base64')}`,
+  const config = { ...base, DEV_APPS: 'hello,demo-stock', CORE_SIGNING_KEY: coreKeys.privateKey, APP_PUBLIC_KEYS: `hello=${Buffer.from(appKeys.publicKey).toString('base64')}`,
     GOOGLE_CLIENT_ID: 'client-123.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'secret-xyz', GOOGLE_REDIRECT_URL: REDIRECT };
   app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 6), adminPool: admin, otpSender: { async send() {} }, googleFetch: fakeGoogle });
   off = await buildApp({ config: { ...config, GOOGLE_CLIENT_ID: undefined }, pool: createPool(config.DATABASE_URL, 2), adminPool: admin, otpSender: { async send() {} }, googleFetch: fakeGoogle });
@@ -128,8 +128,9 @@ test('GOOGLE SHEET: access removed at Google -> the store shows an error and the
 
 test('GOOGLE SHEET rules: only apps that support Sheets, only admins, one store per app, a stale or foreign state is refused, Google not set up -> hidden', { skip }, async () => {
   const t = await newTenant('gs4');
-  const inv = await call('POST', '/v1/data-stores/apps/inventory/google', t.accessToken, {});
-  assert.deepEqual([inv.statusCode, inv.json().error.code], [422, 'engine_not_supported']);   // Inventory: databases only (for now)
+  // every product app runs on a Sheet since R8; a (developer) app that declares only databases is refused
+  const inv = await call('POST', '/v1/data-stores/apps/demo-stock/google', t.accessToken, {});
+  assert.deepEqual([inv.statusCode, inv.json().error.code], [422, 'engine_not_supported']);
   const email = `sp-gs4-${run}@t.example`;
   const u = (await admin.query('INSERT INTO users (email, password_hash, full_name) VALUES ($1,$2,$3) RETURNING id', [email, await hashPassword(PW), 'sp'])).rows[0];
   await admin.query(`INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,(SELECT id FROM roles WHERE tenant_id=$1 AND name='salesperson'))`, [t.tenantId, u.id]);
