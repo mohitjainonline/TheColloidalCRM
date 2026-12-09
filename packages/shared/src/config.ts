@@ -55,7 +55,7 @@ const schema = z.object({
   HOSTED_DB_HOST: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),   // how app containers reach our Postgres (compose: postgres); default: DATABASE_OWNER_URL's host
   HOSTED_DB_PORT: z.coerce.number().int().optional(),
   HOSTED_DB_LIMIT_MB: z.coerce.number().int().min(10).default(500),
-  PUBLIC_EGRESS_IP: z.preprocess((v) => (v === '' ? undefined : v), z.string().ip().optional()), // shown to customers so they can allow-list us in their database firewall
+  PUBLIC_EGRESS_IP: z.preprocess((v) => (v === '' ? undefined : v), z.string().ip().optional()), // not shown in the app (owner, 2026-12-09); given on request for a customer's database firewall
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10), // per IP per minute on signup/login/refresh (raise only in tests)
   // Google Sheets as an app's store (P22): the platform's Google OAuth client (scope drive.file). Unset = the option is hidden.
   GOOGLE_CLIENT_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),

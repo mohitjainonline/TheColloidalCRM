@@ -28,7 +28,7 @@ const body = z.object({
   tlsMode: z.enum(['verify', 'require']).default('verify')
 }).strict();
 
-export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; egressIp?: string; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps }): Promise<void> {
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps }): Promise<void> {
   const guard = requirePerm('integration.manage');
   // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
   const recent = new Map<string, number[]>();
@@ -58,7 +58,6 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   };
 
   app.get('/v1/data-store', { preHandler: guard }, async (req) => ({
-    egressIp: d.egressIp ?? null,
     supportedEngines: SUPPORTED,
     latestSchemaVersion: await latestSchemaVersion(),
     store: await withTenant(d.pool, req.user.tid, async (c) => (await c.query(`SELECT ${PUBLIC} FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rows[0] ?? null)
@@ -158,8 +157,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   app.get('/v1/data-stores', { preHandler: guard }, async (req) => {
     const rows = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(`SELECT app_slug, kind, ${PUBLIC} FROM data_stores WHERE status <> 'disconnected' ORDER BY app_slug NULLS FIRST`)).rows);
     return {
-      egressIp: d.egressIp ?? null,
-      workspace: rows.find((r) => r.app_slug === null && r.kind === 'byodb') ?? null,
+        workspace: rows.find((r) => r.app_slug === null && r.kind === 'byodb') ?? null,
       apps: rows.filter((r) => r.app_slug !== null),
       hosted: d.hosted ? await d.hosted.usage(req.user.tid).catch(() => null) : null,   // our database for container apps, when there is one
       hostedAvailable: !!d.hosted?.enabled,

@@ -44,7 +44,7 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
       <label>Model name (as your provider calls it)</label><input required value={f.model} onChange={(e) => setF({ ...f, model: e.target.value })} />
       {f.provider === 'azure_openai' && <><label>Endpoint (https://&lt;resource&gt;.openai.azure.com)</label><input required style={{ width: '100%' }} value={f.endpoint} onChange={(e) => setF({ ...f, endpoint: e.target.value })} />
         <label>Deployment</label><input required value={f.deployment} onChange={(e) => setF({ ...f, deployment: e.target.value })} /><label>API version (e.g. 2024-10-21)</label><input required value={f.apiVersion} onChange={(e) => setF({ ...f, apiVersion: e.target.value })} /></>}
-      <label>API key</label><input required type="password" autoComplete="off" style={{ width: '100%' }} value={f.apiKey} onChange={(e) => setF({ ...f, apiKey: e.target.value })} />
+      <label>API key</label><input required type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" style={{ width: '100%' }} value={f.apiKey} onChange={(e) => setF({ ...f, apiKey: e.target.value })} />
       <p><button className="primary">Connect</button></p></form>
     <Msg err={err} note={note} /></div>);
 }
@@ -129,8 +129,8 @@ export function RazorpayPanel({ onChange }: { onChange: () => void }) {
       <p><button className="ghost" onClick={() => confirm('Disconnect Razorpay and delete its keys?') && act(() => api(`/v1/connections/${c.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></p></div>)}
     <form className="panel" onSubmit={add}><b>Connect Razorpay</b>
       <label>Key ID</label><input required value={f.keyId} onChange={(e) => setF({ ...f, keyId: e.target.value })} />
-      <label>Key secret</label><input required type="password" autoComplete="off" style={{ width: '100%' }} value={f.keySecret} onChange={(e) => setF({ ...f, keySecret: e.target.value })} />
-      <label>Webhook secret (you choose it, and enter the same in Razorpay)</label><input required type="password" autoComplete="off" style={{ width: '100%' }} value={f.webhookSecret} onChange={(e) => setF({ ...f, webhookSecret: e.target.value })} />
+      <label>Key secret</label><input required type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" style={{ width: '100%' }} value={f.keySecret} onChange={(e) => setF({ ...f, keySecret: e.target.value })} />
+      <label>Webhook secret (you choose it, and enter the same in Razorpay)</label><input required type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" style={{ width: '100%' }} value={f.webhookSecret} onChange={(e) => setF({ ...f, webhookSecret: e.target.value })} />
       <p><button className="primary">Connect</button></p></form>
     <Msg err={err} note={note} /></div>);
 }
@@ -207,13 +207,13 @@ export function DatabasePanel({ onChange }: { onChange: () => void }) {
         <button className="ghost" onClick={() => act(() => api('/v1/data-store/sync-profile', { method: 'POST', body: {} }), 'Business profile copied to your database')}>Sync business profile</button>
         <button className="ghost" onClick={() => act(async () => { const r = await api('/v1/data-store/check', { method: 'POST', body: {} }); if (!r.ok) throw new Error(STORE_ERR[r.category] ?? 'Check failed'); }, 'Connection is healthy')}>Check now</button>
         <button className="ghost" onClick={() => confirm('Disconnect your database? The stored credentials are deleted.') && act(() => api('/v1/data-store', { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></p></div>
-    : <form className="panel" onSubmit={runTest}><b>Connect PostgreSQL</b>
-      <p className="muted">Use an <b>empty database</b> (public schema) and a user that owns it: we create the tables and the pg_trgm and citext extensions. Allow our server in your firewall{info?.egressIp ? <>: <code>{info.egressIp}</code></> : ''}. TLS is required.</p>
+    : <form className="panel" onSubmit={runTest} autoComplete="off"><b>Connect PostgreSQL</b>
+      <p className="muted">Use an <b>empty database</b> (public schema) and a user that owns it: we create the tables and the pg_trgm and citext extensions. If your database has a firewall, write to us for the address to allow. TLS is required.</p>
       <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
         <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
         <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>
-      <div className="row"><div><label>User</label><input required autoComplete="off" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
-        <div><label>Password</label><input required type="password" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
+      <div className="row"><div><label>User</label><input required autoComplete="off" name="db-user" data-1p-ignore data-lpignore="true" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
+        <div><label>Password</label><input required type="password" autoComplete="new-password" name="db-password" data-1p-ignore data-lpignore="true" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
         <div><label>TLS</label><select value={f.tlsMode} onChange={(e) => setF({ ...f, tlsMode: e.target.value })}><option value="verify">verify certificate</option><option value="require">require (self-signed ok)</option></select></div></div>
       <p className="row"><button className="ghost">Test connection</button>
         <button type="button" className="primary" disabled={!res?.ok} onClick={() => confirm('From now on your customers, orders, stock, invoices and payments are stored in this database. Records created before this are NOT copied. Continue?') && act(async () => { await api('/v1/data-store', { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, 'Connected. Tables were created in your database; the password is stored encrypted and never shown again.')}>Connect</button></p>
@@ -260,13 +260,13 @@ export function AppDatabasePanel({ slug, name, onChange }: { slug: string; name:
       <p className="muted">For small shops: {name} keeps its data in a Google Sheet in <b>your</b> Google Drive. We can open only that one spreadsheet. Limits apply (one writer at a time, a few thousand rows); you can move to a database later.</p>
       <p><button type="button" className="ghost" onClick={() => act(async () => { const r = await api(`/v1/data-stores/apps/${slug}/google`, { body: {} }); window.location.href = r.url; }, 'Opening Google…')}>Connect Google Sheet</button></p></div>}
       <form className="panel" onSubmit={runTest} autoComplete="off"><b>Separate database for {name}</b>
-      <p className="muted">Use an empty database and a user that can create tables; {name} sets up its own tables. Allow our server in your firewall{info?.egressIp ? <>: <code>{info.egressIp}</code></> : ''}.</p>
+      <p className="muted">Use an empty database and a user that can create tables; {name} sets up its own tables. If your database has a firewall, write to us for the address to allow.</p>
       <div className="row"><div><label>Database type</label><select value={f.engine} onChange={(e) => { setRes(null); setF({ ...f, engine: e.target.value, port: e.target.value === 'mysql' ? '3306' : '5432' }); }}><option value="postgres">PostgreSQL</option><option value="mysql">MySQL 8</option></select></div></div>
       <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
         <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
         <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>
-      <div className="row"><div><label>User</label><input required autoComplete="off" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
-        <div><label>Password</label><input required type="password" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
+      <div className="row"><div><label>User</label><input required autoComplete="off" name="db-user" data-1p-ignore data-lpignore="true" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
+        <div><label>Password</label><input required type="password" autoComplete="new-password" name="db-password" data-1p-ignore data-lpignore="true" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
         <div><label>TLS</label><select value={f.tlsMode} onChange={(e) => setF({ ...f, tlsMode: e.target.value })}><option value="verify">verify certificate</option><option value="require">require (self-signed ok)</option></select></div></div>
       <p className="row"><button className="ghost">Test connection</button>
         <button type="button" className="primary" disabled={!res?.ok} onClick={() => act(async () => { await api(`/v1/data-stores/apps/${slug}`, { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, `Connected. ${name} now keeps its data there.`)}>Use this database</button></p>
@@ -308,8 +308,8 @@ function MoveDataPanel({ slug, name, onDone }: { slug: string; name: string; onD
         <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
           <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
           <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>
-        <div className="row"><div><label>User</label><input required autoComplete="off" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
-          <div><label>Password</label><input required type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
+        <div className="row"><div><label>User</label><input required autoComplete="off" name="db-user" data-1p-ignore data-lpignore="true" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
+          <div><label>Password</label><input required type="password" autoComplete="new-password" name="db-password" data-1p-ignore data-lpignore="true" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
           <div><label>TLS</label><select value={f.tlsMode} onChange={(e) => setF({ ...f, tlsMode: e.target.value })}><option value="verify">verify certificate</option><option value="require">require (self-signed ok)</option></select></div></div>
         <p className="row"><button className="primary" disabled={busy}>{busy ? 'Checking…' : 'Start move'}</button><button type="button" className="ghost" onClick={() => setOpen(false)}>Cancel</button></p></form>)}
     {err && <div className="err">{err}</div>}</div>);

@@ -14,7 +14,7 @@ By default One keeps each app's data for you, in a private database on our serve
 ## Connect your own database to an app
 
 1. Create an **empty** database and a user that can **create tables** in it. The app sets up its own tables (their names start with the app's short prefix, for example `inv_` for Inventory).
-2. Allow our server through your firewall. The **Database** panel shows the address to allow.
+2. If your database has a firewall that only lets in known addresses, write to us and we will tell you which address to allow.
 3. In One, open the **App Store**, find the app and press **Database**. Choose **PostgreSQL** or **MySQL 8**, then enter the host, port, database name, user and password.
 4. **TLS**: keep **verify certificate** when your database has a proper certificate (all cloud databases do). Choose **require (self-signed ok)** only for a server with its own self-signed certificate; the connection is still encrypted.
 5. Press **Test connection**. When it says **Works**, press **Use this database**.

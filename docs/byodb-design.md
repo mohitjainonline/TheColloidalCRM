@@ -114,7 +114,7 @@ Size of the change in today's code (counted in `apps/api/src`, excluding tests):
 **Setup flow (UI: Settings, Data store)**
 
 1. Choose the engine. Enter host, port, database name, user, password. Choose TLS mode (default: required, verify the certificate).
-2. Platform shows its **static egress IP** (65.21.58.10 today) for the customer's firewall allow-list.
+2. The platform has a **static egress IP**; it is not shown in the app (owner, 2026-12-09) and is given to a customer on request for their firewall allow-list.
 3. **Test:** DNS and public-address check, TLS, login, can create a table, latency.
 4. **Install schema:** runs the engine's migrations. This needs DDL rights. Recommended: the customer creates two users: `crm_migrator` (DDL, used only for install and upgrades and **not stored** by default, entered again per upgrade) and `crm_runtime` (DML only, stored in the vault).
 5. Store the connection in the vault (AAD is `tenantId:storeId`, as for other secrets). Mark the store `active`.
