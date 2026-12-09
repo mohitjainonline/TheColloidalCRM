@@ -88,7 +88,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 - ✅ **P35 (built 2026-12-06, live 2026-12-07): Sign in / Sign up with Google** — login page par Google ka "Sign in with Google" button (Google Identity Services). Server ID token ko Google ke tokeninfo se check karta hai: hamare client id ke liye, Google ka, expire nahi hua, email verified. Baaki Facebook jaisa (business name se signup, purane email ka takeover nahi). Migration 020. **Chalu karne ke liye:** Google Cloud me OAuth client (Web application; JavaScript origin `https://one.thecolloidal.com`) → `GOOGLE_CLIENT_ID` (wahi client Google Sheets ke liye bhi).
 - Baad me: Settings me "Connect Facebook" (password wale account ko Facebook se jodna).
 
-- ✅ **P36 (built 2026-12-07, not live): Notification center + live WhatsApp chats** — shell me 🔔 (aaj / pehle, unread count, mark read, desktop alerts opt-in); apps `core:notify` se bhejte hain; WhatsApp ka naya message = ek notification per chat (count ke saath), sirf jinhe wo chat dikhni chahiye; chats screen apne aap update (list 5 s, khuli chat 3 s), deep link `/c/<id>`. Migration 021.
+- ✅ **P36 (built and live 2026-12-07): Notification center + live WhatsApp chats** — shell me 🔔 (aaj / pehle, unread count, mark read, desktop alerts opt-in); apps `core:notify` se bhejte hain; WhatsApp ka naya message = ek notification per chat (count ke saath), sirf jinhe wo chat dikhni chahiye; chats screen apne aap update (list 5 s, khuli chat 3 s), deep link `/c/<id>`. Migration 021.
 
 ## F. Hosted DB + guides
 - ✅ **P31 (done 2026-11-28, before P11; size limit reported, not enforced; price open): Hosted Postgres add-on** (paid app): auto provisioning, backups, export.
