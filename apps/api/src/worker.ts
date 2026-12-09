@@ -3,6 +3,7 @@ import { createPool, withTenant, withTx } from '@crm/db';
 import { SecretVault, loadConfig } from '@crm/shared';
 import { pokeWhatsAppFlush } from './modules/whatsapp/routes.js';
 import { pokeApp } from './modules/apps-clients/poke.js';
+import { drain as drainInbound } from './modules/inbound/buffer.js';
 import { DataRouter } from './modules/datastore/router.js';
 import { pollOutboxOnce } from './modules/events/outbox.js';
 import { EntitlementGate } from './modules/marketplace/entitlements.js';
@@ -92,9 +93,19 @@ const lifecycleTimer = setInterval(() => { billing.runLifecycle().catch((e) => c
 // webhook deliveries (Connect other tools, P19): the app sends what is due for each workspace that has it
 const webhookTimer = setInterval(() => { pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'webhooks', 'deliver').catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 10000);
 
+// events from WhatsApp / payment gateways that an app could not take right away (P28): handed over in order
+let inboundBusy = false;
+const inboundTimer = setInterval(() => {
+  if (inboundBusy) return; inboundBusy = true;
+  drainInbound({ adminPool, vault, gate, signingKey: whatsappKey, ...whatsappTarget })
+    .then((r) => { if (r.delivered || r.expired || r.dropped) console.log('inbound buffer', JSON.stringify(r)); })
+    .catch((e) => console.error('inbound buffer failed', (e as Error).message)).finally(() => { inboundBusy = false; });
+}, 15000);
+
 const shutdown = async () => {
   stopping = true;
   clearInterval(flushTimer);
+  clearInterval(inboundTimer);
   clearInterval(webhookTimer);
   clearInterval(lifecycleTimer);
   clearInterval(busTimer);

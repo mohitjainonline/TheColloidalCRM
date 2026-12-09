@@ -27,6 +27,9 @@ export interface CoreWithInventory {
   invCall(method: 'GET' | 'POST' | 'PUT', url: string, tenantId: string, payload?: unknown, who?: { userId?: string; perms?: string[] }): Promise<LightMyRequestResponse>;
   /** A query in one workspace's hosted store database (where the apps keep their tables); [] when it does not exist yet. */
   storeQuery<T = Record<string, unknown>>(tenantId: string, sql: string, params?: unknown[]): Promise<T[]>;
+  /** Make an app unreachable (for one workspace, or all) until `up` is called. */
+  down(slug: string, tenantId?: string): void;
+  up(slug: string): void;
   /** What core's worker uses to call apps (e.g. pokeWhatsAppFlush). */
   opDeps: AppOpDeps & { adminPool: Pool };
   /** The WhatsApp connections exactly as core hands them to the WhatsApp app (its own signed call). */
@@ -51,7 +54,15 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
   const config = { ...base, CORE_SIGNING_KEY: coreKeys.privateKey, APP_PUBLIC_KEYS: `inventory=${Buffer.from(invKeys.publicKey).toString('base64')},payments=${Buffer.from(payKeys.publicKey).toString('base64')},whatsapp=${Buffer.from(waKeys.publicKey).toString('base64')},ai=${Buffer.from(aiKeys.publicKey).toString('base64')},webhooks=${Buffer.from(whKeys.publicKey).toString('base64')}`,
     HOSTED_DB_ENABLED: true, HOSTED_DB_HOST: '127.0.0.1', HOSTED_DB_PORT: Number(new URL(base.DATABASE_URL).port), ...extra.config };
   let invUrl = '', payUrl = '', waUrl = '', aiUrl = '', whUrl = '';
-  const appFetch: typeof fetch = (input, init) => fetch(String(input).replace('http://app-inventory:8080', invUrl).replace('http://app-payments:8080', payUrl).replace('http://app-whatsapp:8080', waUrl).replace('http://app-ai:8080', aiUrl).replace('http://app-webhooks:8080', whUrl), init);
+  // tests can make an app unreachable (as while its container restarts), for every workspace or one
+  const faults: { slug: string; tenantId?: string }[] = [];
+  const appFetch: typeof fetch = (input, init) => {
+    const u = String(input);
+    const tid = (() => { try { const t = (init?.headers as Record<string, string> | undefined)?.[INTERNAL_HEADER]; return t ? JSON.parse(Buffer.from(t.split('.')[1]!, 'base64url').toString()).tid as string : undefined; } catch { return undefined; } })();
+    if (faults.some((f) => u.startsWith(`http://app-${f.slug}:8080`) && (!f.tenantId || f.tenantId === tid))) return Promise.reject(new TypeError('fetch failed'));
+    return realAppFetch(input, init);
+  };
+  const realAppFetch: typeof fetch = (input, init) => fetch(String(input).replace('http://app-inventory:8080', invUrl).replace('http://app-payments:8080', payUrl).replace('http://app-whatsapp:8080', waUrl).replace('http://app-ai:8080', aiUrl).replace('http://app-webhooks:8080', whUrl), init);
   const { config: _c, payments: payOpts, whatsapp: waOpts, ai: aiOpts, webhooks: whOpts, ...deps } = extra;
   let bus: EventBus | undefined;
   const core = await buildApp({ otpSender: { async send() {} }, ...deps, config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, appFetch,
@@ -107,7 +118,9 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
   };
   const opDeps = { adminPool: admin, gate: new EntitlementGate(admin), signingKey: loadSigningKey(config.CORE_SIGNING_KEY), endpoints: new Map<string, string>(), timeoutMs: 15_000, fetch: appFetch };
   const waConnections: CoreWithInventory['waConnections'] = (tenantId) => waCore.connections.list(tenantId, 'whatsapp') as never;
-  return { core, inv, pay, wa, ai, hooks, bus: bus!, admin, config, invCall, storeQuery, opDeps, waConnections, async close() {
+  const down = (slug: string, tenantId?: string) => { faults.push({ slug, tenantId }); };
+  const up = (slug: string) => { for (let i = faults.length - 1; i >= 0; i--) if (faults[i]!.slug === slug) faults.splice(i, 1); };
+  return { core, inv, pay, wa, ai, hooks, bus: bus!, admin, config, invCall, storeQuery, opDeps, waConnections, down, up, async close() {
     for (const p of storePools.values()) await p.end().catch(() => {});
     await hooks.close(); await whStores.close(); await ai.close(); await aiStores.close(); await wa.close(); await waStores.close(); await pay.close(); await payStores.close(); await inv.close(); await stores.close(); await core.close();
     // the hosted databases this run created

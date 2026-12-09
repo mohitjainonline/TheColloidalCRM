@@ -7,6 +7,7 @@ import { AppError, SecretVault, notFound } from '@crm/shared';
 import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
 import { callAppOp, type AppOpDeps } from '../apps-clients/app-op.js';
+import { deliver } from '../inbound/buffer.js';
 import { parseMetaWebhook, verifyMetaSignature, type InboundMessage, type StatusUpdate } from './meta.js';
 import { MetaError, newPin, type MetaGraph } from './embedded-signup.js';
 
@@ -74,10 +75,11 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
         if (acc && (await appOn(acc.tenant_id))) bucket(acc.tenant_id).statuses.push(s);
       }
       for (const [tid, b] of per) {
-        // one workspace failing (its database down, the app restarting) must not lose the others: Meta retries the whole delivery
-        const out = await callAppOp<{ results: string[] }>(d, 'whatsapp', 'inbound', tid, {
+        // one workspace failing (its database down, the app restarting) must not hold up the others or lose its messages:
+        // core keeps them (encrypted) and hands them over in order when the app can take them (P28)
+        const r = await deliver<{ results: string[] }>(d, tid, 'whatsapp', 'inbound', {
           messages: b.messages.map(({ at: _at, phoneNumberId: _p, ...m }) => m), statuses: b.statuses.map(({ phoneNumberId: _p, ...s }) => s) });
-        b.messages.forEach((m, n) => { results[m.at] = out.results[n] ?? 'handled'; });
+        b.messages.forEach((m, n) => { results[m.at] = r.buffered ? 'buffered' : r.out.results[n] ?? 'handled'; });
       }
       return reply.status(200).send({ received: true, results });
     });

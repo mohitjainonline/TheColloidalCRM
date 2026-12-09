@@ -77,7 +77,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
   - Baad me: MSSQL, Mongo adapters isi API pe.
 
 ## E. Reliability (BYODB ke bache kaam)
-- **P28: inbound_buffer** — DB down ho to WhatsApp/Razorpay events 72h encrypted buffer, worker retry; ek tenant ka DB down ho to baaki na rukein.
+- ✅ **P28 (built 2026-12-09): inbound buffer** — app ya workspace ka DB down ho to WhatsApp / Razorpay events core me encrypted rakhe jaate hain (sender ko 200), worker 15 s pe order me deta hai (backoff 30 s → 10 min); doosre workspaces nahi rukte; galat signature ab bhi refuse; 72h baad payload hata ke bell notification. Migration 023 `inbound_buffer`.
 - **P29: Webhook payload purge** (final status pe ya 72h baad payload hatao).
 - ✅ **P30: Data move tool** — R9 part 2 me bana (2026-12-09).
 

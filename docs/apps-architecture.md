@@ -280,6 +280,16 @@ sequenceDiagram
 
 **Decided 2026-11-28: always the saga** (replaces task-list decision 3, "same DB → normal transaction"). Two containers cannot share one database transaction even when they point at the same database, unless one app writes the other's tables (breaks rule 1) or we add two-phase commit (not available on Sheets, fragile elsewhere). So there is one code path, tested once, whatever the stores. The cost is a `pending_stock` state that lasts milliseconds in the normal case.
 
+### Events from outside when an app cannot take them (P28, built 2026-12-09)
+Meta's WhatsApp webhook and a payment gateway's webhook reach core, which hands each workspace's part to its app (`whatsapp:inbound`, `payments:webhook`). When the app cannot take it right now (5xx, timeout, the container restarting, the workspace's database down or being moved, 429):
+- core keeps the call in `inbound_buffer` (migration 023), **encrypted** with the vault (AAD `tenant:id`), and answers the sender **200** (`results: ['buffered']` for WhatsApp, `{received, buffered}` for payments). The sender therefore neither retries for hours nor gives up on our address; the other workspaces in the same Meta delivery are handled at once.
+- A definite answer (e.g. the app's `401 invalid_signature`, 4xx) is passed back to the sender as before.
+- While a workspace has calls waiting for an app, its new ones wait behind them, so the order stays the same (a message before the next one; a payment before its refund). They are tried when the queue is tried next.
+- The worker (`drain`, every 15 s) hands them over per workspace and app, oldest first. The first failure stops that queue until its next try: 30 s after it was kept, then 60 s, doubling, at most 10 min. A call the app refuses definitely is dropped (e.g. a bad signature found when its turn comes). If the app was switched off meanwhile, the waiting calls are dropped (as for new ones).
+- After **72 hours** a call is given up: its payload removed, status `expired`, and the people with `integration.manage` get a bell notification ("N WhatsApp messages could not be processed"), one per app and day.
+- Payloads are removed as soon as a call is handed over or given up; finished rows are deleted after 7 days. At most 5,000 calls wait per workspace and app; above that core answers 503 so the sender keeps them.
+- Nothing is processed twice: the apps already dedupe (WhatsApp by message id, payments by gateway event id and Inventory by payment id).
+
 ## 7. Billing and entitlement flow
 
 ```mermaid

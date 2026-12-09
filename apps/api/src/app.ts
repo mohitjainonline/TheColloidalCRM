@@ -171,7 +171,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await whatsappRoutes(app, { pool, adminPool, vault, gate, signingKey, ...appTarget, appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN,
     meta: new MetaGraph({ appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_ES_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION }, metaFetch) });
   // payment gateways' webhook: the public address stays here, the work is done by the Online payments app (P16)
-  await paymentWebhookRoutes(app, { adminPool, gate, signingKey, ...appTarget });
+  await paymentWebhookRoutes(app, { adminPool, vault, gate, signingKey, ...appTarget });
 
   return app;
 }
