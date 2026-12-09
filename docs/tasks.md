@@ -72,8 +72,8 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
     - ✅ **R6 (built 2026-12-06, live 2026-12-07): AI** — records schema (v1 = purana 001_init), limits count/sum se, usage per day app me group; teeno engines pe test pass.
     - ✅ **R7 (built 2026-12-07): WhatsApp** — records schema (v1 = purana 001_init, v2 = queued index), conversation per number named lock se, receipts sirf aage; teeno engines pe test pass.
     - ✅ **R8 (built and live 2026-12-08): Inventory** — records schema (v1 = purana 001_init); SDK me `date` type; stock / invoice / numbers ke niyam app me lock ke saath; teeno engines pe poora business flow test pass. Ab har app har database pe.
-  - ✅ **R9 part 1 (built 2026-12-09): shop ka apna MySQL** (app ke Database panel se; Postgres jaisi suraksha, pinned address + TLS naam check) + **engine matrix** (`TEST_ENGINES`).
-  - ✅ **R9 part 2 (built 2026-12-09): data move tool** (P30 bhi isi se poora) — app ke Database panel me **Move data**: Sheet / hosted / workspace / apna DB → khaali Postgres ya MySQL 8. App copy karta hai, har table ki rows + checksum dono taraf milata hai, tabhi switch; copy ke dauraan us workspace ke requests 503 `datastore_moving`; purana data delete nahi hota; target me data ho to refuse (kuch switch nahi). Migration 022 `data_store_moves`. Live deploy baaki.
+  - ✅ **R9 part 1 (built and live 2026-12-09): shop ka apna MySQL** (app ke Database panel se; Postgres jaisi suraksha, pinned address + TLS naam check) + **engine matrix** (`TEST_ENGINES`).
+  - ✅ **R9 part 2 (built 2026-12-09): data move tool** (P30 bhi isi se poora) — app ke Database panel me **Move data**: Sheet / hosted / workspace / apna DB → khaali Postgres ya MySQL 8. App copy karta hai, har table ki rows + checksum dono taraf milata hai, tabhi switch; copy ke dauraan us workspace ke requests 503 `datastore_moving`; purana data delete nahi hota; target me data ho to refuse (kuch switch nahi). Migration 022 `data_store_moves`. Live 2026-12-09.
   - Baad me: MSSQL, Mongo adapters isi API pe.
 
 ## E. Reliability (BYODB ke bache kaam)

@@ -226,6 +226,7 @@ Routing through core keeps one place for auth, entitlement and audit; the extra 
 - Afterwards both sides are compared table by table: number of rows and a sha256 of every value normalised per column type (decimals at their scale, times in ISO, JSON with sorted keys). A mismatch removes what was written and fails.
 - While it copies, that workspace's requests to the app answer `503 datastore_moving` (other workspaces are not affected); core reads the target through `GET /internal/datastores/:app?move=<id>`, which answers only for a running move of that workspace and app.
 - The old store keeps its data: nothing is deleted by a move.
+- **Live, 2026-12-09 (R9 parts 1 and 2, with Inventory's UPI method):** migration 022 applied (tried first on a restored copy of the backup); api, worker, web and all five apps recreated. Checked with `Deploy Check R9b (test)`: a webhooks endpoint on the hosted store, no move yet, a private address / unknown engine / unknown host refused before anything starts and the app keeps working; with `Deploy Check UPI (test)`: invoice, UPI payment, paid. All apps' `/_health` failing 0, no errors in the logs. A real move into a customer database was not tried live (it needs a public test database); the integration suite covers it. Rollback: images `*:before-r9-20261209`, DB backup `/data/backups/db/20261209-063217`. (`Deploy Check R9 (test)` stopped at a test address that does not resolve.)
 
 ## 6. Events and the saga
 
