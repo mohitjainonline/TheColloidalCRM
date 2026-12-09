@@ -28,3 +28,18 @@ export async function callAppOp<T>(d: AppOpDeps, slug: string, name: string, ten
   if (!res.ok) throw new AppError(res.status, data.error?.code ?? `${slug}_error`, data.error?.message ?? `${app.name} answered ${res.status}`);
   return data;
 }
+
+/** Core asking an app to move a workspace's data (R9): POST /_store/move, GET /_store/move/<id>, POST /_store/switched. */
+export async function callAppStore<T>(d: AppOpDeps, slug: string, method: 'GET' | 'POST', path: string, tenantId: string, body?: unknown): Promise<T> {
+  if (!d.signingKey) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
+  const app = appBySlug(slug);
+  const access = await d.gate.access(tenantId, slug);
+  if (!app || !access) throw new AppError(403, 'app_not_subscribed', 'Add the app first (App Store).');
+  const res = await callApp(d, slug, `/_store/${path}`, {
+    method, headers: { ...(method === 'POST' ? { 'content-type': 'application/json' } : {}), [INTERNAL_HEADER]: signToken(d.signingKey, { iss: 'core', aud: slug, sub: 'core', tid: tenantId, mode: access }, 60) },
+    ...(method === 'POST' ? { body: new TextEncoder().encode(JSON.stringify(body ?? {})) } : {})
+  });
+  const data = await res.json().catch(() => ({})) as T & { error?: { code?: string; message?: string } };
+  if (!res.ok) throw new AppError(res.status, data.error?.code ?? `${slug}_error`, data.error?.message ?? `${app.name} answered ${res.status}`);
+  return data;
+}

@@ -48,3 +48,24 @@ export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; ho
   if (typeof cfg === 'string') throw unavailable();
   return { id: s.id, engine: 'postgres', connection: cfg, scope: s.app_slug ? 'app' : 'workspace' };
 }
+
+/**
+ * The store a running move (R9) copies into, for the app that runs it, in that workspace, only while it runs. Same
+ * address rules and connection settings as a store in use.
+ */
+export async function resolveMoveTarget(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks }, tenantId: string, appSlug: string, moveId: string): Promise<AppStoreConfig> {
+  const m = (await d.adminPool.query<{ id: string; engine: 'postgres' | 'mysql'; host: string; port: number; database_name: string; tls_mode: 'verify' | 'require'; secret_enc: Buffer; key_version: number }>(
+    `SELECT id, engine, host, port, database_name, tls_mode, secret_enc, key_version FROM data_store_moves
+      WHERE id=$1 AND tenant_id=$2 AND app_slug=$3 AND status='running' AND secret_enc IS NOT NULL`, [moveId, tenantId, appSlug])).rows[0];
+  if (!m) throw new AppError(404, 'move_not_found', 'No running move for this app.');
+  const cred = JSON.parse(d.vault.decrypt(m.secret_enc, m.key_version, `${tenantId}:${m.id}`)) as { user: string; password: string };
+  const input = { host: m.host, port: m.port, database: m.database_name, tlsMode: m.tls_mode, ...cred };
+  if (m.engine === 'mysql') {
+    const cfg = await mysqlConnection(input, d.hooks);
+    if (typeof cfg === 'string') throw unavailable();
+    return { id: m.id, engine: 'mysql', connection: cfg, scope: 'app' };
+  }
+  const cfg = await connectionConfig(input, d.hooks);
+  if (typeof cfg === 'string') throw unavailable();
+  return { id: m.id, engine: 'postgres', connection: cfg, scope: 'app' };
+}

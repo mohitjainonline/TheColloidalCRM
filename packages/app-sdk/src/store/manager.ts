@@ -11,6 +11,7 @@ import { MySqlAdapter } from './mysql.js';
 import { withBookkeeping } from '../records/bookkeeping.js';
 import { SheetsStore } from '../records/sheets.js';
 import { SheetsClient } from '../records/sheets-client.js';
+import { copyRecords, type CopyReport } from '../records/copy.js';
 import { uuidv7 } from '../ids.js';
 
 /** What a transaction callback receives: the DB handle, table names with the app prefix, and event publishing. */
@@ -159,9 +160,47 @@ export class StoreManager {
   /** Tenants this process has served; the outbox poller drains these. */
   tenants(): string[] { return [...this.seen]; }
 
+  // R9 moves: while a workspace's data is copied to a new store, its requests wait (503) so nothing is written to the old one
+  private blocked = new Map<string, string>();
+  private moves = new Map<string, { tenantId: string; state: 'running' | 'done' | 'failed'; report?: CopyReport; error?: { code: string; message: string } }>();
+
   async forTenant(tenantId: string): Promise<TenantStore> {
+    if (this.blocked.has(tenantId)) throw new HttpError(503, 'datastore_moving', 'Your data is being moved to a new database. Try again in a minute.', { retryAfterSeconds: 30 });
+    return this.open(tenantId, await this.o.resolver.resolve(tenantId, this.o.manifest.slug));
+  }
+
+  /**
+   * Copy this workspace's records to the store core named for move `moveId`, verify, and keep the workspace waiting until
+   * core switches (`switched`) or the move fails. Runs in the background; `moveStatus` reports. One move at a time per workspace.
+   */
+  startMove(tenantId: string, moveId: string): { state: 'running' } {
+    if (!this.o.schema) throw new HttpError(422, 'move_not_supported', 'This app cannot move its data yet.');
+    if (!this.o.resolver.resolveMove) throw new HttpError(501, 'move_not_supported', 'Moving data is not available here.');
+    if (this.blocked.has(tenantId)) throw new HttpError(409, 'move_running', 'A move is already running for this workspace.');
+    this.blocked.set(tenantId, moveId);
+    this.moves.set(moveId, { tenantId, state: 'running' });
+    void (async () => {
+      try {
+        const src = await this.open(tenantId, await this.o.resolver.resolve(tenantId, this.o.manifest.slug));
+        const target = await this.o.resolver.resolveMove!(tenantId, this.o.manifest.slug, moveId);
+        if (target.engine === 'sheets') throw new HttpError(422, 'move_target_not_supported', 'Data can be moved into a database, not into a Google Sheet.');
+        const dst = await this.open(tenantId, target);
+        this.moves.set(moveId, { tenantId, state: 'done', report: await copyRecords(src, dst, this.o.schema!) });   // still waiting for `switched`
+      } catch (e) {
+        const err = e instanceof HttpError ? { code: e.code, message: e.message } : { code: 'move_failed', message: 'The copy failed; nothing was switched. Try again.' };
+        this.moves.set(moveId, { tenantId, state: 'failed', error: err });
+        this.blocked.delete(tenantId);
+      }
+    })();
+    return { state: 'running' };
+  }
+  moveStatus(moveId: string) { return this.moves.get(moveId) ?? { state: 'unknown' as const }; }
+  /** Core switched the workspace to the new store (or gave up): forget the old one and let requests through again. */
+  switched(tenantId: string): void { this.o.resolver.forget?.(tenantId); this.blocked.delete(tenantId); }
+
+  private async open(tenantId: string, cfg: StoreConfig): Promise<TenantStore> {
     const { slug, tablePrefix, engines } = this.o.manifest;
-    const cfg = await this.o.resolver.resolve(tenantId, slug);
+    void slug;
     if (!engines.includes(cfg.engine)) throw new HttpError(422, 'engine_not_supported', `This app cannot use a ${cfg.engine} store. Supported: ${engines.join(', ')}.`);
     const adapter = this.adapter(cfg, tenantId);
     const key = `${cfg.id}:${tenantId}`;

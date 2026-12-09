@@ -48,4 +48,8 @@ export interface EngineAdapter {
 
 export interface StoreResolver {
   resolve(tenantId: string, appSlug: string): Promise<StoreConfig>;
+  /** The store a move (R9) copies INTO: core gives it only while that move is running, for this workspace and app. */
+  resolveMove?(tenantId: string, appSlug: string, moveId: string): Promise<StoreConfig>;
+  /** Forget what was cached for a workspace (its store changed). */
+  forget?(tenantId: string): void;
 }

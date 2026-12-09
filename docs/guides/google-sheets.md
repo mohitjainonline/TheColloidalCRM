@@ -1,6 +1,6 @@
 # Google Sheets as an app's store: setup guide
 
-A small shop can keep an app's data in a Google Sheet in **its own** Google Drive instead of a database. It is the starter option: simple to look at, limited in size and speed. Moving to a database later is supported (copy tool: P24).
+A small shop can keep an app's data in a Google Sheet in **its own** Google Drive instead of a database. It is the starter option: simple to look at, limited in size and speed. Moving to a database later is supported: **Database** panel → **Move data**.
 
 > **Status (2026-12-02):** connecting a Google Sheet works (P22). Apps start reading and writing their data there once the Sheets adapter ships (P23); until then an app connected to a sheet answers that it cannot use it yet. The sample developer app is the only one that offers the option today.
 
@@ -43,3 +43,7 @@ About 2,000 products, 2,000 customers and 200 orders a day, one change at a time
 ## Disconnect
 
 **Database** panel → **Use workspace database**. Google forgets One's access at once; the spreadsheet stays in your Drive (it is yours). Records already in it are not copied back automatically.
+
+## Moving to a database
+
+When the sheet gets big (or you want speed), open the app's **Database** panel → **Move data…**. Give an **empty** PostgreSQL or MySQL 8 database and a user that can create tables. One tests the connection, then the app copies every record, checks each table on both sides (number of rows and a checksum), and only then switches to the database. While it copies, the app pauses for your workspace (usually seconds). If anything does not match, nothing is switched. The spreadsheet stays in your Drive; One's access to it is removed after the move.

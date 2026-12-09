@@ -250,7 +250,7 @@ export function AppDatabasePanel({ slug, name, onChange }: { slug: string; name:
   const own = info?.apps?.find((s: any) => s.app_slug === slug);
   const ws = info?.workspace;
   return (<div>
-    <div className="panel" style={{ border: '1px solid var(--muted)' }}>{name} can keep its data in <b>your workspace database</b>{ws ? <> ({ws.host} / {ws.database_name})</> : ' (not connected yet)'} or in <b>a separate database just for this app</b>. Changing later does not move existing records.</div>
+    <div className="panel" style={{ border: '1px solid var(--muted)' }}>{name} can keep its data in <b>your workspace database</b>{ws ? <> ({ws.host} / {ws.database_name})</> : ' (not connected yet)'} or in <b>a separate database just for this app</b>. Switching does not copy records; to take them along, use <b>Move data</b> below.</div>
     {own ? <div className="panel"><b>{own.engine === 'sheets' ? 'Google Sheet' : 'Separate database'}</b> <span className="badge">{own.status}</span>
       {own.engine === 'sheets'
         ? <p>In your Google Drive: <a href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(own.database_name)}`} target="_blank" rel="noreferrer">open the spreadsheet</a>.{own.last_error ? <> <span className="err">{own.last_error}</span></> : ''}</p>
@@ -271,5 +271,46 @@ export function AppDatabasePanel({ slug, name, onChange }: { slug: string; name:
       <p className="row"><button className="ghost">Test connection</button>
         <button type="button" className="primary" disabled={!res?.ok} onClick={() => act(async () => { await api(`/v1/data-stores/apps/${slug}`, { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, `Connected. ${name} now keeps its data there.`)}>Use this database</button></p>
       {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables.'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}</form></>}
+    <MoveDataPanel slug={slug} name={name} onDone={load} />
     <Msg err={err} note={note} /></div>);
+}
+
+/** R9: copy this app's records to another (empty) database, check every row, then switch. The old copy stays. */
+function MoveDataPanel({ slug, name, onDone }: { slug: string; name: string; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [move, setMove] = useState<any>(null);
+  const [f, setF] = useState({ engine: 'postgres', host: '', port: '5432', database: '', user: '', password: '', tlsMode: 'verify' });
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const poll = useCallback(async () => {
+    const r = await api(`/v1/data-stores/apps/${slug}/move`).catch(() => null);
+    if (!r) return;
+    setMove((prev: any) => { if (prev?.status === 'running' && r.move?.status === 'done') onDone(); return r.move; });
+  }, [slug, onDone]);
+  useEffect(() => { poll(); }, [poll]);
+  useEffect(() => { if (move?.status !== 'running') return; const t = setInterval(poll, 2000); return () => clearInterval(t); }, [move?.status, poll]);
+  const start = async (e: FormEvent) => {
+    e.preventDefault(); setErr('');
+    if (!confirm(`Move ${name}'s data to ${f.host} / ${f.database}? ${name} pauses for this workspace while the data is copied and checked. The current copy is kept.`)) return;
+    setBusy(true);
+    try { setMove(await api(`/v1/data-stores/apps/${slug}/move`, { body: { ...f, port: Number(f.port) } })); setF({ ...f, password: '' }); setOpen(false); }
+    catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+  };
+  const when = (t?: string) => t ? new Date(t).toLocaleString() : '';
+  return (<div className="panel"><b>Move data to another database</b>
+    <p className="muted">Copies every record of {name} into an <b>empty</b> PostgreSQL or MySQL 8 database, checks each table, then {name} uses it. The old copy is not deleted.</p>
+    {move && (move.status === 'running' ? <div className="muted">Moving to {move.host} / {move.database_name}… {name} is paused for this workspace until it finishes.</div>
+      : move.status === 'done' ? <div className="ok">Moved {move.report?.rows ?? 0} records to {move.host} / {move.database_name} ({when(move.finished_at)}).</div>
+      : <div className="err">The move to {move.host} / {move.database_name} failed: {move.error} Nothing was switched.</div>)}
+    {move?.status !== 'running' && (!open ? <p><button className="ghost" onClick={() => setOpen(true)}>Move data…</button></p>
+      : <form onSubmit={start} autoComplete="off">
+        <div className="row"><div><label>Database type</label><select value={f.engine} onChange={(e) => setF({ ...f, engine: e.target.value, port: e.target.value === 'mysql' ? '3306' : '5432' })}><option value="postgres">PostgreSQL</option><option value="mysql">MySQL 8</option></select></div></div>
+        <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
+          <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
+          <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>
+        <div className="row"><div><label>User</label><input required autoComplete="off" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
+          <div><label>Password</label><input required type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
+          <div><label>TLS</label><select value={f.tlsMode} onChange={(e) => setF({ ...f, tlsMode: e.target.value })}><option value="verify">verify certificate</option><option value="require">require (self-signed ok)</option></select></div></div>
+        <p className="row"><button className="primary" disabled={busy}>{busy ? 'Checking…' : 'Start move'}</button><button type="button" className="ghost" onClick={() => setOpen(false)}>Cancel</button></p></form>)}
+    {err && <div className="err">{err}</div>}</div>);
 }

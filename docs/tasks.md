@@ -73,13 +73,13 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
     - ✅ **R7 (built 2026-12-07): WhatsApp** — records schema (v1 = purana 001_init, v2 = queued index), conversation per number named lock se, receipts sirf aage; teeno engines pe test pass.
     - ✅ **R8 (built and live 2026-12-08): Inventory** — records schema (v1 = purana 001_init); SDK me `date` type; stock / invoice / numbers ke niyam app me lock ke saath; teeno engines pe poora business flow test pass. Ab har app har database pe.
   - ✅ **R9 part 1 (built 2026-12-09): shop ka apna MySQL** (app ke Database panel se; Postgres jaisi suraksha, pinned address + TLS naam check) + **engine matrix** (`TEST_ENGINES`).
-  - **R9 part 2: copy tool** ek engine se doosre me (Sheet → DB, DB → DB) — P30 ke saath.
+  - ✅ **R9 part 2 (built 2026-12-09): data move tool** (P30 bhi isi se poora) — app ke Database panel me **Move data**: Sheet / hosted / workspace / apna DB → khaali Postgres ya MySQL 8. App copy karta hai, har table ki rows + checksum dono taraf milata hai, tabhi switch; copy ke dauraan us workspace ke requests 503 `datastore_moving`; purana data delete nahi hota; target me data ho to refuse (kuch switch nahi). Migration 022 `data_store_moves`. Live deploy baaki.
   - Baad me: MSSQL, Mongo adapters isi API pe.
 
 ## E. Reliability (BYODB ke bache kaam)
 - **P28: inbound_buffer** — DB down ho to WhatsApp/Razorpay events 72h encrypted buffer, worker retry; ek tenant ka DB down ho to baaki na rukein.
 - **P29: Webhook payload purge** (final status pe ya 72h baad payload hatao).
-- **P30: Data move tool** — ek DB se dusre DB (ya Sheet → DB) me app ka data copy, verify, switch.
+- ✅ **P30: Data move tool** — R9 part 2 me bana (2026-12-09).
 
 ## E2. WhatsApp for every subscriber
 - ✅ **P33 (built 2026-12-03, live 2026-12-04): WhatsApp Embedded Signup** — "Connect with Facebook": Facebook ka popup, business apna WhatsApp account aur number chunta hai. Server code ko business token me badalta hai, Meta se check karta hai ki number usi ne diya hai, app subscribe + number register (PIN vault me, app ko nahi milta), disconnect par unsubscribe. Migration 018: disconnect ke baad number dobara jud sakta hai. Nakli Meta ke saath tests. **Live ke liye user ki taraf se:** business verification, Tech Provider (Independent), Advanced Access (`whatsapp_business_management`, `whatsapp_business_messaging`), Facebook Login for Business ki Configuration (WhatsApp Embedded Signup) → `META_ES_CONFIG_ID`, JS SDK allowed domain `one.thecolloidal.com`.

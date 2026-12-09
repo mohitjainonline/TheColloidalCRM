@@ -5,7 +5,7 @@ import { INTERNAL_HEADER, signToken } from '@crm/app-sdk';
 import type { DataPool, Pool } from '@crm/db';
 import { AppError, SecretVault } from '@crm/shared';
 import type { EventBus } from '../bus/bus.js';
-import { resolveForApp } from '../datastore/app-stores.js';
+import { resolveForApp, resolveMoveTarget } from '../datastore/app-stores.js';
 import type { TestHooks } from '../datastore/postgres.js';
 import type { HostedStores } from '../datastore/hosted.js';
 import type { GoogleSheets } from '../datastore/google.js';
@@ -62,6 +62,8 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
     const caller = await callerFor(req);
     const { app: slug } = z.object({ app: z.string() }).parse(req.params);
     if (slug !== caller.slug) throw new AppError(403, 'forbidden', 'An app can only read its own store');
+    const { move } = z.object({ move: z.string().uuid().optional() }).parse(req.query);
+    if (move) return resolveMoveTarget({ adminPool: d.adminPool, vault: d.vault, hooks: d.hooks }, caller.tenantId, slug, move);
     return resolveForApp({ adminPool: d.adminPool, vault: d.vault, hooks: d.hooks, hosted: d.hosted, google: d.google }, caller.tenantId, slug);
   });
 

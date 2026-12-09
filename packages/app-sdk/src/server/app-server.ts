@@ -72,7 +72,7 @@ export async function createAppServer(o: AppServerOptions): Promise<FastifyInsta
     if (typeof h !== 'string') throw new HttpError(401, 'unauthenticated', 'Missing internal token.');
     try { req.ctx = contextFromClaims(verifyToken(o.corePublicKey, h, { aud: manifest.slug, iss: 'core' })); }
     catch { throw new HttpError(401, 'unauthenticated', 'Invalid internal token.'); }
-    if (req.ctx.mode === 'read_only' && !READ_METHODS.has(req.method) && path !== '/_events' && !path?.startsWith('/_api/'))
+    if (req.ctx.mode === 'read_only' && !READ_METHODS.has(req.method) && path !== '/_events' && !path?.startsWith('/_api/') && !path?.startsWith('/_store/'))
       throw new HttpError(403, 'app_read_only', `${manifest.name} is read-only until the subscription is renewed. Your data is safe.`);
   });
 
@@ -87,6 +87,22 @@ export async function createAppServer(o: AppServerOptions): Promise<FastifyInsta
     if (!handler) return reply.code(202).send({ status: 'ignored' });
     return { status: await consumeOnce(await req.store(), { ...e, payload: e.payload ?? null }, handler) };
   });
+
+  // R9: core moves this workspace's data to another store (copy + verify in the background), then says it switched
+  const onlyCore = (req: FastifyRequest) => { if (req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform moves data.'); };
+  app.post('/_store/move', async (req, reply) => {
+    onlyCore(req);
+    const { moveId } = z.object({ moveId: z.string().uuid() }).parse(req.body);
+    return reply.code(202).send(o.stores.startMove(req.ctx.tenantId, moveId));
+  });
+  app.get('/_store/move/:moveId', async (req) => {
+    onlyCore(req);
+    const st = o.stores.moveStatus((req.params as { moveId: string }).moveId);
+    if ('tenantId' in st && st.tenantId !== req.ctx.tenantId) return { state: 'unknown' };
+    const { tenantId: _t, ...rest } = st as { tenantId?: string };
+    return rest;
+  });
+  app.post('/_store/switched', async (req) => { onlyCore(req); o.stores.switched(req.ctx.tenantId); return { ok: true }; });
 
   // other apps or core: the token names the caller and carries exactly the scope of this operation
   app.post('/_api/:name', async (req) => {

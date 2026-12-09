@@ -188,7 +188,8 @@ Routing through core keeps one place for auth, entitlement and audit; the extra 
 - API:
   - `GET /v1/data-stores` lists the workspace store and the per-app stores.
   - `POST /v1/data-stores/apps/:slug` checks the connection (same safety rules and rate limit as the workspace store; the user must be able to create tables), then saves it encrypted. Nothing is provisioned: the app migrates its own prefixed tables.
-  - `DELETE /v1/data-stores/apps/:slug` sends the app back to the workspace database; records already in the separate database stay there (moving them is P30).
+  - `DELETE /v1/data-stores/apps/:slug` sends the app back to the workspace database; records already in the separate database stay there (to take them along, use the move below).
+  - `POST /v1/data-stores/apps/:slug/move` (R9) tests a new, empty Postgres or MySQL 8 database like a new connection, keeps its credentials encrypted in `data_store_moves` (sealed for the move's id), and asks the app to copy (`POST /_store/move`, 202). `GET /v1/data-stores/apps/:slug/move` shows the latest move; while one runs it asks the app (`GET /_store/move/:id`) and, when the copy is verified, switches in one transaction: the old app store row is disconnected (a Google Sheet's access revoked), a new `data_stores` row with the move's id and credentials becomes the app's store, the move is marked done with its report (rows and checksum per table, never values). Then core tells the app `POST /_store/switched`. A failed copy, or an app that restarted mid-copy, marks the move failed and switches nothing.
 - **Internal API:** `GET /internal/datastores/:app`, called by the SDK's `coreResolver`.
   - The caller is authenticated by the app's own Ed25519 key (`APP_PUBLIC_KEYS`, `iss=app:<slug>`, `aud=core`). An app reads only its own store, and only for a workspace that has the app.
   - It returns the app's store, else the workspace store, else `409 datastore_not_configured`. The connection is decrypted and pinned to the checked address.
@@ -219,7 +220,12 @@ Routing through core keeps one place for auth, entitlement and audit; the extra 
 - **No foreign keys across apps.** A reference to another app's record is a UUID plus a snapshot of what the business rule needs (order lines already snapshot price, tax and name). Deleting a customer never cascades into orders.
 - Portable SQL rules from `byodb-design.md` §4 apply to every app (app-side UUID v7, no `RETURNING`, no `similarity()`, JSON read whole).
 
-**Changing the store later** (e.g. Inventory from the workspace DB to its own): the data move tool (P30) copies, verifies counts and checksums, then flips the `data_stores` row.
+**Changing the store later** (e.g. Inventory from the workspace DB to its own, or a Google Sheet that got too big): the data move tool (R9 part 2, built 2026-12-09).
+- The app does the copy, with the SDK (`copyRecords`): every table of its records schema plus the bookkeeping (outbox, processed events, idempotency), in key order, in batches. The store owner row is not copied; the target is claimed when it is opened.
+- The target must be empty (`409 target_not_empty`). Postgres and MySQL can be targets; a Google Sheet cannot.
+- Afterwards both sides are compared table by table: number of rows and a sha256 of every value normalised per column type (decimals at their scale, times in ISO, JSON with sorted keys). A mismatch removes what was written and fails.
+- While it copies, that workspace's requests to the app answer `503 datastore_moving` (other workspaces are not affected); core reads the target through `GET /internal/datastores/:app?move=<id>`, which answers only for a running move of that workspace and app.
+- The old store keeps its data: nothing is deleted by a move.
 
 ## 6. Events and the saga
 

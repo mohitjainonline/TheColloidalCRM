@@ -159,8 +159,9 @@ export class CoreClient {
   }
 
   /** Where this tenant's data for this app lives (core decrypts the credentials from its vault). */
-  storeConfig(tenantId: string): Promise<StoreConfig> {
-    return this.request<StoreConfig>(`/internal/datastores/${this.o.appSlug}`, tenantId, 'GET');
+  storeConfig(tenantId: string, o: { move?: string } = {}): Promise<StoreConfig> {
+    // with `move`: the store a running move copies into (R9), not the current one
+    return this.request<StoreConfig>(`/internal/datastores/${this.o.appSlug}${o.move ? `?move=${encodeURIComponent(o.move)}` : ''}`, tenantId, 'GET');
   }
 
   private async request<T>(path: string, tenantId: string, method: string, body?: unknown, userId?: string): Promise<T> {
@@ -196,6 +197,8 @@ export function coreResolver(client: CoreClient, ttlMs = 30_000): StoreResolver 
       const cfg = await client.storeConfig(tenantId);
       cache.set(tenantId, { at: Date.now(), cfg });
       return cfg;
-    }
+    },
+    resolveMove: (tenantId, _slug, moveId) => client.storeConfig(tenantId, { move: moveId }),
+    forget: (tenantId) => { cache.delete(tenantId); }
   };
 }

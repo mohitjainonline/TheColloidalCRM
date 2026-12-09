@@ -13,6 +13,7 @@ import { latestSchemaVersion, type DataRouter } from './router.js';
 import { appBySlug, isOffered } from '../marketplace/registry.js';
 import type { HostedStores } from './hosted.js';
 import type { GoogleSheets } from './google.js';
+import { callAppStore, type AppOpDeps } from '../apps-clients/app-op.js';
 
 const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
 const SUPPORTED = ['postgres'] as const; // mysql, mssql, mongo, sheets follow (see docs/byodb-design.md)
@@ -27,7 +28,7 @@ const body = z.object({
   tlsMode: z.enum(['verify', 'require']).default('verify')
 }).strict();
 
-export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; egressIp?: string; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets }): Promise<void> {
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; egressIp?: string; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps }): Promise<void> {
   const guard = requirePerm('integration.manage');
   // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
   const recent = new Map<string, number[]>();
@@ -186,6 +187,90 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
       return r;
     });
     return reply.status(201).send({ ...row, latencyMs: t.latencyMs });
+  });
+
+  // ------------------------------------------------------------ moving an app's data to another database (R9)
+  // 1. the person gives the new (empty) database; we test it like a new connection, keep its credentials with the move,
+  //    and ask the app to copy. The app holds this workspace's requests while it copies and verifies (a few seconds to
+  //    minutes); everything else keeps working.
+  const MOVE_PUBLIC = 'id, app_slug, engine, host, port, database_name, from_store, status, report, error, created_at, finished_at';
+  app.post('/v1/data-stores/apps/:slug/move', { preHandler: guard }, async (req, reply) => {
+    const { slug } = appParam.parse(req.params);
+    const a = containerApp(slug);
+    if (!d.apps) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
+    const b = parseForApp(req.body, a);
+    if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
+    const t: TestResult = b.engine === 'mysql' ? await testMysql(b, d.hooks) : await testPostgres(b, d.hooks);
+    if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
+    if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', `This database user needs permission to create tables, so ${a.name} can set itself up.`);
+    const id = randomUUID();
+    const row = await withTenant(d.pool, req.user.tid, async (c) => {
+      if ((await c.query(`SELECT 1 FROM data_store_moves WHERE app_slug=$1 AND status='running'`, [slug])).rowCount) throw new AppError(409, 'move_running', `${a.name} is already moving its data. Wait for it to finish.`);
+      const cur = (await c.query<{ app_slug: string | null; kind: string; engine: string; host: string; port: number; database_name: string }>(
+        `SELECT app_slug, kind, engine, host, port, database_name FROM data_stores WHERE (app_slug=$1 OR app_slug IS NULL) AND status <> 'disconnected'
+          ORDER BY app_slug NULLS LAST, (kind = 'hosted') LIMIT 1`, [slug])).rows[0];
+      const from = !cur || cur.kind === 'hosted' ? 'hosted' : cur.app_slug ? cur.engine : 'workspace';
+      if (cur && cur.kind !== 'hosted' && cur.engine === b.engine && cur.host.toLowerCase() === b.host.toLowerCase() && cur.port === b.port && cur.database_name === b.database)
+        throw new AppError(422, 'move_same_store', `${a.name} already keeps its data in that database.`);
+      const { data, keyVersion } = d.vault.encrypt(JSON.stringify({ user: b.user, password: b.password }), `${req.user.tid}:${id}`);
+      const r = (await c.query(
+        `INSERT INTO data_store_moves (id, tenant_id, app_slug, engine, host, port, database_name, tls_mode, secret_enc, key_version, server_version, from_store, status, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'running',$13) RETURNING ${MOVE_PUBLIC}`,
+        [id, req.user.tid, slug, b.engine, b.host, b.port, b.database, b.tlsMode, data, keyVersion, t.serverVersion, from, req.user.sub])).rows[0];
+      await audit(c, req.user.tid, req.user.sub, 'datastore.move_start', 'data_store', id, { app: slug, from, engine: b.engine, host: b.host, port: b.port, database: b.database });
+      return r;
+    });
+    try {
+      await callAppStore(d.apps, slug, 'POST', 'move', req.user.tid, { moveId: id });
+    } catch (e) {
+      await finishMove(req.user.tid, slug, id, 'failed', undefined, 'The app could not start the move. Nothing was changed.');
+      throw e;
+    }
+    return reply.status(202).send(row);
+  });
+
+  const finishMove = (tid: string, slug: string, id: string, status: 'done' | 'failed', report?: unknown, error?: string) =>
+    withTenant(d.pool, tid, (c) => c.query(`UPDATE data_store_moves SET status=$2, report=$3, error=$4, secret_enc=NULL, finished_at=now() WHERE id=$1 AND status='running'`,
+      [id, status, report === undefined ? null : JSON.stringify(report), error ?? null]));
+
+  // 2. the page asks how it goes; when the app has copied and verified everything, the new database becomes the app's
+  //    store (one transaction) and the app is told to let requests through. The old store keeps its data.
+  app.get('/v1/data-stores/apps/:slug/move', { preHandler: guard }, async (req) => {
+    const { slug } = appParam.parse(req.params);
+    const a = containerApp(slug);
+    const tid = req.user.tid;
+    const last = async () => withTenant(d.pool, tid, async (c) => (await c.query(`SELECT ${MOVE_PUBLIC} FROM data_store_moves WHERE app_slug=$1 ORDER BY created_at DESC LIMIT 1`, [slug])).rows[0] ?? null);
+    const m = await last();
+    if (!m || m.status !== 'running' || !d.apps) return { move: m };
+    let st: { state: string; report?: unknown; error?: { code: string; message: string } };
+    try { st = await callAppStore(d.apps, slug, 'GET', `move/${m.id}`, tid); }
+    catch { return { move: m }; }                                           // the app did not answer this time; ask again
+    if (st.state === 'running') return { move: m };
+    if (st.state === 'done') {
+      const old = await withTenant(d.pool, tid, async (c) => {
+        const mv = (await c.query<{ engine: string; host: string; port: number; database_name: string; tls_mode: string; secret_enc: Buffer; key_version: number; server_version: string; created_by: string | null }>(
+          `SELECT engine, host, port, database_name, tls_mode, secret_enc, key_version, server_version, created_by FROM data_store_moves WHERE id=$1 AND status='running' FOR UPDATE`, [m.id])).rows[0];
+        if (!mv) return undefined;
+        const before = (await c.query<{ id: string; engine: string; secret_enc: Buffer | null; key_version: number | null }>(
+          `SELECT id, engine, secret_enc, key_version FROM data_stores WHERE app_slug=$1 AND status <> 'disconnected'`, [slug])).rows[0];
+        if (before) await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE id=$1`, [before.id]);
+        // the store keeps the move's id: the credentials were sealed for that id
+        await c.query(
+          `INSERT INTO data_stores (id, tenant_id, app_slug, engine, host, port, database_name, tls_mode, secret_enc, key_version, server_version, last_checked_at, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now(),$12)`,
+          [m.id, tid, slug, mv.engine, mv.host, mv.port, mv.database_name, mv.tls_mode, mv.secret_enc, mv.key_version, mv.server_version, mv.created_by]);
+        await c.query(`UPDATE data_store_moves SET status='done', report=$2, secret_enc=NULL, finished_at=now() WHERE id=$1`, [m.id, JSON.stringify(st.report ?? null)]);
+        await audit(c, tid, req.user.sub, 'datastore.move_done', 'data_store', m.id, { app: slug, rows: (st.report as { rows?: number } | undefined)?.rows ?? null });
+        return { before };
+      });
+      if (old?.before?.engine === 'sheets' && d.google) await d.google.revoke(tid, old.before).catch(() => {});
+    } else {
+      const msg = st.state === 'failed' ? st.error?.message ?? 'The copy failed; nothing was switched.' : `${a.name} restarted during the move; nothing was switched. Empty the new database and try again.`;
+      await finishMove(tid, slug, m.id, 'failed', undefined, msg);
+      await withTenant(d.pool, tid, (c) => audit(c, tid, req.user.sub, 'datastore.move_failed', 'data_store', m.id, { app: slug, code: st.error?.code ?? st.state }));
+    }
+    await callAppStore(d.apps, slug, 'POST', 'switched', tid).catch(() => {});
+    return { move: await last() };
   });
 
   // ------------------------------------------------------------ Google Sheets as an app's store (P22)
