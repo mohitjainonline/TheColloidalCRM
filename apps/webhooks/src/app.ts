@@ -13,6 +13,9 @@ export function buildStores(resolver: StoreResolver, maxStores?: number, more: P
 
 export const BACKOFF_SECONDS = [60, 300, 1800, 7200, 43200]; // after attempt 1..5; a 6th failure gives up
 export const MAX_ATTEMPTS = BACKOFF_SECONDS.length + 1;
+export const PAYLOAD_TTL_MS = 72 * 3600_000;                   // P29: a delivery not done in 72 hours is given up
+export const LOG_TTL_MS = 30 * 24 * 3600_000;                  // finished deliveries are kept 30 days (without payload)
+export const PURGED = { purged: true };                         // what stays in `payload` once a delivery is finished
 export const AUTO_DISABLE_AFTER = 30;                         // consecutive failed deliveries
 const MAX_ENDPOINTS = 10;
 const LEASE_MS = 2 * 60_000;
@@ -43,7 +46,7 @@ const needEndpoint = async (rec: Records, id: string, forUpdate = false) => {
  * subscribed to it gets one delivery. Deliveries are signed with the endpoint's own secret, sent only to public https
  * addresses, retried with backoff, and a dead endpoint switches itself off. Core's worker calls `deliver` regularly.
  */
-export function buildWebhooksApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; send?: Send; lookup?: Lookup; timeoutMs?: number; logger?: boolean }) {
+export function buildWebhooksApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; send?: Send; lookup?: Lookup; timeoutMs?: number; tidyEveryMs?: number; logger?: boolean }) {
   const { core, stores } = o;
   const send = o.send ?? httpsSend;
   const lookup = o.lookup ?? defaultLookup;
@@ -115,7 +118,8 @@ export function buildWebhooksApp(o: { corePublicKey: KeyInput; stores: StoreMana
       const terminal = ok || !r.url || !r.active || r.attempts >= MAX_ATTEMPTS;
       const at = new Date();
       await store.records(async ({ rec }) => {
-        await rec.update('deliveries', { id: r.id }, { response_status: status, error, status: ok ? 'delivered' : terminal ? 'failed' : 'pending', delivered_at: ok ? at : null,
+        // finished: the payload (business data) is not kept (P29); the log keeps type, status and times
+        await rec.update('deliveries', { id: r.id }, { response_status: status, error, status: ok ? 'delivered' : terminal ? 'failed' : 'pending', delivered_at: ok ? at : null, ...(terminal ? { payload: PURGED } : {}),
           next_attempt_at: new Date(at.getTime() + 1000 * (BACKOFF_SECONDS[Math.min(r.attempts, BACKOFF_SECONDS.length) - 1] ?? 43200)) });
         if (!r.url) return;
         if (ok) { await rec.update('endpoints', { id: r.endpoint_id }, { consecutive_failures: 0, last_success_at: at }); return; }
@@ -126,7 +130,24 @@ export function buildWebhooksApp(o: { corePublicKey: KeyInput; stores: StoreMana
       });
       if (ok) delivered++; else failed++;
     }));
+    await tidy(tenantId, store).catch(() => {});
     return { delivered, failed };
+  };
+
+  /**
+   * P29, once an hour per workspace: a delivery still pending after 72 hours is given up (its payload removed), and
+   * finished deliveries older than 30 days are deleted. Finished ones lose their payload at once (above).
+   */
+  const tidied = new Map<string, number>();
+  const tidy = async (tenantId: string, store: Awaited<ReturnType<typeof stores.forTenant>>) => {
+    const now = Date.now();
+    if ((tidied.get(tenantId) ?? 0) > now - (o.tidyEveryMs ?? 3600_000)) return;
+    tidied.set(tenantId, now);
+    if (tidied.size > 5000) tidied.delete(tidied.keys().next().value!);
+    await store.records(async ({ rec }) => {
+      await rec.update('deliveries', { status: 'pending', created_at: { lt: new Date(now - PAYLOAD_TTL_MS) } }, { status: 'failed', error: 'expired', payload: PURGED });
+      await rec.delete('deliveries', { status: { in: ['delivered', 'failed'] }, created_at: { lt: new Date(now - LOG_TTL_MS) } });
+    });
   };
 
   const guard = (req: FastifyRequest) => requirePerm(req.ctx, 'integration.manage');

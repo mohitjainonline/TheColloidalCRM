@@ -88,6 +88,7 @@ Use the **raw** body exactly as received (before parsing JSON), or the signature
 - **Each event is sent once per endpoint.** If your side does not answer with 2xx, we try again after 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours, then give up. Use the `id` field to ignore a message you already handled.
 - **After 30 failures in a row** an endpoint switches itself off. Fix the receiver and switch it back on in Connected tools.
 - **The delivery log** in Connected tools shows the last 50 deliveries with the HTTP status we got (never the response body).
+- **We do not keep what we sent.** Once a delivery has arrived (or we gave up), its content is removed; the log keeps only the event type, status and times. A delivery that could not be sent within 72 hours is given up. Log entries are removed after 30 days.
 - **Only public https addresses** are accepted: no `http://`, no `localhost`, no private network addresses.
 - **New signing secret:** "Rotate secret" shows a new one once; the old one stops working at once.
 - At most 10 endpoints per workspace.

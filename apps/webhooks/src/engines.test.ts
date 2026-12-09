@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { generateKeyPair, signToken, staticResolver, type CoreClient } from '@crm/app-sdk';
 import { testEngines, userToken } from '@crm/app-sdk/testing';
-import { buildStores, buildWebhooksApp, AUTO_DISABLE_AFTER, MAX_ATTEMPTS } from './app.js';
+import { buildStores, buildWebhooksApp, AUTO_DISABLE_AFTER, MAX_ATTEMPTS, PURGED } from './app.js';
 
 const keys = generateKeyPair();
 const cleanup: (() => Promise<void>)[] = [];
@@ -25,7 +25,7 @@ for (const eng of engines) {
     const stores = buildStores(staticResolver(() => cfg), undefined, storeOptions);
     cleanup.push(() => stores.close());
     let reply = 200; const got: { url: string; headers: Record<string, string>; body: string }[] = [];
-    const app = await buildWebhooksApp({ corePublicKey: keys.publicKey, stores, core: fakeCore, lookup: async () => ['93.184.216.34'],
+    const app = await buildWebhooksApp({ corePublicKey: keys.publicKey, stores, core: fakeCore, lookup: async () => ['93.184.216.34'], tidyEveryMs: 0,
       send: async (url, headers, body) => { got.push({ url, headers, body }); return { status: reply }; } });
     cleanup.push(() => app.close());
     const T = 'T1';
@@ -63,6 +63,8 @@ for (const eng of engines) {
     assert.equal(v1, createHmac('sha256', a.secret).update(`${t}.${sent.body}`).digest('hex'));
     assert.deepEqual(JSON.parse(sent.body).data, { entity_id: 'o-1', total: '118.00' });
     assert.equal((await deliveries(a.id))[0]!.status, 'delivered');
+    const payloadOf = async (endpointId: string) => (await (await stores.forTenant(T)).records(({ rec }) => rec.find('deliveries', { endpoint_id: endpointId }))).map((x) => x.payload);
+    assert.deepEqual(await payloadOf(a.id), [PURGED]);                                                     // P29: sent = the business data is not kept
     assert.deepEqual(await op('deliver', { endpointId: a.id }), { delivered: 0, failed: 0 });            // nothing twice
 
     // failures: backoff, then give up after the last attempt
@@ -79,6 +81,7 @@ for (const eng of engines) {
     }
     d = await deliveries(b.id);
     assert.ok(d.every((x) => x.status === 'failed' && x.attempts === MAX_ATTEMPTS));
+    assert.ok((await payloadOf(b.id)).every((p) => JSON.stringify(p) === JSON.stringify(PURGED)));       // given up: payload removed too
 
     // auto-disable after too many consecutive failures; re-enabling resets the counter
     await (await stores.forTenant(T)).records(({ rec }) => rec.update('endpoints', { id: a.id }, { consecutive_failures: AUTO_DISABLE_AFTER - 1 }));
@@ -97,5 +100,18 @@ for (const eng of engines) {
     assert.equal((await user('DELETE', `/endpoints/${b.id}`)).statusCode, 404);
     assert.equal(await (await stores.forTenant(T)).records(({ rec }) => rec.count('deliveries', { endpoint_id: b.id })), 0);
     assert.deepEqual((await op('counts')), { endpoints: 1 });
+
+    // P29: a delivery still pending after 72 hours is given up without its payload; finished ones go after 30 days
+    await emit('order.created');
+    const st = await stores.forTenant(T);
+    await st.records(({ rec }) => rec.update('deliveries', { endpoint_id: a.id, status: 'pending' }, { created_at: new Date(Date.now() - 73 * 3600_000), next_attempt_at: new Date(Date.now() + 3600_000) }));
+    await op('deliver', { endpointId: a.id });
+    const old = (await st.records(({ rec }) => rec.find('deliveries', { endpoint_id: a.id, error: 'expired' })));
+    // two: this one and the one still retrying since the endpoint switched itself off above
+    assert.deepEqual(old.map((x) => [x.status, JSON.stringify(x.payload)]), [['failed', JSON.stringify(PURGED)], ['failed', JSON.stringify(PURGED)]]);
+    const before = await st.records(({ rec }) => rec.count('deliveries', { endpoint_id: a.id }));
+    await st.records(({ rec }) => rec.update('deliveries', { id: old[0]!.id as string }, { created_at: new Date(Date.now() - 31 * 24 * 3600_000) }));
+    await op('deliver', { endpointId: a.id });
+    assert.equal(await st.records(({ rec }) => rec.count('deliveries', { endpoint_id: a.id })), before - 1);   // only the one older than 30 days
   });
 }

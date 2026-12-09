@@ -78,7 +78,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 
 ## E. Reliability (BYODB ke bache kaam)
 - ✅ **P28 (built 2026-12-09): inbound buffer** — app ya workspace ka DB down ho to WhatsApp / Razorpay events core me encrypted rakhe jaate hain (sender ko 200), worker 15 s pe order me deta hai (backoff 30 s → 10 min); doosre workspaces nahi rukte; galat signature ab bhi refuse; 72h baad payload hata ke bell notification. Migration 023 `inbound_buffer`.
-- **P29: Webhook payload purge** (final status pe ya 72h baad payload hatao).
+- ✅ **P29 (built 2026-12-09): Webhook payload purge** — delivered / give-up pe payload turant hat jaata hai; 72h se pending delivery give up (payload hata ke); 30 din purani log rows delete. Teeno engines pe test.
 - ✅ **P30: Data move tool** — R9 part 2 me bana (2026-12-09).
 
 ## E2. WhatsApp for every subscriber
