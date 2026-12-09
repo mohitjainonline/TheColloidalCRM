@@ -240,12 +240,12 @@ function HostedInfo() {
 /** For apps that run in their own container: keep this app's data in a separate PostgreSQL database, or use the workspace one. */
 export function AppDatabasePanel({ slug, name, onChange }: { slug: string; name: string; onChange: () => void }) {
   const [info, setInfo] = useState<any>(null);
-  const [f, setF] = useState({ host: '', port: '5432', database: '', user: '', password: '', tlsMode: 'verify' });
+  const [f, setF] = useState({ engine: 'postgres', host: '', port: '5432', database: '', user: '', password: '', tlsMode: 'verify' });
   const [res, setRes] = useState<any>(null);
   const load = useCallback(() => { api('/v1/data-stores').then(setInfo).catch(() => {}); onChange(); }, [onChange]);
   useEffect(() => { load(); }, [load]);
   const { err, note, setErr, setNote, act } = useAct(load);
-  const payload = () => ({ engine: 'postgres', host: f.host, port: Number(f.port), database: f.database, user: f.user, password: f.password, tlsMode: f.tlsMode });
+  const payload = () => ({ engine: f.engine, host: f.host, port: Number(f.port), database: f.database, user: f.user, password: f.password, tlsMode: f.tlsMode });
   const runTest = async (e: FormEvent) => { e.preventDefault(); setErr(''); setNote(''); setRes(null); try { setRes(await api('/v1/data-store/test', { body: payload() })); } catch (x) { setErr(errText(x)); } };
   const own = info?.apps?.find((s: any) => s.app_slug === slug);
   const ws = info?.workspace;
@@ -254,13 +254,14 @@ export function AppDatabasePanel({ slug, name, onChange }: { slug: string; name:
     {own ? <div className="panel"><b>{own.engine === 'sheets' ? 'Google Sheet' : 'Separate database'}</b> <span className="badge">{own.status}</span>
       {own.engine === 'sheets'
         ? <p>In your Google Drive: <a href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(own.database_name)}`} target="_blank" rel="noreferrer">open the spreadsheet</a>.{own.last_error ? <> <span className="err">{own.last_error}</span></> : ''}</p>
-        : <p>{own.engine} · {own.host}:{own.port} / {own.database_name}</p>}
+        : <p>{own.engine === 'mysql' ? 'MySQL' : 'PostgreSQL'} · {own.host}:{own.port} / {own.database_name}</p>}
       <p className="row"><button className="ghost" onClick={() => confirm(`Switch ${name} back to the workspace database? Records already in the separate database stay there.`) && act(() => api(`/v1/data-stores/apps/${slug}`, { method: 'DELETE' }), 'Back on the workspace database')}>Use workspace database</button></p></div>
     : <>{info?.googleSheetsAvailable && <div className="panel"><b>Google Sheet</b> <span className="badge">starter</span>
       <p className="muted">For small shops: {name} keeps its data in a Google Sheet in <b>your</b> Google Drive. We can open only that one spreadsheet. Limits apply (one writer at a time, a few thousand rows); you can move to a database later.</p>
       <p><button type="button" className="ghost" onClick={() => act(async () => { const r = await api(`/v1/data-stores/apps/${slug}/google`, { body: {} }); window.location.href = r.url; }, 'Opening Google…')}>Connect Google Sheet</button></p></div>}
-      <form className="panel" onSubmit={runTest}><b>Separate PostgreSQL database for {name}</b>
+      <form className="panel" onSubmit={runTest} autoComplete="off"><b>Separate database for {name}</b>
       <p className="muted">Use an empty database and a user that can create tables; {name} sets up its own tables. Allow our server in your firewall{info?.egressIp ? <>: <code>{info.egressIp}</code></> : ''}.</p>
+      <div className="row"><div><label>Database type</label><select value={f.engine} onChange={(e) => { setRes(null); setF({ ...f, engine: e.target.value, port: e.target.value === 'mysql' ? '3306' : '5432' }); }}><option value="postgres">PostgreSQL</option><option value="mysql">MySQL 8</option></select></div></div>
       <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
         <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
         <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>

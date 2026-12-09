@@ -67,7 +67,8 @@ test('TEST: refuses unsafe targets, reports fixed categories, never echoes drive
     assert.deepEqual([r.ok, r.category], [false, cat], JSON.stringify(b));
     assert.ok(!JSON.stringify(r).includes('definitely-wrong') && !/ECONN|password authentication|pg_hba|role "/.test(JSON.stringify(r))); // fixed messages only
   }
-  assert.equal((await test_(t, good({ engine: 'mysql' }))).statusCode, 400);              // not available yet
+  assert.equal((await test_(t, good({ engine: 'mssql' }))).statusCode, 400);              // not available yet (MySQL is, for an app's own database: R9)
+  assert.equal((await call('POST', '/v1/data-store', t.accessToken, good({ engine: 'mysql' }))).statusCode, 400);   // the workspace database stays PostgreSQL
   assert.equal((await test_(t, { ...good(), sneaky: 1 })).statusCode, 400);                // strict body
   assert.equal((await test_(t, good({ database: 'a b; drop' }))).statusCode, 400);
 });

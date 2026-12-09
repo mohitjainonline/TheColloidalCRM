@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import net from 'node:net';
 import mysql from 'mysql2/promise';
 import { HttpError, datastoreUnavailable } from '../errors.js';
 import { isConnectionError } from './postgres.js';
@@ -30,8 +31,14 @@ export class MySqlAdapter implements EngineAdapter {
   private failures = 0; private openUntil = 0; private cooldown = 30_000;
   private lastOkAt: number | null = null; private lastFailAt: number | null = null; private latencyMs: number | null = null;
 
-  constructor(connection: string | mysql.PoolOptions, opts: { max?: number } = {}) {
-    const base: mysql.PoolOptions = typeof connection === 'string' ? { uri: connection } : connection;
+  constructor(connection: string | (mysql.PoolOptions & { pinAddress?: string }), opts: { max?: number } = {}) {
+    let base: mysql.PoolOptions = typeof connection === 'string' ? { uri: connection } : connection;
+    // a customer database (core checked that `host` resolves to a public address): connect to THAT address, keep the name
+    // for TLS so the certificate's name is verified, and a DNS change between check and connect cannot redirect us
+    if (typeof connection !== 'string' && connection.pinAddress) {
+      const { pinAddress, ...rest } = connection;
+      base = { ...rest, stream: () => net.connect({ host: pinAddress, port: rest.port ?? 3306 }) as never };
+    }
     this.pool = mysql.createPool({
       connectionLimit: opts.max ?? 2, waitForConnections: true, connectTimeout: 5_000, timezone: 'Z', multipleStatements: true,
       supportBigNumbers: true, bigNumberStrings: true, decimalNumbers: false, charset: 'utf8mb4', ...base

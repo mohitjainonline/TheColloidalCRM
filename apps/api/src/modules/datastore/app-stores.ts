@@ -4,11 +4,13 @@ import { AppError, SecretVault } from '@crm/shared';
 import type { HostedStores } from './hosted.js';
 import type { GoogleSheets, SheetsAccess } from './google.js';
 import { connectionConfig, type TestHooks } from './postgres.js';
+import { mysqlConnection, type MysqlConnection } from './mysql.js';
 import { unavailable } from './router.js';
 
 /** What an app container receives for one workspace: the store to use and how to connect (credentials decrypted). */
 export type AppStoreConfig =
   | { id: string; engine: 'postgres'; connection: ClientConfig; migrator?: ClientConfig; scope: 'app' | 'workspace' | 'hosted' }
+  | { id: string; engine: 'mysql'; connection: MysqlConnection; scope: 'app' }   // R9: a customer's MySQL 8 (pinned address, TLS name check)
   | { id: string; engine: 'sheets'; connection: SheetsAccess; scope: 'app' };   // P22: the app's own Google Sheet (access token, never the refresh token)
 
 /**
@@ -33,6 +35,12 @@ export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; ho
   if (s.engine === 'sheets' && s.app_slug) {
     if (!d.google?.enabled) throw unavailable();
     return { id: s.id, engine: 'sheets', connection: await d.google.access(tenantId, s), scope: 'app' };
+  }
+  if (s.engine === 'mysql' && s.app_slug) {
+    const cred = JSON.parse(d.vault.decrypt(s.secret_enc, s.key_version, `${tenantId}:${s.id}`)) as { user: string; password: string };
+    const cfg = await mysqlConnection({ host: s.host, port: s.port, database: s.database_name, tlsMode: s.tls_mode, ...cred }, d.hooks);
+    if (typeof cfg === 'string') throw unavailable();
+    return { id: s.id, engine: 'mysql', connection: cfg, scope: 'app' };
   }
   if (s.engine !== 'postgres') throw new AppError(501, 'engine_not_available', `${s.engine} stores are not supported yet.`);
   const cred = JSON.parse(d.vault.decrypt(s.secret_enc, s.key_version, `${tenantId}:${s.id}`)) as { user: string; password: string };

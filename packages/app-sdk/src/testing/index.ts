@@ -61,5 +61,8 @@ export function testEngines(cleanup: (() => Promise<void>)[]) {
       return { id, engine: 'sheets', connection: { spreadsheetId: id, accessToken: 'at-test' } as unknown as string };
     } }
   ];
+  // TEST_ENGINES=postgres,mysql (any subset) runs only those; the others are reported as skipped
+  const only = (process.env.TEST_ENGINES ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  for (const e of engines) if (only.length && !only.includes(e.name) && !e.skip) e.skip = `TEST_ENGINES=${only.join(',')}`;
   return { engines, google, storeOptions: { sheetsClient: { fetch: google.fetch, sleep: async () => {}, retries: 2 } } };
 }

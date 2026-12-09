@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Engines: every app's engines.test runs on Postgres, MySQL and a Google Sheet; TEST_ENGINES=sheets (or postgres,mysql) narrows it.
 # Runs all tests against a throw-away local PostgreSQL (needs postgres binaries; run as root or as a user that can start postgres).
 #   ./scripts/test-integration.sh
 set -euo pipefail
