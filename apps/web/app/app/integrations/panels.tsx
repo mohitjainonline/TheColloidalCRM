@@ -250,7 +250,7 @@ export function AppDatabasePanel({ slug, name, onChange }: { slug: string; name:
   const own = info?.apps?.find((s: any) => s.app_slug === slug);
   const ws = info?.workspace;
   return (<div>
-    <div className="panel" style={{ border: '1px solid var(--muted)' }}>{name} can keep its data in <b>your workspace database</b>{ws ? <> ({ws.host} / {ws.database_name})</> : ' (not connected yet)'} or in <b>a separate database just for this app</b>. Switching does not copy records; to take them along, use <b>Move data</b> below.</div>
+    <div className="panel" style={{ border: '1px solid var(--muted)' }}>{name} can keep its data in <b>your workspace database</b>{ws ? <> ({ws.host} / {ws.database_name})</> : ' (not connected yet)'} or in <b>a separate database just for this app</b>. Switching does not copy records; to take them along, use <b>Move data</b> below. <a href="https://www.thecolloidal.com/guides/your-database" target="_blank" rel="noreferrer">Guide</a></div>
     {own ? <div className="panel"><b>{own.engine === 'sheets' ? 'Google Sheet' : 'Separate database'}</b> <span className="badge">{own.status}</span>
       {own.engine === 'sheets'
         ? <p>In your Google Drive: <a href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(own.database_name)}`} target="_blank" rel="noreferrer">open the spreadsheet</a>.{own.last_error ? <> <span className="err">{own.last_error}</span></> : ''}</p>

@@ -5,6 +5,7 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/site ./apps/site
+COPY docs/guides ./docs/guides
 RUN npm ci --workspace=@crm/site --include-workspace-root --ignore-scripts --no-audit --no-fund \
  || npm install --workspace=@crm/site --include-workspace-root --ignore-scripts --no-audit --no-fund
 ENV NEXT_TELEMETRY_DISABLED=1

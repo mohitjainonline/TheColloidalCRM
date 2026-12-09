@@ -7,4 +7,5 @@ node_modules
 deploy/.env
 data
 docs
+!docs/guides
 **/*.tsbuildinfo

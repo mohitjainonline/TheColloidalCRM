@@ -5,6 +5,10 @@ import { api, can, errText } from '../../../lib/api';
 import { Modal, PageHead, useToast, useWorkspace, type PluginRow } from '../../ui';
 import { AiPanel, AppDatabasePanel, RazorpayPanel, WebhooksPanel, WhatsAppPanel } from '../integrations/panels';
 
+/** The public setup guides (P32, www.thecolloidal.com/guides), per app. */
+const GUIDES_URL = 'https://www.thecolloidal.com/guides';
+const GUIDE_PAGE: Record<string, string> = { whatsapp: 'whatsapp', payments: 'online-payments', ai: 'ai-assistant', webhooks: 'connect-other-tools' };
+
 const SETUP: Record<string, (p: { onChange: () => void }) => JSX.Element> = { ai: AiPanel, whatsapp: WhatsAppPanel, payments: RazorpayPanel, webhooks: WebhooksPanel };
 const OPEN: Record<string, string> = { customers: '/app/customers', products: '/app/products', inventory: '/app/x/inventory/orders', ai: '/app/assistant', webhooks: '/app/tools' };
 const openHref = (p: PluginRow) => OPEN[p.slug] ?? (p.ui ? `/app/x/${p.slug}` : null);
@@ -102,6 +106,7 @@ export default function Apps() {
       <p className="muted">{price(detail)}{detail.trialDays > 0 && detail.status === null ? `. Free for ${detail.trialDays} days, then billed monthly; no card needed to start.` : '.'}</p>
       {detail.adds.length > 0 && <><b>What you get</b><ul>{detail.adds.map((a) => <li key={a}>{a}</li>)}</ul></>}
       {detail.guide.length > 0 && <><b>How to set it up</b><ol>{detail.guide.map((g) => <li key={g}>{g}</li>)}</ol></>}
+      {GUIDE_PAGE[detail.slug] && <p><a href={`${GUIDES_URL}/${GUIDE_PAGE[detail.slug]}`} target="_blank" rel="noreferrer">Read the full setup guide →</a></p>}
       {detail.dependsOn.length > 0 && <p><b>Works with:</b> {names(detail.dependsOn)}.</p>}
       {!detail.installed && detail.missingDependencies.length > 0 && <div className="notice">{names(detail.missingDependencies)} will be added too ({detail.missingDependencies.length > 1 ? 'they are' : 'it is'} needed).</div>}
       {!detail.installed && detail.runtime === 'container' && <div className="notice"><b>Where should {detail.name} keep its data?</b>

@@ -8,7 +8,9 @@ Your customers message your WhatsApp Business number. Known customers can see th
 - A **WhatsApp Business number** on Meta's Cloud API, in Meta Business Manager → WhatsApp Manager.
 - A **permanent access token** for that number: in Meta Business Settings → System users, create a system user, give it the WhatsApp account, and generate a token with the `whatsapp_business_messaging` and `whatsapp_business_management` permissions.
 
+<!-- team -->
 > **One-time platform setup (the One team, not each business).** Meta sends all WhatsApp messages for the platform to one address, `https://one.thecolloidal.com/api/webhooks/whatsapp`, signed with the platform's Meta app secret. The server needs `META_APP_SECRET` and `META_WEBHOOK_VERIFY_TOKEN`, and each business's WhatsApp account must be subscribed to the platform's Meta app. Until that is done, messages do not reach One. (Set on the live server 2026-12-03: Meta app "One by The Colloidal", App ID 1164472739257682; the secret and verify token are in /data/crm.env, backed up. The webhook still has to be added in the Meta app and the app published.)
+<!-- /team -->
 
 ## 1. Connect your number
 
@@ -57,6 +59,6 @@ Open **WhatsApp chats**, pick a conversation and type a reply. WhatsApp allows f
 
 ## Something is not working
 
-- **No chats appear**: check the one-time platform setup above, and that the number is connected (App Store → WhatsApp Business → Finish setup).
+- **No chats appear**: check that the number is connected (App Store → WhatsApp Business → Finish setup). If it is and messages still do not arrive, write to us.
 - **A customer gets "not registered"**: their number on the customer does not match the number they write from (country code!).
 - **Replies show "Not sent: more than 24 hours…"**: the customer has to write first; templates are not available yet.

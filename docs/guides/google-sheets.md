@@ -2,8 +2,9 @@
 
 A small shop can keep an app's data in a Google Sheet in **its own** Google Drive instead of a database. It is the starter option: simple to look at, limited in size and speed. Moving to a database later is supported: **Database** panel → **Move data**.
 
-> **Status (2026-12-02):** connecting a Google Sheet works (P22). Apps start reading and writing their data there once the Sheets adapter ships (P23); until then an app connected to a sheet answers that it cannot use it yet. The sample developer app is the only one that offers the option today.
+Every app can keep its data in a Google Sheet: Inventory, WhatsApp Business, Online payments, AI assistant and Connect other tools.
 
+<!-- team -->
 ## For the One team: the platform's Google OAuth app (once)
 
 Every shop connects its own Google account; we need one OAuth client for the platform.
@@ -22,8 +23,9 @@ Every shop connects its own Google account; we need one OAuth client for the pla
    ```
    Without them the Google Sheet option is simply not shown.
 6. **Quota:** Google allows about 60 requests a minute per user and 300 per project. Each shop uses its own account, so the per-user limit is per shop; ask Google for a higher **project** quota before many shops use Sheets.
+<!-- /team -->
 
-## For a shop: connect a Google Sheet
+## Connect a Google Sheet
 
 1. **App Store** → the app → **Database** → **Connect Google Sheet**.
 2. Google asks you to sign in and allow One to "see, edit, create and delete only the specific Google Drive files you use with this app". That is all One can open: the one spreadsheet it creates. It cannot see your other files.

@@ -19,6 +19,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <Link href="/" className="brand"><span className="logo">1</span>{SITE.product}<span className="by">{SITE.byline}</span></Link>
               <nav className="links">
                 <Link href="/apps">Apps &amp; pricing</Link>
+                <Link href="/guides">Guides</Link>
                 <Link href="/contact">Contact</Link>
                 <a href={`${SITE.appUrl}/login`}>Log in</a>
                 <a className="btn primary" href={`${SITE.appUrl}/login`}>Start free</a>
@@ -33,6 +34,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
                 <Link href="/privacy">Privacy Policy</Link>
                 <Link href="/terms">Terms of Service</Link>
                 <Link href="/refunds">Refunds &amp; Cancellation</Link>
+                <Link href="/guides">Guides</Link>
                 <Link href="/contact">Contact</Link>
               </nav>
             </div>

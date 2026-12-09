@@ -1,0 +1,36 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { marked } from 'marked';
+
+/**
+ * The setup guides (P32): the same markdown files the team keeps in docs/guides, turned into pages at build time.
+ * Parts only for the One team are wrapped in <!-- team --> … <!-- /team --> and never published.
+ */
+export const GUIDES = [
+  { slug: 'your-database', icon: '🗄️', short: 'Where your data is kept: our database, your own PostgreSQL or MySQL, moving data' },
+  { slug: 'google-sheets', icon: '📊', short: 'Keep an app\'s data in a Google Sheet in your own Drive' },
+  { slug: 'whatsapp', icon: '💬', short: 'Connect your WhatsApp Business number; customers order by chat' },
+  { slug: 'online-payments', icon: '💳', short: 'Razorpay payment links for invoices, recorded by themselves' },
+  { slug: 'ai-assistant', icon: '✨', short: 'Bring your own AI key: questions, order drafts' },
+  { slug: 'connect-other-tools', icon: '🔌', short: 'Zapier, Make, n8n or your own server: signed webhooks' }
+] as const;
+
+const DIR = path.resolve(process.cwd(), '../../docs/guides');
+
+export function publicMarkdown(md: string): string {
+  const out = md.replace(/<!--\s*team\s*-->[\s\S]*?<!--\s*\/team\s*-->\n?/g, '');
+  if (/<!--\s*\/?team/.test(out)) throw new Error('unbalanced team marker in a guide');   // never publish half a team section
+  // the build stops if something that belongs to the team slipped outside the markers
+  const leak = /\/data\/|crm\.env|backup-secrets|For the One team|_SECRET\b|_CLIENT_ID\b|VERIFY_TOKEN/.exec(out);
+  if (leak) throw new Error(`guide text meant for the team would be published: "${leak[0]}" (wrap it in <!-- team --> … <!-- /team -->)`);
+  return out;
+}
+
+export function guide(slug: string): { title: string; html: string } {
+  const md = publicMarkdown(readFileSync(path.join(DIR, `${slug}.md`), 'utf8'));
+  const h1 = /^# (.+)$/m.exec(md);
+  const title = (h1?.[1] ?? slug).replace(/: setup guide.*$/i, '').trim();
+  const body = md.replace(/^# .+\n/m, '')
+    .replace(/\]\(([a-z0-9-]+)\.md(#[^)]*)?\)/g, (_m, s: string, h = '') => `](/guides/${s}${h})`);   // links between guides
+  return { title, html: marked.parse(body, { async: false, gfm: true }) };
+}

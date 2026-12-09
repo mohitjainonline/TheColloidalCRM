@@ -92,7 +92,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 
 ## F. Hosted DB + guides
 - ✅ **P31 (done 2026-11-28, before P11; size limit reported, not enforced; price open): Hosted Postgres add-on** (paid app): auto provisioning, backups, export.
-- **P32: Guides.** Har app ki in-app guide + public docs pages: DB connect, Google Sheet, WhatsApp, Razorpay, AI keys, webhooks.
+- ✅ **P32 (built 2026-12-09): Guides** — website pe `/guides` (www.thecolloidal.com/guides): Your database (naya), Google Sheet, WhatsApp, Online payments, AI assistant, Connect other tools. Wahi `docs/guides/*.md` build ke waqt page bante hain; team ke hisse `<!-- team -->…<!-- /team -->` me, publish nahi hote (build ruk jaata hai agar team wali cheez bahar reh gayi). App Store me har app pe "Read the full setup guide", Database panel me Guide link. Purane status notes hataaye.
 
 ## Baad me / user decision
 - App prices tay karna. MSSQL/Mongo adapters. 8 GB server kab lena hai. Privacy policy / DPA (lawyer, DPDP Act). Google quota increase.
