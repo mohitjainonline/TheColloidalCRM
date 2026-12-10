@@ -75,6 +75,16 @@ The merchant gets a bell notification "Check UPI payment ₹… · INV-…" when
   (only `wa.me` and this site's `/pay/...`), and the Inventory action `upi_request`.
 - **QR:** `qrcode-generator` (MIT, no dependencies), SVG made on the server.
 
+## Live, 2026-12-10
+
+api, worker, web, site and the Inventory, Online payments and WhatsApp apps recreated; no core migration (the app's tables
+are made by the app on first use). The payments image installs `qrcode-generator` in its own Dockerfile (the shared app base
+carries only the SDK). Checked with `Deploy Check UPI2 (test)` and made-up UPI IDs (no money moved): no UPI ID → clear
+refusal; two IDs, default first; a request to each; the live link `https://one.thecolloidal.com/pay/…` serves the page and its
+data without login; a changed link 404; a bad UTR 400; a UTR → not paid yet; approve → invoice paid; history; dashboard;
+bell notification; WhatsApp falls back to wa.me without the WhatsApp app. No errors in the logs. Rollback: images
+`*:before-upi-20261210`, DB backup `/data/backups/db/20261210-053908`.
+
 ## Later: automatic verification
 
 `method` names who confirms a payment. An authorised provider (Razorpay is live for payment links; Cashfree and PayU are
