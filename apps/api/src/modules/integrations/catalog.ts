@@ -36,6 +36,8 @@ export async function catalogRoutes(app: FastifyInstance, d: AppOpDeps & { pool:
       { id: 'ai', category: 'AI', name: 'Your AI (OpenAI, Claude, Gemini, Azure)', description: 'Bring your own key. Powers the assistant and order drafting.', status: 'available', connected: n('ai') },
       { id: 'whatsapp', category: 'Messaging', name: 'WhatsApp Business (Meta Cloud API)', description: 'Receive orders and send replies on your own number.', status: 'available', connected: n('whatsapp'), webhookPath: '/api/webhooks/whatsapp' },
       { id: 'razorpay', category: 'Payments', name: 'Razorpay', description: 'Payment links and automatic payment recording.', status: 'available', connected: n('payment', 'razorpay'), webhookPath: '/api/webhooks/payments/{connectionId}' },
+      { id: 'cashfree', category: 'Payments', name: 'Cashfree', description: 'Payment links and automatic payment recording.', status: 'available', connected: n('payment', 'cashfree'), webhookPath: '/api/webhooks/payments/{connectionId}' },
+      { id: 'payu', category: 'Payments', name: 'PayU', description: 'Payment links and automatic payment recording.', status: 'available', connected: n('payment', 'payu'), webhookPath: '/api/webhooks/payments/{connectionId}' },
       { id: 'webhooks', category: 'Automation', name: 'Webhooks (Zapier, Make, n8n, your own server)', description: 'Send signed events (orders, invoices, payments) to any URL.', status: 'available', connected: hooks },
       ...PLANNED.map((p): Item => ({ ...p, status: 'planned', connected: 0, note: 'Direct connector planned. Today you can reach it through Webhooks with Zapier, Make or n8n.' }))
     ];

@@ -18,7 +18,7 @@ export function isAllowedAzureEndpoint(endpoint: string): boolean {
 
 
 const PROVIDERS = {
-  payment: ['razorpay'],
+  payment: ['razorpay', 'cashfree', 'payu'],
   ai: ['openai', 'gemini', 'anthropic', 'azure_openai'],
   whatsapp: ['meta_whatsapp'],
   sms: [], email: [], logistics: [], accounting: [], erp: [], other: []
@@ -32,6 +32,13 @@ const body = z.object({
   config: z.record(z.string(), z.union([z.string().max(500), z.number(), z.boolean()])).default({})
 }).strict();
 
+/** What each payment gateway needs (Razorpay's keys stay optional for older connections made with only a webhook secret). */
+const PAYMENT_SECRETS = {
+  razorpay: { required: ['webhookSecret'], optional: ['keyId', 'keySecret'] },
+  cashfree: { required: ['clientId', 'clientSecret'], optional: [] },             // Cashfree signs webhooks with the client secret
+  payu: { required: ['clientId', 'clientSecret', 'merchantId', 'merchantKey'], optional: ['salt'] }
+} as const satisfies Record<string, { required: readonly string[]; optional: readonly string[] }>;
+
 const PUBLIC = 'id, kind, provider, label, status, config, external_account_id, last_checked_at, last_error, created_at, disconnected_at';
 
 /** Credential vault endpoints. Secrets go in (encrypted, bound to tenant+connection) and NEVER come back out. */
@@ -41,6 +48,14 @@ export async function connectionRoutes(app: FastifyInstance, pool: Pool, vault: 
     if (!(PROVIDERS[b.kind] as readonly string[]).includes(b.provider)) throw badRequest(`Unsupported provider '${b.provider}' for ${b.kind}`);
     const app_ = ({ ai: 'ai', payment: 'payments', whatsapp: 'whatsapp' } as const)[b.kind];
     if (!(await gate.has(req.user.tid, app_))) throw new AppError(403, 'app_not_subscribed', 'Add this app first (Apps page).');
+    if (b.kind === 'payment') {
+      // each gateway's keys, and nothing else (a typo in a key name would otherwise only show up when a link fails)
+      const need: { required: readonly string[]; optional: readonly string[] } = PAYMENT_SECRETS[b.provider as keyof typeof PAYMENT_SECRETS];
+      const extra = Object.keys(b.secrets).filter((k) => !need.required.includes(k) && !need.optional.includes(k));
+      const missing = need.required.filter((k) => !b.secrets[k]);
+      if (missing.length || extra.length) throw badRequest(`${b.provider} needs: ${need.required.join(', ')}${need.optional.length ? ` (optional: ${need.optional.join(', ')})` : ''}`);
+      if (b.config.mode !== undefined && b.config.mode !== 'test' && b.config.mode !== 'live') throw badRequest('config.mode must be test or live');
+    }
     const id = randomUUID();
     const row = await withTenant(pool, req.user.tid, async (c) => {
       if (b.kind === 'ai') {

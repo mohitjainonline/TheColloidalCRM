@@ -29,10 +29,10 @@ async function render() {
   if (!can('payment.read')) { root.replaceChildren(h('p', {}, 'You do not have access to payments.')); return; }
   const [st, list] = await Promise.all([crm.api('/status'), crm.api('/requests?limit=100')]);
   if (list.status !== 200) { root.replaceChildren(h('p', {}, list.data?.error?.message || 'Could not load payment links.')); return; }
-  const parts = [h('h2', {}, 'Payment links'), h('p', { class: 'sub' }, 'Links sent to customers from their invoices. A payment is recorded on the invoice by itself once Razorpay confirms it.')];
-  if (st.status === 200 && !st.data.connected) parts.push(h('div', { class: 'notice warn' }, h('b', {}, 'Razorpay is not connected yet.'),
-    h('ol', {}, h('li', {}, 'Make API keys in Razorpay (Account & Settings → API Keys).'), h('li', {}, 'In One: App Store → Online payments → Finish setup, paste the key id, key secret and a webhook secret.'),
-      h('li', {}, 'In Razorpay: add a webhook with the address shown there and the same secret.'))));
+  const parts = [h('h2', {}, 'Payment links'), h('p', { class: 'sub' }, 'Links sent to customers from their invoices. A payment is recorded on the invoice by itself once your gateway (Razorpay, Cashfree or PayU) confirms it.')];
+  if (st.status === 200 && !st.data.connected) parts.push(h('div', { class: 'notice warn' }, h('b', {}, 'No payment gateway is connected yet.'),
+    h('ol', {}, h('li', {}, 'Make API keys at Razorpay, Cashfree or PayU.'), h('li', {}, 'In One: App Store → Online payments → Finish setup: choose the gateway and paste its keys.'),
+      h('li', {}, 'In the gateway\'s dashboard: add a webhook with the address shown there.'))));
   const rows = list.data.data;
   if (!rows.length) parts.push(h('div', { class: 'card empty' }, h('div', { style: 'font-size:2rem' }, '💳'), h('h3', {}, 'No payment links yet'),
     h('p', { class: 'muted' }, 'Open Invoices & payments and press “Payment link” on an unpaid invoice.')));

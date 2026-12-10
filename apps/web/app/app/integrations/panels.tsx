@@ -114,24 +114,44 @@ export function WhatsAppPanel({ onChange }: { onChange: () => void }) {
 }
 
 // ---------------------------------------------------------------- Razorpay
+/** One payment gateway per form: Razorpay, Cashfree or PayU. Each needs its own keys and its webhook set to our address. */
+const GATEWAY_FORMS: Record<string, { name: string; fields: { key: string; label: string; secret?: boolean; optional?: boolean }[]; testMode: boolean; webhookHelp: string }> = {
+  razorpay: { name: 'Razorpay', testMode: false, webhookHelp: 'Razorpay → Account & Settings → Webhooks. Secret: the webhook secret you typed here. Events: payment_link.paid, payment_link.partially_paid, payment_link.expired, payment_link.cancelled, payment.failed.',
+    fields: [{ key: 'keyId', label: 'Key ID' }, { key: 'keySecret', label: 'Key secret', secret: true }, { key: 'webhookSecret', label: 'Webhook secret (you choose it, and enter the same in Razorpay)', secret: true }] },
+  cashfree: { name: 'Cashfree', testMode: true, webhookHelp: 'Cashfree → Payment Gateway → Developers → Webhooks → Add webhook endpoint, event "Payment link" (PAYMENT_LINK_EVENT). Cashfree signs it with your client secret.',
+    fields: [{ key: 'clientId', label: 'Client ID (App ID)' }, { key: 'clientSecret', label: 'Client secret (Secret key)', secret: true }] },
+  payu: { name: 'PayU', testMode: true, webhookHelp: 'PayU Dashboard → Settings → Webhooks → Webhook URL (for successful and failed payments).',
+    fields: [{ key: 'clientId', label: 'Client ID' }, { key: 'clientSecret', label: 'Client secret', secret: true }, { key: 'merchantId', label: 'Merchant ID' },
+      { key: 'merchantKey', label: 'Merchant key' }, { key: 'salt', label: 'Salt (optional; used to check PayU\'s messages)', secret: true, optional: true }] }
+};
 export function RazorpayPanel({ onChange }: { onChange: () => void }) {
   const [rows, setRows] = useState<any[]>([]);
-  const [f, setF] = useState({ keyId: '', keySecret: '', webhookSecret: '' });
-  const load = useCallback(() => { api('/v1/connections').then((r) => setRows(r.data.filter((c: any) => c.kind === 'payment' && c.provider === 'razorpay' && c.status !== 'disconnected'))).catch(() => {}); onChange(); }, [onChange]);
+  const [provider, setProvider] = useState('razorpay');
+  const [f, setF] = useState<Record<string, string>>({});
+  const [mode, setMode] = useState('live');
+  const load = useCallback(() => { api('/v1/connections').then((r) => setRows(r.data.filter((c: any) => c.kind === 'payment' && GATEWAY_FORMS[c.provider] && c.status !== 'disconnected'))).catch(() => {}); onChange(); }, [onChange]);
   useEffect(() => { load(); }, [load]);
   const { err, note, act } = useAct(load);
-  const add = (e: FormEvent) => { e.preventDefault(); act(async () => { await api('/v1/connections', { body: { kind: 'payment', provider: 'razorpay', secrets: f } }); setF({ keyId: '', keySecret: '', webhookSecret: '' }); }, 'Connected. Now add the webhook URL shown below in your Razorpay dashboard.'); };
+  const g = GATEWAY_FORMS[provider]!;
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    const secrets = Object.fromEntries(g.fields.filter((x) => f[x.key]?.trim()).map((x) => [x.key, f[x.key]!.trim()]));
+    act(async () => { await api('/v1/connections', { body: { kind: 'payment', provider, secrets, config: g.testMode ? { mode } : {} } }); setF({}); }, `Connected. Now add the webhook address shown below in your ${g.name} dashboard.`);
+  };
   return (<div>
-    <p className="muted">Payments go straight to your own Razorpay account. Payments are recorded only when Razorpay confirms them through the webhook.</p>
-    {rows.map((c) => <div className="panel" key={c.id}><b>Razorpay</b> <span className="badge">{c.status}</span>
-      <p className="muted">Webhook URL for your Razorpay dashboard (events: payment_link.paid, payment.captured):</p>
+    <p className="muted">Payments go straight to your own gateway account: Razorpay, Cashfree or PayU. An invoice is marked paid only when the gateway confirms the payment through its signed webhook. <a href="https://www.thecolloidal.com/guides/online-payments" target="_blank" rel="noreferrer">Guide</a></p>
+    {rows.map((c) => { const cg = GATEWAY_FORMS[c.provider]!; return <div className="panel" key={c.id}><b>{cg.name}</b> <span className="badge">{c.status}</span>{c.config?.mode === 'test' ? <> <span className="badge">test mode</span></> : null}
+      <p className="muted">Webhook address for your {cg.name} dashboard. {cg.webhookHelp}</p>
       <code style={{ wordBreak: 'break-all' }}>{origin()}/api/webhooks/payments/{c.id}</code>
-      <p><button className="ghost" onClick={() => confirm('Disconnect Razorpay and delete its keys?') && act(() => api(`/v1/connections/${c.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></p></div>)}
-    <form className="panel" onSubmit={add}><b>Connect Razorpay</b>
-      <label>Key ID</label><input required value={f.keyId} onChange={(e) => setF({ ...f, keyId: e.target.value })} />
-      <label>Key secret</label><input required type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" style={{ width: '100%' }} value={f.keySecret} onChange={(e) => setF({ ...f, keySecret: e.target.value })} />
-      <label>Webhook secret (you choose it, and enter the same in Razorpay)</label><input required type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" style={{ width: '100%' }} value={f.webhookSecret} onChange={(e) => setF({ ...f, webhookSecret: e.target.value })} />
-      <p><button className="primary">Connect</button></p></form>
+      <p><button className="ghost" onClick={() => confirm(`Disconnect ${cg.name} and delete its keys?`) && act(() => api(`/v1/connections/${c.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></p></div>; })}
+    <form className="panel" onSubmit={add} autoComplete="off"><b>Connect a payment gateway</b>
+      <div className="row"><div><label>Gateway</label><select value={provider} onChange={(e) => { setProvider(e.target.value); setF({}); }}>{Object.entries(GATEWAY_FORMS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select></div>
+        {g.testMode && <div><label>Mode</label><select value={mode} onChange={(e) => setMode(e.target.value)}><option value="live">Live (real money)</option><option value="test">Test (sandbox)</option></select></div>}</div>
+      {g.fields.map((x) => <div key={`${provider}-${x.key}`}><label>{x.label}</label>
+        <input required={!x.optional} name={`gw-${provider}-${x.key}`} type={x.secret ? 'password' : 'text'} autoComplete={x.secret ? 'new-password' : 'off'} data-1p-ignore data-lpignore="true" style={{ width: '100%' }}
+          value={f[x.key] ?? ''} onChange={(e) => setF({ ...f, [x.key]: e.target.value })} /></div>)}
+      {provider === 'cashfree' && <p className="muted">Cashfree needs each customer's mobile number on the link: save it on the customer (WhatsApp number).</p>}
+      <p><button className="primary">Connect {g.name}</button></p></form>
     <Msg err={err} note={note} /></div>);
 }
 

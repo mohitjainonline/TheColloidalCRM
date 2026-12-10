@@ -5,7 +5,12 @@ import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type Cor
 import { manifest } from './manifest.js';
 import { schema } from './schema.js';
 import { formatScaled, parseScaled } from './money.js';
-import { GatewayApiError, InvalidSignature, RazorpayHttpApi, razorpayAdapter, type PaymentGatewayAdapter, type RazorpayApi } from './razorpay.js';
+import { GatewayApiError, GatewaySetupError, InvalidSignature, RazorpayHttpApi, razorpayAdapter, razorpayLinks, type LinkApi, type PaymentGatewayAdapter, type RazorpayApi } from './razorpay.js';
+import { CashfreeHttpApi, cashfreeAdapter } from './cashfree.js';
+import { PayuHttpApi, payuAdapter } from './payu.js';
+
+/** The gateways a workspace can connect (one or more; a link uses the one asked for, else the first connected). */
+export const GATEWAYS = { razorpay: 'Razorpay', cashfree: 'Cashfree', payu: 'PayU' } as const;
 
 export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
 
@@ -23,15 +28,15 @@ const can = (ctx: TenantContext, perm: string) => ctx.perms.includes('*') || ctx
 interface InvoiceInfo { invoiceId: string; invoiceNo: string; customerId: string; status: string; total: string; amountPaid: string; due: string; currency: string }
 
 /**
- * The Online payments app. Payment links are created at the WORKSPACE's own Razorpay account (keys from core's vault). Creating
- * a link records a request only: an invoice is paid solely when Razorpay's signed webhook reports the payment, which core
+ * The Online payments app. Payment links are created at the WORKSPACE's own gateway account: Razorpay, Cashfree or PayU (keys
+ * from core's vault). Creating a link records a request only: an invoice is paid solely when the gateway's signed webhook reports the payment, which core
  * forwards here (`webhook` operation). The customer's browser redirect is never trusted. Payments are recorded by the
  * Inventory app (record_payment), once per Razorpay payment id.
  */
-export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; razorpay?: RazorpayApi; adapters?: Record<string, PaymentGatewayAdapter>; logger?: boolean }) {
+export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; razorpay?: RazorpayApi; links?: Partial<Record<keyof typeof GATEWAYS, LinkApi>>; adapters?: Record<string, PaymentGatewayAdapter>; logger?: boolean }) {
   const { core, stores } = o;
-  const razorpay = o.razorpay ?? new RazorpayHttpApi();
-  const adapters = o.adapters ?? { razorpay: razorpayAdapter };
+  const links: Record<string, LinkApi> = { razorpay: razorpayLinks(o.razorpay ?? new RazorpayHttpApi()), cashfree: new CashfreeHttpApi(), payu: new PayuHttpApi(), ...o.links };
+  const adapters: Record<string, PaymentGatewayAdapter> = { razorpay: razorpayAdapter, cashfree: cashfreeAdapter, payu: payuAdapter, ...o.adapters };
 
   const invoice = (tenantId: string, invoiceId: string) => core.call<InvoiceInfo>('inventory', '/get_invoice', { tenantId, method: 'POST', body: { invoiceId } })
     .catch((e) => { if (e instanceof HttpError && e.status === 404) return undefined; throw e; });
@@ -94,7 +99,9 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
               const r = await core.call<{ duplicate: boolean }>('inventory', '/record_payment', { tenantId: tid, method: 'POST', body: {
                 customerId: inv.customerId, invoiceId: inv.invoiceId, amount: formatScaled(parseScaled(ev.amount, 2), 2), currency: ws.currency,
                 provider: `conn:${conn.id}`, providerRef: ev.providerPaymentId } });
-              await linkStatus(ev.linkFinal ? 'paid' : 'partially_paid');
+              // the gateway says whether the link is now fully paid; when it does not (PayU), the invoice's balance does
+              const final = ev.linkFinal ?? (ev.linkId ? parseScaled((await invoice(tid, inv.invoiceId))?.due ?? '1', 2) <= 0n : false);
+              await linkStatus(final ? 'paid' : 'partially_paid');
               result = r.duplicate ? 'duplicate' : 'captured';
             }
           }
@@ -117,31 +124,31 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
         if (amount < balance && !b.allowPartial) throw new HttpError(400, 'bad_request', 'A partial amount needs allowPartial=true');
         if (amount < 100n) throw new HttpError(400, 'bad_request', 'Minimum payment link amount is 1.00');
 
-        const conn = (await core.connections.list(req.ctx.tenantId, 'payment', b.connectionId)).find((c) => c.provider === 'razorpay');
-        if (!conn) throw new HttpError(422, 'no_payment_gateway', 'Connect a Razorpay account first (App Store → Online payments → Finish setup).');
+        const conn = (await core.connections.list(req.ctx.tenantId, 'payment', b.connectionId)).find((c) => c.provider in links);
+        if (!conn) throw new HttpError(422, 'no_payment_gateway', 'Connect a payment gateway first: Razorpay, Cashfree or PayU (App Store → Online payments → Finish setup).');
+        const gwName = GATEWAYS[conn.provider as keyof typeof GATEWAYS] ?? conn.provider;
         const store = await req.store();
         const id = uuidv7(); const now = new Date();
         await store.records(({ rec }) => rec.insert('requests', { id, invoice_id: inv.invoiceId, invoice_no: inv.invoiceNo, customer_id: inv.customerId, connection_id: conn.id,
           amount: formatScaled(amount, 2), currency: inv.currency, status: 'creating', provider_link_id: null, short_url: null, error: null,
           created_by: req.ctx.userId ?? null, created_at: now, updated_at: now }));
 
-        // the call to Razorpay happens outside any transaction
+        // the call to the gateway happens outside any transaction
         const fail = (message: string) => store.records(({ rec }) => rec.update('requests', { id }, { status: 'failed', error: message.slice(0, 200), updated_at: new Date() }));
-        const { keyId, keySecret } = conn.secrets;
-        if (!keyId || !keySecret) {
-          await fail('gateway credentials incomplete');
-          throw new HttpError(422, 'gateway_credentials_incomplete', 'The Razorpay connection needs the key id and key secret to create payment links.');
-        }
+        // a customer's details go to a gateway only when it insists (Cashfree needs the mobile number)
+        const cust = conn.provider === 'cashfree' ? await core.customers.get(req.ctx.tenantId, inv.customerId).catch(() => null) : null;
         let link: { id: string; shortUrl: string };
         try {
-          link = await razorpay.createPaymentLink({ keyId, keySecret }, {
-            amountMinor: Number(amount), currency: inv.currency, referenceId: id,   // reference_id must be unique per link
-            description: `Invoice ${inv.invoiceNo}`, notes: { invoice_id: inv.invoiceId }, acceptPartial: b.allowPartial
+          link = await links[conn.provider]!.createLink({ secrets: conn.secrets, config: conn.config ?? {} }, {
+            amountMinor: Number(amount), currency: inv.currency, referenceId: id,   // unique per link
+            description: `Invoice ${inv.invoiceNo}`, invoiceId: inv.invoiceId, acceptPartial: b.allowPartial,
+            customer: { name: cust?.business_name ?? null, phone: cust?.whatsapp_number ?? null, email: null }
           });
         } catch (e) {
           const msg = e instanceof GatewayApiError ? e.message : 'gateway error';
           await fail(msg);
-          throw new HttpError(502, 'gateway_error', `Could not create the payment link: ${msg}`);
+          if (e instanceof GatewaySetupError) throw new HttpError(422, 'gateway_credentials_incomplete', msg);
+          throw new HttpError(502, 'gateway_error', `Could not create the ${gwName} payment link: ${msg}`);
         }
         const row = await store.records(async ({ rec }) => {
           await rec.update('requests', { id }, { status: 'created', provider_link_id: link.id, short_url: link.shortUrl, updated_at: new Date() });
@@ -171,7 +178,7 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
       app.get('/status', async (req) => {
         requirePerm(req.ctx, 'payment.read');
         const conns = await core.connections.list(req.ctx.tenantId, 'payment');
-        return { connected: conns.some((c) => c.provider === 'razorpay'), connections: conns.map((c) => ({ id: c.id, provider: c.provider, label: c.label })) };
+        return { connected: conns.some((c) => c.provider in links), connections: conns.map((c) => ({ id: c.id, provider: c.provider, label: c.label })) };
       });
     }
   });

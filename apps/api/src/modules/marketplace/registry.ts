@@ -49,11 +49,11 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     description: 'Take orders with the right prices, turn them into GST invoices (PDF), record payments and see what every customer owes. Optionally track stock, so orders reserve it and you never oversell.',
     adds: ['Orders page with approvals and status', 'Invoices & payments page with GST PDFs', 'Customer ledger and outstanding', 'Stock page (optional stock check on orders)'],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'Orders', path: '/orders', icon: '🧾' }, { label: 'Invoices & payments', path: '/invoices', icon: '💰' }, { label: 'Stock', path: '/stock', icon: '📦' }] } },
-  // its own container (apps/payments, P16); the Razorpay keys stay in core's vault and are read through the internal API
+  // its own container (apps/payments, P16); the gateway keys (Razorpay, Cashfree, PayU) stay in core's vault and are read through the internal API
   { slug: 'payments', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'inventory:read', 'inventory:record_payment'],
     provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }], ui: { bundle: '/ui/app.js', nav: [{ label: 'Payment links', path: '/', icon: '💳' }] },
     name: 'Online payments', icon: '💳', tagline: 'Send payment links. Get paid faster.', setup: 'connect', connectKind: 'payment', dependsOn: ['inventory'], priceMonthlyInr: 199, trialDays: 14,
-    description: 'Connect your own Razorpay account. Send a payment link for any invoice; payments are recorded automatically once Razorpay confirms them.',
+    description: 'Connect your own Razorpay, Cashfree or PayU account. Send a payment link for any invoice; payments are recorded automatically once the gateway confirms them.',
     adds: ['Payment link on invoices', 'Automatic payment recording'] },
   // its own container (apps/whatsapp, P17); core keeps Meta's one webhook address and the number registry
   { slug: 'whatsapp', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
@@ -96,10 +96,11 @@ const GUIDES: Record<string, string[]> = {
   inventory: ['Make sure Customers and Products have at least one entry each, and fill in your business details and GST number (Settings).',
     'Create an order: pick a customer and products; prices and GST are worked out for you. Open it to create the GST invoice, and record payments as they arrive.',
     'Optional: enter the opening stock on the Stock page and turn on "Check stock on orders".'],
-  payments: ['Create a Razorpay account (or use yours) and make API keys in Razorpay Dashboard → Account & Settings → API Keys.',
-    'In One: App Store → Online payments → Finish setup, paste the key id, the key secret and a webhook secret you choose. Copy the webhook address shown there.',
-    'In Razorpay: Account & Settings → Webhooks → Add: paste that address and the same secret, and tick payment_link.paid, payment_link.partially_paid, payment_link.expired, payment_link.cancelled and payment.failed.',
-    'Open an unpaid invoice (Invoices & payments) and press "Payment link". The payment is recorded by itself once Razorpay confirms it.'],
+  payments: [
+    'Have an account at Razorpay, Cashfree or PayU (Test / sandbox mode is fine to try). Make API keys there.',
+    'In One: App Store → Online payments → Finish setup. Choose the gateway, paste its keys and save. Copy the webhook address shown there.',
+    'In your gateway\'s dashboard, add a webhook with that address (the setup screen says which events). Cashfree needs each customer\'s mobile number.',
+    'Open an unpaid invoice (Invoices & payments) and press "Payment link". The payment is recorded by itself once the gateway confirms it.'],
   whatsapp: ['You need a WhatsApp Business number in Meta Business Manager (WhatsApp Manager).',
     'In One: App Store → WhatsApp Business → Finish setup: paste the phone number id, the WhatsApp Business Account id and a permanent (system user) access token.',
     'Save each customer\'s WhatsApp number on the customer. Only known numbers can order; others get a polite reply and your team is told.',

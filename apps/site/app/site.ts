@@ -24,7 +24,7 @@ export const APPS = [
   { icon: '💰', name: 'Invoices & ledger', text: 'GST invoices as PDF, payments recorded against invoices, and what every customer owes.' },
   { icon: '📦', name: 'Inventory', text: 'Stock for every product; orders reserve stock and you are warned before you oversell.' },
   { icon: '💬', name: 'WhatsApp Business', text: 'Customers message your own WhatsApp number and can place orders by chat. You reply from the CRM.' },
-  { icon: '💳', name: 'Online payments', text: 'Payment links for any invoice through your own Razorpay account; payments are recorded automatically.' },
+  { icon: '💳', name: 'Online payments', text: 'Payment links for any invoice through your own Razorpay, Cashfree or PayU account; payments are recorded automatically.' },
   { icon: '✨', name: 'AI assistant', text: 'Bring your own AI key. Ask "Sharma ka balance?" or turn a customer message into an order draft.' },
   { icon: '🔌', name: 'Connect other tools', text: 'Send orders, invoices and payments to Zapier, Make, n8n or your own systems.' }
 ];

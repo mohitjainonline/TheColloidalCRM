@@ -7,7 +7,7 @@ const WHY = [
   { icon: '💬', title: 'Orders on WhatsApp', text: 'Customers order from your own WhatsApp Business number. Prices, stock and credit limits are checked the same way as orders taken in the office.' },
   { icon: '🗄️', title: 'Your data, your database', text: 'Keep your business data in your own PostgreSQL database if you want, or let us host it for you. Export everything at any time.' },
   { icon: '🧾', title: 'Built for Indian B2B', text: 'GST invoices with CGST, SGST or IGST worked out for you, customer-specific prices, credit limits and outstanding balances.' },
-  { icon: '🔌', title: 'Works with your tools', text: 'Connect Razorpay, WhatsApp and your AI provider with your own accounts, and send events to Zapier, Make or n8n.' }
+  { icon: '🔌', title: 'Works with your tools', text: 'Connect Razorpay, Cashfree or PayU, WhatsApp and your AI provider with your own accounts, and send events to Zapier, Make or n8n.' }
 ];
 
 export default function Home() {

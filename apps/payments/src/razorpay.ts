@@ -79,6 +79,16 @@ export const razorpayAdapter: PaymentGatewayAdapter = {
 export class GatewayApiError extends Error {
   constructor(message: string, public readonly retryable: boolean) { super(message); }
 }
+/** Something the workspace has to fix on its side (missing keys, a customer without a mobile number): nothing was sent. */
+export class GatewaySetupError extends GatewayApiError { constructor(message: string) { super(message, false); } }
+/** Creating a payment link at one gateway, with the workspace's connection (secrets from core's vault, config: mode test | live). */
+export interface LinkRequest {
+  amountMinor: number; currency: string; referenceId: string; description: string; invoiceId: string; acceptPartial: boolean;
+  customer: { name: string | null; phone: string | null; email: string | null };   // only what a gateway insists on is sent
+}
+export interface LinkApi {
+  createLink(conn: { secrets: Record<string, string>; config: Record<string, unknown> }, r: LinkRequest): Promise<{ id: string; shortUrl: string }>;
+}
 export interface RazorpayCreds { keyId: string; keySecret: string }
 export interface RazorpayApi {
   createPaymentLink(creds: RazorpayCreds, r: {
@@ -106,4 +116,15 @@ export class RazorpayHttpApi implements RazorpayApi {
     if (!json.id || !json.short_url) throw new GatewayApiError('Razorpay returned an unexpected response', false);
     return { id: json.id, shortUrl: json.short_url };
   }
+}
+
+/** Razorpay as a LinkApi (no customer data is sent to Razorpay). */
+export function razorpayLinks(api: RazorpayApi): LinkApi {
+  return {
+    async createLink(conn, r) {
+      const { keyId, keySecret } = conn.secrets;
+      if (!keyId || !keySecret) throw new GatewaySetupError('The Razorpay connection needs the key id and key secret to create payment links.');
+      return api.createPaymentLink({ keyId, keySecret }, { amountMinor: r.amountMinor, currency: r.currency, referenceId: r.referenceId, description: r.description, notes: { invoice_id: r.invoiceId }, acceptPartial: r.acceptPartial });
+    }
+  };
 }

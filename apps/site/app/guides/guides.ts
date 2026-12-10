@@ -10,7 +10,7 @@ export const GUIDES = [
   { slug: 'your-database', icon: '🗄️', short: 'Where your data is kept: our database, your own PostgreSQL or MySQL, moving data' },
   { slug: 'google-sheets', icon: '📊', short: 'Keep an app\'s data in a Google Sheet in your own Drive' },
   { slug: 'whatsapp', icon: '💬', short: 'Connect your WhatsApp Business number; customers order by chat' },
-  { slug: 'online-payments', icon: '💳', short: 'Razorpay payment links for invoices, recorded by themselves' },
+  { slug: 'online-payments', icon: '💳', short: 'Razorpay, Cashfree or PayU payment links for invoices, recorded by themselves' },
   { slug: 'ai-assistant', icon: '✨', short: 'Bring your own AI key: questions, order drafts' },
   { slug: 'connect-other-tools', icon: '🔌', short: 'Zapier, Make, n8n or your own server: signed webhooks' }
 ] as const;

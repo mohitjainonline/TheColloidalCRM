@@ -13,12 +13,14 @@ import { deliver } from '../inbound/buffer.js';
  * signature with the workspace's secret and records the payment through the Inventory app. If the app cannot take it
  * right now, core keeps it and hands it over later (P28; the signature is then checked at that time).
  */
-const FORWARDED_HEADERS = ['x-razorpay-signature', 'x-razorpay-event-id', 'x-test-signature'];
+const FORWARDED_HEADERS = ['x-razorpay-signature', 'x-razorpay-event-id', 'x-webhook-signature', 'x-webhook-timestamp', 'x-test-signature'];   // Razorpay, Cashfree
 
 export async function paymentWebhookRoutes(app: FastifyInstance, d: AppOpDeps & { adminPool: Pool; vault: SecretVault }): Promise<void> {
   await app.register(async (scope) => {
     // keep the body as the exact raw string: signatures are computed over the raw bytes
     scope.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => done(null, body));
+    // PayU posts its webhook form-encoded; it is passed on as the same raw string (its hash is over the fields)
+    scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => done(null, body));
 
     scope.post('/webhooks/payments/:connectionId', async (req, reply) => {
       const { connectionId } = z.object({ connectionId: z.string().uuid() }).parse(req.params);
