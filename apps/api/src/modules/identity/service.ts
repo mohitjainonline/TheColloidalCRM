@@ -65,9 +65,11 @@ export class IdentityService {
    * The person was confirmed by Meta or Google (FacebookLogin / GoogleLogin .profile). A known Facebook identity signs in. A new one signs up
    * (Facebook's email, already confirmed by Facebook; no password) once a business name is given; until then the
    * answer is `needsSignup`. An email that already has an account is NOT linked automatically: that person signs in
-   * with their password (taking over an account by email alone is what this prevents).
+   * with their password (taking over an account by email alone is what this prevents). Exception (2026-12-10): Google,
+   * for an address Google itself owns (`emailOwned`: Gmail, or the Workspace domain of the account): that Google account
+   * is the email's owner, so it is linked to the existing account and signs in (one Google account per user).
    */
-  async social(provider: 'facebook' | 'google', p: { id: string; name: string | null; email: string | null }, i: { tenantId?: string; businessName?: string; fullName?: string }, ctx: RequestCtx):
+  async social(provider: 'facebook' | 'google', p: { id: string; name: string | null; email: string | null; emailOwned?: boolean }, i: { tenantId?: string; businessName?: string; fullName?: string }, ctx: RequestCtx):
     Promise<Tokens | { needsTenant: true; tenants: { id: string; name: string }[] } | { needsSignup: true; name: string | null; email: string }> {
     return withTx(this.admin, async (c) => {
       const known = (await c.query<{ user_id: string; status: string }>(
@@ -79,8 +81,19 @@ export class IdentityService {
       }
       const who = provider === 'google' ? 'Google' : 'Facebook';
       if (!p.email) throw new AppError(400, `${provider}_no_email`, `${who} did not share a confirmed email address. Allow it in the ${who} window, or sign up with email and password.`);
-      if ((await c.query('SELECT 1 FROM users WHERE email=$1', [p.email])).rowCount)
-        throw new AppError(409, 'account_exists', 'An account with this email already exists. Sign in with your email and password.');
+      const existing = (await c.query<{ id: string; status: string }>('SELECT id, status FROM users WHERE email=$1', [p.email])).rows[0];
+      if (existing && provider === 'google' && p.emailOwned) {
+        if (existing.status !== 'active') throw unauthorized('This account is disabled');
+        if ((await c.query(`SELECT 1 FROM user_identities WHERE user_id=$1 AND provider='google'`, [existing.id])).rowCount)
+          throw new AppError(409, 'account_exists', 'This account is linked to another Google account. Sign in with that one, or with your email and password.');
+        await c.query(`INSERT INTO user_identities (provider, subject, user_id, email, last_used_at) VALUES ('google',$1,$2,$3,now())`, [p.id, existing.id, p.email]);
+        await c.query('UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id=$1', [existing.id]);
+        return this.enter(c, existing.id, i.tenantId, ctx, 'auth.link_google');
+      }
+      if (existing)
+        throw new AppError(409, 'account_exists', provider === 'google'
+          ? 'An account with this email already exists. Sign in with your email and password (Google can be used for it only with a Gmail or company Google address).'
+          : 'An account with this email already exists. Sign in with your email and password.');
       if (!i.businessName?.trim()) return { needsSignup: true as const, name: p.name, email: p.email };
       const name = i.fullName?.trim() || p.name || p.email.split('@')[0]!;
       const user = (await c.query<{ id: string }>(

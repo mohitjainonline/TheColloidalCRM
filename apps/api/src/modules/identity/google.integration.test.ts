@@ -80,6 +80,31 @@ test('Google: an existing email is not taken over', { skip }, async () => {
   assert.deepEqual([r.statusCode, r.json().error.code], [409, 'account_exists']);
 });
 
+test('Google: a Gmail address Google owns is linked to the existing account; one Google account per user; password still works', { skip }, async () => {
+  const email = `g-link-${run}@gmail.com`, sub = `9${Date.now()}`;
+  assert.equal((await post('/v1/auth/signup', { email, password: 'correct-horse-battery', fullName: 'Has Password', businessName: `Link G ${run}` })).statusCode, 201);
+  const r = await post('/v1/auth/google', { credential: g.token({ sub, email }) });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.ok(r.json().accessToken);
+  // next time: signed in by the linked identity; the password still works
+  assert.ok((await post('/v1/auth/google', { credential: g.token({ sub, email }) })).json().accessToken);
+  assert.equal((await post('/v1/auth/login', { email, password: 'correct-horse-battery' })).statusCode, 200);
+  // another Google account with the same address cannot take the link
+  const other = await post('/v1/auth/google', { credential: g.token({ sub: `8${Date.now()}`, email }) });
+  assert.deepEqual([other.statusCode, other.json().error.code], [409, 'account_exists']);
+});
+
+test('Google: a company address is linked only when Google says the account belongs to that domain (hd)', { skip }, async () => {
+  const domain = `acme-${run}.example`;
+  const boss = `boss@${domain}`, clerk = `clerk@${domain}`;
+  for (const email of [boss, clerk]) assert.equal((await post('/v1/auth/signup', { email, password: 'correct-horse-battery', fullName: 'Acme', businessName: `Acme ${email} ${run}` })).statusCode, 201);
+  assert.equal((await post('/v1/auth/google', { credential: g.token({ email: boss, hd: domain }) })).statusCode, 200);
+  const noHd = await post('/v1/auth/google', { credential: g.token({ email: clerk }) });                         // a personal Google account using that address
+  assert.deepEqual([noHd.statusCode, noHd.json().error.code], [409, 'account_exists']);
+  const wrongHd = await post('/v1/auth/google', { credential: g.token({ email: clerk, hd: 'other.example' }) });
+  assert.equal(wrongHd.statusCode, 409);
+});
+
 test('Google: switched off without a client id', { skip }, async () => {
   const config = { ...loadConfig(), GOOGLE_CLIENT_ID: undefined };
   const off = await buildApp({ config, pool: createPool(config.DATABASE_URL, 1), adminPool: createPool(config.DATABASE_ADMIN_URL!, 1), otpSender: { async send() {} }, googleFetch: g.fetch });
