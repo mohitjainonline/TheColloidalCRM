@@ -100,6 +100,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 
 ## Baad me / user decision
 - Password reset ("password bhool gaye", email pe link): user ne 2026-12-10 ko kaha abhi nahi; Google / Facebook se login hai, zaroorat padi to banayenge.
+- UPI pushti apne aap (personal UPI ID ke liye bhi): bank ka credit SMS / email padh ke rakam + UTR se request milana ("Bank confirmed", pehle ek-tap approve). Raaste: (1) Android pe SMS forwarder app → hamara webhook (jaldi), (2) apna APK (QR se jodna, sirf bank sender ID wale "credited" SMS), (3) bank alert email forward (DKIM check). iPhone pe SMS nahi. User ne 2026-12-10 ko kaha baad me; shuru karne pe user ke bank ka ek credited SMS ka format chahiye.
 - App prices tay karna. MSSQL/Mongo adapters. 8 GB server kab lena hai. Privacy policy / DPA (lawyer, DPDP Act). Google quota increase.
 
 ## Verification (har prompt)
