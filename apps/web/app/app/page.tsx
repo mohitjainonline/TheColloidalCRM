@@ -1,10 +1,19 @@
 'use client';
+import { useEffect } from 'react';
 import Link from 'next/link';
 import { can } from '../../lib/api';
 import { PageHead, useWorkspace } from '../ui';
 
 export default function Home() {
-  const { ws, plugins, has } = useWorkspace();
+  const { ws, plugins, has, refresh } = useWorkspace();
+  // the shell loads the workspace once; the numbers here must be fresh each time Home is opened or the tab comes back
+  // (an order or invoice made in an app's page meanwhile)
+  useEffect(() => {
+    void refresh();
+    const again = () => { if (document.visibilityState === 'visible') void refresh(); };
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, [refresh]);
   if (!ws) return <p className="muted">Loading…</p>;
   const c = ws.counts;
   const steps = [
