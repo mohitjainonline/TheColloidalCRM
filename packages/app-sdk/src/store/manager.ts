@@ -153,6 +153,8 @@ export class StoreManager {
   private ready = new Map<string, Promise<void>>();
   private migrations = new Map<string, Promise<Migration[]>>();
   private seen = new Set<string>();
+  /** which workspaces use each open store (a store is closed by `forget` only when no other workspace uses it) */
+  private users = new Map<string, Set<string>>();
   private readonly emits: ReadonlySet<string>;
 
   constructor(private readonly o: StoreManagerOptions) { this.emits = new Set(o.manifest.events.emits); }
@@ -198,6 +200,26 @@ export class StoreManager {
   /** Core switched the workspace to the new store (or gave up): forget the old one and let requests through again. */
   switched(tenantId: string): void { this.o.resolver.forget?.(tenantId); this.blocked.delete(tenantId); }
 
+  /**
+   * The workspace no longer has this app (it removed the app, or the workspace was deleted): stop polling it, drop its
+   * cached store settings and close its database connection unless another workspace shares it. If the workspace comes
+   * back, its next request opens everything again.
+   */
+  async forget(tenantId: string): Promise<void> {
+    this.seen.delete(tenantId);
+    this.o.resolver.forget?.(tenantId);
+    for (const [storeId, ws] of [...this.users]) {
+      if (!ws.delete(tenantId)) continue;
+      this.ready.delete(`${storeId}:${tenantId}`);
+      if (ws.size) continue;
+      this.users.delete(storeId);
+      const a = this.adapters.get(storeId);
+      this.adapters.delete(storeId);
+      for (const k of [...this.ready.keys()]) if (k.startsWith(`${storeId}:`)) this.ready.delete(k);
+      await a?.close().catch(() => {});
+    }
+  }
+
   private async open(tenantId: string, cfg: StoreConfig): Promise<TenantStore> {
     const { slug, tablePrefix, engines } = this.o.manifest;
     void slug;
@@ -224,6 +246,7 @@ export class StoreManager {
     }
     await r;
     this.seen.add(tenantId);
+    let u = this.users.get(cfg.id); if (!u) this.users.set(cfg.id, u = new Set()); u.add(tenantId);
     return new TenantStore(tenantId, tablePrefix, adapter, this.emits, this.o.schema);
   }
 
@@ -248,7 +271,7 @@ export class StoreManager {
 
   async close(): Promise<void> {
     const all = [...this.adapters.values()];
-    this.adapters.clear(); this.ready.clear();
+    this.adapters.clear(); this.ready.clear(); this.users.clear();
     await Promise.all(all.map((a) => a.close()));
   }
 
@@ -266,7 +289,7 @@ export class StoreManager {
     this.adapters.set(cfg.id, a);
     while (this.adapters.size > (this.o.maxStores ?? 50)) {
       const [oldId, old] = this.adapters.entries().next().value as [string, EngineAdapter];
-      this.adapters.delete(oldId);
+      this.adapters.delete(oldId); this.users.delete(oldId);
       for (const k of [...this.ready.keys()]) if (k.startsWith(`${oldId}:`)) this.ready.delete(k);
       void old.close();
     }

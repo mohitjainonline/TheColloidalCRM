@@ -1,3 +1,4 @@
+import { HttpError } from '../errors.js';
 import { uuidv7 } from '../ids.js';
 import type { Db } from '../store/types.js';
 import type { StoreManager, TenantStore } from '../store/manager.js';
@@ -62,7 +63,12 @@ export class OutboxPoller {
         const store = await this.o.stores.forTenant(tid);
         let n: number;
         do { n = await drainOutbox(store, this.o.send); total += n; } while (n > 0);
-      } catch (e) { this.o.onError?.(tid, e); }
+      } catch (e) {
+        // core says the workspace does not have this app any more (removed, or the workspace deleted): stop polling it.
+        // Anything else (database down, core restarting) is retried on the next tick as before.
+        if (e instanceof HttpError && e.status === 403 && e.code === 'app_not_subscribed') { await this.o.stores.forget(tid); continue; }
+        this.o.onError?.(tid, e);
+      }
     }
     return total;
   }

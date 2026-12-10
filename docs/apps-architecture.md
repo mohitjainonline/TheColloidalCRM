@@ -234,6 +234,7 @@ Routing through core keeps one place for auth, entitlement and audit; the extra 
 
 **Built in P8** (`modules/bus/bus.ts`, migration `012_app_event_bus.sql`):
 - An app publishes with `POST /internal/events` (the SDK's `OutboxPoller` + `CoreClient.publishEvents`). Only its own events, only types in its `emits`, only for the token's workspace. Publishing the same `eventId` again is a no-op.
+- The poller drains the workspaces the container has opened. When core answers `403 app_not_subscribed` for one (the workspace removed the app, or was deleted), the SDK forgets it (`StoreManager.forget`): no more polling, cached store settings dropped, its database connection closed. Other errors (database down, core restarting) are retried as before. Added 2026-12-10, after deleting test workspaces left every app retrying them every second until restarted.
 - Core stores the event in `app_events` and creates one `app_event_deliveries` row per container app that consumes the type. The worker delivers every 2 s to the app's `/_events`, signed by core.
 - A failure is retried with backoff (10 s doubling, at most 1 h). After 24 h the delivery is `parked`. A target the workspace no longer has is `skipped`. Payloads are dropped once no delivery needs them.
 - Events of the modules still inside core (the legacy outbox) are bridged onto the bus by the worker, so an extracted app can consume `order.created` before Orders itself moves.
