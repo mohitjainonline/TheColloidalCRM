@@ -289,6 +289,7 @@ Meta's WhatsApp webhook and a payment gateway's webhook reach core, which hands 
 - After **72 hours** a call is given up: its payload removed, status `expired`, and the people with `integration.manage` get a bell notification ("N WhatsApp messages could not be processed"), one per app and day.
 - Payloads are removed as soon as a call is handed over or given up; finished rows are deleted after 7 days. At most 5,000 calls wait per workspace and app; above that core answers 503 so the sender keeps them.
 - Nothing is processed twice: the apps already dedupe (WhatsApp by message id, payments by gateway event id and Inventory by payment id).
+- **Live, 2026-12-10 (P28, P29, P32, the database forms fix):** migration 023 applied (tried first on a restored copy); api, worker, web, `crm-app-webhooks` and `crm-site` recreated. Checked with `Deploy Check P28 (test)`: the data-store answers carry no server address; a forged WhatsApp delivery 401, an unknown payment connection 404; a webhooks test delivery to an address answering 405 stays pending with its payload (retrying, as it should); `/guides` and its pages served on www.thecolloidal.com with no team text. No errors in the logs. Rollback: images `*:before-p28-20261210`, DB backup `/data/backups/db/20261210-030315`.
 
 ## 7. Billing and entitlement flow
 
