@@ -84,5 +84,24 @@ export const schema = defineSchema('pay_', [
       action_by: 'text',                                 // a user id, or 'customer' / 'system' / a provider
       created_at: 'timestamp'
     }, index: [['transaction_id', 'created_at']] }
-  } }
+  } },
+  // several UPI IDs per workspace (e.g. two bank accounts or two shops): one is the default, each request names the one it
+  // pays into, and keeps a copy of that UPI ID and name, so a link already sent never changes when an ID is edited or removed
+  { version: 3, tables: {
+    upi_accounts: { key: 'id', columns: {
+      id: 'uuid',
+      label: 'text',                                     // e.g. "HDFC current", "Shop 2"
+      merchant_name: 'text',                             // shown in the customer's UPI app (pn)
+      upi_id: 'text',
+      is_default: 'bool',
+      is_active: 'bool',                                 // removed IDs stay (old requests point at them), inactive
+      created_at: 'timestamp',
+      updated_at: 'timestamp'
+    }, index: [['is_active', 'created_at']] }
+  },
+  addColumns: { transactions: {
+    upi_account_id: { type: 'uuid', nullable: true },
+    payee_upi_id: { type: 'text', nullable: true },
+    payee_name: { type: 'text', nullable: true }
+  } } }
 ]);

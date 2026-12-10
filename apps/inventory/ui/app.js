@@ -193,17 +193,25 @@ async function paymentLink(i) {
 
 // a free UPI payment request (Online payments app): the customer pays into the merchant's own UPI ID; the invoice is marked
 // paid only after the merchant confirms the UTR (Payments page)
-async function upiRequest(i) {
-  const r = await crm.action('upi_request', { invoiceId: i.id });
+async function upiRequest(i, accountId) {
+  const r = await crm.action('upi_request', { invoiceId: i.id, ...(accountId ? { accountId } : {}) });
   if (r.status !== 200 && r.status !== 201) return crm.toast(errText(r), true);
   const d = r.data;
   const qr = h('div', { style: 'background:#fff;padding:8px;border-radius:10px;width:170px;border:1px solid var(--line)' }); qr.innerHTML = d.qrSvg;   // made by the payments app's server
   const digits = (d.whatsapp.customerNumber || '').replace(/\D/g, '');
-  modal(`UPI request · ${i.invoice_no}`, h('div', {},
-    h('p', { style: 'margin-top:0' }, `${money(d.transaction.amount)} to your UPI ID. Send the link to ${i.customer_name}; their UPI app opens with the amount filled in.`),
+  // several UPI IDs: choose where this payment goes (a new request to that ID replaces the waiting one)
+  let pick = null;
+  if ((d.accounts || []).length > 1) {
+    pick = h('select', {}, d.accounts.map((a) => h('option', { value: a.id }, `${a.label} · ${a.upiId}${a.isDefault ? ' (default)' : ''}`)));
+    pick.value = d.transaction.upi_account_id || d.accounts[0].id;
+    pick.addEventListener('change', () => { close(); upiRequest(i, pick.value); });
+  }
+  const close = modal(`UPI request · ${i.invoice_no}`, h('div', {},
+    h('p', { style: 'margin-top:0' }, `${money(d.transaction.amount)} to `, h('b', {}, d.transaction.payee_upi_id || 'your UPI ID'), `. Send the link to ${i.customer_name}; their UPI app opens with the amount filled in.`),
+    pick ? field('Pay into', pick) : null,
     h('div', { class: 'row', style: 'align-items:flex-start' }, qr, h('div', { style: 'flex:1;min-width:200px' },
       h('code', { style: 'word-break:break-all;display:block' }, d.url),
-      h('p', { class: 'muted' }, 'When they pay, they can send you the UTR. Check it in your bank statement and approve it on the Payments page; only then is the invoice paid.'))), null),
+      h('p', { class: 'muted' }, 'When they pay, they can send you the UTR. Check it in your bank statement and approve it on the Payments page; only then is the invoice paid.')))),
     [h('button', { onclick: () => crm.copy(d.url) }, 'Copy link'),
      digits ? h('button', { class: 'primary', onclick: () => crm.external(`https://wa.me/${digits}?text=${encodeURIComponent(d.whatsapp.text)}`) }, 'WhatsApp') : h('button', { onclick: () => crm.copy(d.whatsapp.text) }, 'Copy message')]);
 }

@@ -107,6 +107,7 @@ export function safeExternal(url: unknown, origin: string): string | null {
 export const FRAME_ACTIONS: Record<string, { from: string; needs: string; call: (args: Record<string, unknown>) => { path: string; body: unknown } | null }> = {
   // Inventory's invoice screen: a Razorpay payment link (the Online payments app, its own container since P16)
   // Inventory's invoice screen: a free UPI payment request (the merchant's own UPI ID; Online payments app)
-  upi_request: { from: 'inventory', needs: 'payments', call: (a) => (typeof a.invoiceId === 'string' && UUID.test(a.invoiceId) ? { path: '/v1/apps/payments/upi/generate', body: { invoiceId: a.invoiceId } } : null) },
+  upi_request: { from: 'inventory', needs: 'payments', call: (a) => (typeof a.invoiceId === 'string' && UUID.test(a.invoiceId) && (a.accountId === undefined || (typeof a.accountId === 'string' && UUID.test(a.accountId)))
+    ? { path: '/v1/apps/payments/upi/generate', body: { invoiceId: a.invoiceId, ...(a.accountId ? { accountId: a.accountId } : {}) } } : null) },
   payment_link: { from: 'inventory', needs: 'payments', call: (a) => (typeof a.invoiceId === 'string' && UUID.test(a.invoiceId) ? { path: `/v1/apps/payments/invoices/${a.invoiceId}/link`, body: {} } : null) }
 };

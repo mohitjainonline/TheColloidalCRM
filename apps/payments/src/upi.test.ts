@@ -158,3 +158,82 @@ for (const eng of engines) {
     assert.equal((await user('GET', `/upi/transactions/${t1.id}`, undefined, { userId: 'user-1', perms: ['payment.read'] })).statusCode, 200);
   });
 }
+
+for (const eng of engines) {
+  test(`several UPI IDs on ${eng.name}: the old single ID carries over, add / default / choose per request, a sent link never changes, filters`, { skip: eng.skip }, async () => {
+    const cfg = await eng.config();
+    const stores = buildStores(staticResolver(() => cfg), undefined, storeOptions);
+    cleanup.push(() => stores.close());
+    const CUST = randomUUID();
+    const invoices: Record<string, { invoiceNo: string; due: string }> = {};
+    const newInvoice = (n: string, due: string) => { const id = randomUUID(); invoices[id] = { invoiceNo: n, due }; return id; };
+    const core = {
+      call: async (_app: string, path: string, o: { body: Record<string, unknown> }) => {
+        if (path !== '/get_invoice') throw new Error(path);
+        const i = invoices[o.body.invoiceId as string];
+        if (!i) throw new HttpError(404, 'not_found', 'Invoice not found');
+        return { invoiceId: o.body.invoiceId, invoiceNo: i.invoiceNo, customerId: CUST, status: 'issued', total: i.due, amountPaid: '0.00', due: i.due, currency: 'INR' };
+      },
+      payLinks: { sign: async (_t: string, id: string) => ({ token: `tok-${id}`, url: `https://one.example/pay/tok-${id}` }) },
+      notifications: { notify: async () => ({ id: 'n' }) },
+      customers: { get: async () => ({ id: CUST, business_name: 'Gupta Store', whatsapp_number: null, assigned_user_id: null }), list: async () => [{ id: CUST }] }
+    } as unknown as CoreClient;
+    const app = await buildPaymentsApp({ corePublicKey: keys.publicKey, stores, core });
+    cleanup.push(() => app.close());
+    const T = 'T1';
+    const user = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
+      app.inject({ method, url, payload, headers: { 'x-crm-internal': userToken(keys.privateKey, { app: 'payments', tenantId: T }) } });
+    const checkout = (id: string) => app.inject({ method: 'POST', url: '/_api/checkout', payload: { transactionId: id },
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'payments', sub: 'core', tid: T, mode: 'full', scopes: ['payments:checkout'] }) } }).then((r) => r.json());
+
+    // a store set up with one UPI ID (the first screen version): it becomes the default entry
+    assert.equal((await user('PUT', '/upi/settings', { merchantName: 'Sharma Traders', upiId: 'sharma@okhdfcbank', businessName: 'Sharma Traders' })).statusCode, 200);
+    let accts = (await user('GET', '/upi/accounts')).json().data as { id: string; label: string; upiId: string; isDefault: boolean }[];
+    assert.deepEqual(accts.map((a) => [a.upiId, a.isDefault]), [['sharma@okhdfcbank', true]]);
+    const hdfc = accts[0]!.id;
+
+    // a second ID; the same ID twice is refused
+    const sbi = await user('POST', '/upi/accounts', { label: 'SBI current', merchantName: 'Sharma Traders', upiId: 'sharmatraders@sbi' });
+    assert.equal(sbi.statusCode, 201, sbi.body);
+    assert.deepEqual([sbi.json().label, sbi.json().isDefault], ['SBI current', false]);
+    assert.equal((await user('POST', '/upi/accounts', { merchantName: 'XY', upiId: 'SharmaTraders@SBI' })).json().error.code, 'upi_id_exists');
+    assert.equal((await user('POST', '/upi/accounts', { merchantName: 'XY', upiId: 'bad id' })).statusCode, 400);
+
+    // a request goes to the default unless another ID is chosen; the page and the QR carry that ID
+    const i1 = newInvoice('INV-0101', '100.00'), i2 = newInvoice('INV-0102', '200.00');
+    const g1 = (await user('POST', '/upi/generate', { invoiceId: i1 })).json();
+    assert.deepEqual([g1.transaction.payee_upi_id, g1.transaction.upi_account_id, g1.accounts.length], ['sharma@okhdfcbank', hdfc, 2]);
+    const g2 = (await user('POST', '/upi/generate', { invoiceId: i2, accountId: sbi.json().id })).json();
+    assert.equal(g2.transaction.payee_upi_id, 'sharmatraders@sbi');
+    assert.ok(g2.upiUri.includes('pa=sharmatraders%40sbi'));
+    assert.equal((await checkout(g2.transaction.id)).upiId, 'sharmatraders@sbi');
+    assert.equal((await user('POST', '/upi/generate', { invoiceId: i2, accountId: randomUUID() })).statusCode, 404);
+    // choosing the other ID for the same invoice replaces the waiting request; the same choice again reuses it
+    const g1b = (await user('POST', '/upi/generate', { invoiceId: i1, accountId: sbi.json().id })).json();
+    assert.notEqual(g1b.transaction.id, g1.transaction.id);
+    assert.equal((await user('GET', `/upi/transactions/${g1.transaction.id}`)).json().status, 'expired');
+    assert.equal((await user('POST', '/upi/generate', { invoiceId: i1, accountId: sbi.json().id })).json().transaction.id, g1b.transaction.id);
+
+    // the default can change; editing or removing an ID never changes a link already sent
+    assert.equal((await user('POST', `/upi/accounts/${sbi.json().id}/default`)).json().isDefault, true);
+    accts = (await user('GET', '/upi/accounts')).json().data;
+    assert.deepEqual(accts.map((a) => [a.upiId, a.isDefault]), [['sharmatraders@sbi', true], ['sharma@okhdfcbank', false]]);
+    assert.equal((await user('GET', '/upi/settings')).json().upiId, 'sharmatraders@sbi');                    // the settings mirror the default
+    assert.equal((await user('PUT', `/upi/accounts/${sbi.json().id}`, { upiId: 'sharma.new@sbi' })).json().upiId, 'sharma.new@sbi');
+    assert.equal((await checkout(g2.transaction.id)).upiId, 'sharmatraders@sbi');                            // its own copy
+    assert.equal((await user('DELETE', `/upi/accounts/${sbi.json().id}`)).statusCode, 204);
+    accts = (await user('GET', '/upi/accounts')).json().data;
+    assert.deepEqual(accts.map((a) => [a.upiId, a.isDefault]), [['sharma@okhdfcbank', true]]);              // the other one became the default
+    assert.equal((await checkout(g2.transaction.id)).upiId, 'sharmatraders@sbi');
+    assert.equal((await user('DELETE', `/upi/accounts/${hdfc}`)).json().error.code, 'last_upi_id');
+    const i3 = newInvoice('INV-0103', '300.00');
+    assert.equal((await user('POST', '/upi/generate', { invoiceId: i3 })).json().transaction.payee_upi_id, 'sharma@okhdfcbank');
+
+    // filters by UPI ID (list and dashboard)
+    assert.deepEqual((await user('GET', `/upi/transactions?accountId=${hdfc}`)).json().data.map((x: { invoice_no: string }) => x.invoice_no).sort(), ['INV-0101', 'INV-0103']);
+    assert.equal((await user('GET', `/upi/dashboard?accountId=${hdfc}`)).json().requested.count, 2);
+    // at most 10 IDs
+    for (let n = 2; n <= 10; n++) assert.equal((await user('POST', '/upi/accounts', { merchantName: 'Shop', upiId: `shop${n}@ybl` })).statusCode, 201);
+    assert.equal((await user('POST', '/upi/accounts', { merchantName: 'Shop', upiId: 'shop11@ybl' })).json().error.code, 'too_many_upi_ids');
+  });
+}

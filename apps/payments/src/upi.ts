@@ -13,7 +13,8 @@ import { formatScaled, parseScaled } from './money.js';
  * screenshot.
  *
  * Staff routes (through core's gateway: login, subscription, permissions):
- *   GET/PUT /upi/settings · POST /upi/generate · GET /upi/transactions[?filters] · GET /upi/transactions/:id
+ *   GET/PUT /upi/settings · GET/POST /upi/accounts · PUT/DELETE /upi/accounts/:id · POST /upi/accounts/:id/default
+ *   POST /upi/generate {invoiceId, amount?, accountId?} · GET /upi/transactions[?filters] · GET /upi/transactions/:id
  *   POST /upi/transactions/:id/approve · POST /upi/transactions/:id/reject · POST /upi/transactions/:id/send · GET /upi/dashboard
  * Operations core calls for the public payment page (the link is signed by core; it names workspace + request only):
  *   checkout {transactionId} · submit_utr {transactionId, utr}
@@ -23,6 +24,7 @@ export const UPI_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,255}@[a-zA-Z][a-zA-Z0-9]{1,6
 export const UTR = /^\d{12}$/;                       // UPI transaction reference (RRN / UTR): 12 digits
 const OPEN = ['pending', 'utr_submitted', 'rejected'];   // rejected: the customer may give a corrected UTR
 const SETTINGS_ID = 'default';
+export const MAX_UPI_ACCOUNTS = 10;
 
 interface InvoiceInfo { invoiceId: string; invoiceNo: string; customerId: string; status: string; total: string; amountPaid: string; due: string; currency: string }
 export interface UpiDeps {
@@ -52,18 +54,24 @@ const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v ?? null);
 const can = (ctx: TenantContext, perm: string) => ctx.perms.includes('*') || ctx.perms.includes(perm);
 const uuid = z.string().uuid();
 
-const PUBLIC_TXN = ['id', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'reference', 'amount', 'currency', 'method', 'upi_txn_id', 'status',
+const PUBLIC_TXN = ['id', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'reference', 'amount', 'currency', 'method', 'upi_txn_id', 'status', 'upi_account_id', 'payee_upi_id', 'payee_name',
   'initiated_at', 'utr_submitted_at', 'verified_at', 'verified_by', 'expires_at', 'created_at', 'updated_at'] as const;
 const pub = (r: Row) => Object.fromEntries(PUBLIC_TXN.map((k) => [k, iso(r[k])]));
 
+const merchantName = z.string().trim().min(2).max(50);
+const upiIdField = z.string().trim().regex(UPI_ID, 'UPI ID looks like name@bank');
+// merchantName + upiId here set the DEFAULT UPI ID (kept for the first version of the screen); more IDs: /upi/accounts
 const settingsBody = z.object({
-  merchantName: z.string().trim().min(2).max(50),
-  upiId: z.string().trim().regex(UPI_ID, 'UPI ID looks like name@bank'),
+  merchantName: merchantName.optional(),
+  upiId: upiIdField.optional(),
   businessName: z.string().trim().min(2).max(100),
   instructions: z.string().trim().max(500).nullable().optional(),
   linkDays: z.number().int().min(1).max(90).default(7),
   isActive: z.boolean().default(true)
-}).strict();
+}).strict().refine((b) => !b.merchantName === !b.upiId, 'Give both the UPI ID and the name, or neither');
+const accountBody = z.object({ label: z.string().trim().min(1).max(40).optional(), merchantName, upiId: upiIdField, isDefault: z.boolean().optional() }).strict();
+const accountPatch = z.object({ label: z.string().trim().min(1).max(40).optional(), merchantName: merchantName.optional(), upiId: upiIdField.optional() }).strict();
+const accountOut = (a: Row) => ({ id: a.id, label: a.label, merchantName: a.merchant_name, upiId: a.upi_id, isDefault: !!a.is_default });
 
 export function upiModule(d: UpiDeps) {
   const { core, stores } = d;
@@ -82,6 +90,45 @@ export function upiModule(d: UpiDeps) {
     return t;
   };
   const settingsOf = (rec: Records) => rec.get('merchant_settings', SETTINGS_ID);
+
+  /**
+   * The workspace's active UPI IDs, default first. A store from before several IDs existed has its one ID in the settings:
+   * it becomes the first (default) entry the first time the list is read.
+   */
+  const accountsOf = async (rec: Records): Promise<Row[]> => {
+    let list = await rec.find('upi_accounts', { is_active: true }, { orderBy: [['created_at', 'asc'], ['id', 'asc']] });
+    if (!list.length) {
+      const s = await settingsOf(rec);
+      if (s?.upi_id) {
+        await rec.lock('upi-accounts');
+        list = await rec.find('upi_accounts', { is_active: true }, { orderBy: [['created_at', 'asc'], ['id', 'asc']] });
+        if (!list.length) {
+          const t = now();
+          const row = { id: uuidv7(), label: 'Main', merchant_name: s.merchant_name as string, upi_id: s.upi_id as string, is_default: true, is_active: true, created_at: t, updated_at: t };
+          await rec.insert('upi_accounts', row);
+          list = [row];
+        }
+      }
+    }
+    return [...list.filter((a) => a.is_default), ...list.filter((a) => !a.is_default)];
+  };
+  /** Exactly one default among the active IDs; the settings row mirrors it (older readers use it). */
+  const settleDefault = async (rec: Records, preferId?: string) => {
+    const list = await rec.find('upi_accounts', { is_active: true }, { orderBy: [['created_at', 'asc'], ['id', 'asc']] });
+    const def = list.find((a) => a.id === preferId) ?? list.find((a) => a.is_default) ?? list[0];
+    for (const a of list) if (!!a.is_default !== (a.id === def?.id)) await rec.update('upi_accounts', { id: a.id as string }, { is_default: a.id === def?.id, updated_at: now() });
+    if (def && await settingsOf(rec)) await rec.update('merchant_settings', { id: SETTINGS_ID }, { merchant_name: def.merchant_name as string, upi_id: def.upi_id as string, updated_at: now() });
+    return def;
+  };
+  /** The settings row must exist before an ID is added (business name, link validity). */
+  const ensureSettings = async (rec: Records, tenantId: string, a: { merchant_name: string; upi_id: string }) => {
+    if (await settingsOf(rec)) return;
+    const t = now();
+    await rec.insert('merchant_settings', { id: SETTINGS_ID, tenant_id: tenantId, merchant_name: a.merchant_name, upi_id: a.upi_id, business_name: a.merchant_name,
+      qr_code_path: null, instructions: null, link_days: 7, is_active: true, created_at: t, updated_at: t });
+  };
+  /** Where a request's money goes: its own copy (made when it was created), or for older requests the settings' ID. */
+  const payeeOf = (s: Row | null | undefined, t: Row) => ({ upi_id: (t.payee_upi_id ?? s?.upi_id) as string, merchant_name: (t.payee_name ?? s?.merchant_name) as string });
 
   /** A UTR is used once per workspace (a request already submitted or paid with it): asked under the UTR's lock. */
   const utrTaken = async (rec: Records, utr: string, exceptId: string) =>
@@ -104,11 +151,11 @@ export function upiModule(d: UpiDeps) {
   /** What a person (or the WhatsApp message) needs to send: the payment page, the UPI link, the QR. */
   const shareable = async (tenantId: string, s: Row, t: Row) => {
     const link = await core.payLinks.sign(tenantId, t.id as string);
-    const uri = upiUri(s as { upi_id: string; merchant_name: string }, t as { amount: string; reference: string; invoice_no: string });
+    const uri = upiUri(payeeOf(s, t), t as { amount: string; reference: string; invoice_no: string });
     return { url: link.url, upiUri: uri, qrSvg: qrSvg(uri) };
   };
   const messageFor = (s: Row, t: Row, customerName: string, url: string) =>
-    `Hello ${customerName},\nYour payment of ₹${t.amount} is pending.\nInvoice: ${t.invoice_no}\nPlease complete your payment here:\n${url}\nThank you,\n${s.merchant_name}`;
+    `Hello ${customerName},\nYour payment of ₹${t.amount} is pending.\nInvoice: ${t.invoice_no}\nPlease complete your payment here:\n${url}\nThank you,\n${payeeOf(s, t).merchant_name}`;
 
   // ------------------------------------------------------------------ operations for core (public payment page)
   const ops = {
@@ -137,10 +184,11 @@ export function upiModule(d: UpiDeps) {
       }
       const payable = !!s?.is_active && t.status !== 'paid' && t.status !== 'expired' && t.status !== 'failed';
       const cust = await core.customers.get(tid, t.customer_id as string).catch(() => null);
-      const uri = s && payable ? upiUri(s as { upi_id: string; merchant_name: string }, t as { amount: string; reference: string; invoice_no: string }) : null;
+      const payee = payeeOf(s, t);
+      const uri = s && payable ? upiUri(payee, t as { amount: string; reference: string; invoice_no: string }) : null;
       return {
-        businessName: (s?.business_name as string) ?? null, merchantName: (s?.merchant_name as string) ?? null,
-        upiId: payable ? (s!.upi_id as string) : null, instructions: (s?.instructions as string | null) ?? null,
+        businessName: (s?.business_name as string) ?? null, merchantName: payee.merchant_name ?? null,
+        upiId: payable ? payee.upi_id : null, instructions: (s?.instructions as string | null) ?? null,
         invoiceNo: t.invoice_no, amount: t.amount, currency: t.currency, reference: t.reference,
         customerName: t.customer_name, customerMobile: maskMobile(cust?.whatsapp_number), status: s?.is_active ? t.status : 'unavailable',
         expiresAt: iso(t.expires_at), upiUri: uri, qrSvg: uri ? qrSvg(uri) : null
@@ -176,25 +224,101 @@ export function upiModule(d: UpiDeps) {
   const routes = (app: FastifyInstance) => {
     app.get('/upi/settings', async (req) => {
       requirePerm(req.ctx, 'payment.read');
-      const s = await (await req.store()).records(({ rec }) => settingsOf(rec));
-      return s ? { merchantName: s.merchant_name, upiId: s.upi_id, businessName: s.business_name, instructions: s.instructions ?? null, linkDays: s.link_days, isActive: s.is_active, updatedAt: iso(s.updated_at) } : null;
+      const { s, accounts } = await (await req.store()).records(async ({ rec }) => ({ s: await settingsOf(rec), accounts: await accountsOf(rec) }));
+      return s ? { merchantName: s.merchant_name, upiId: s.upi_id, businessName: s.business_name, instructions: s.instructions ?? null, linkDays: s.link_days, isActive: s.is_active,
+        updatedAt: iso(s.updated_at), accounts: accounts.map(accountOut) } : null;
     });
     app.put('/upi/settings', async (req) => {
       requirePerm(req.ctx, 'settings.manage');
       const b = settingsBody.parse(req.body);
       const t = now();
       await (await req.store()).records(async ({ rec }) => {
-        const row = { merchant_name: b.merchantName, upi_id: b.upiId.toLowerCase(), business_name: b.businessName, instructions: b.instructions ?? null, link_days: b.linkDays, is_active: b.isActive, updated_at: t };
-        if (await rec.get('merchant_settings', SETTINGS_ID, { forUpdate: true })) await rec.update('merchant_settings', { id: SETTINGS_ID }, row);
-        else await rec.insert('merchant_settings', { id: SETTINGS_ID, tenant_id: req.ctx.tenantId, qr_code_path: null, created_at: t, ...row });
+        const cur = await rec.get('merchant_settings', SETTINGS_ID, { forUpdate: true });
+        if (!cur && !b.upiId) throw new HttpError(400, 'bad_request', 'Add a UPI ID first.');
+        const biz = { business_name: b.businessName, instructions: b.instructions ?? null, link_days: b.linkDays, is_active: b.isActive, updated_at: t };
+        if (cur) await rec.update('merchant_settings', { id: SETTINGS_ID }, biz);
+        else await rec.insert('merchant_settings', { id: SETTINGS_ID, tenant_id: req.ctx.tenantId, merchant_name: b.merchantName!, upi_id: b.upiId!.toLowerCase(), qr_code_path: null, created_at: t, ...biz });
+        if (b.upiId && b.merchantName) {
+          // the default UPI ID (first screen version): change it in place, or create it
+          const def = (await accountsOf(rec))[0];
+          if (def) await rec.update('upi_accounts', { id: def.id as string }, { merchant_name: b.merchantName, upi_id: b.upiId.toLowerCase(), updated_at: t });
+          else await rec.insert('upi_accounts', { id: uuidv7(), label: 'Main', merchant_name: b.merchantName, upi_id: b.upiId.toLowerCase(), is_default: true, is_active: true, created_at: t, updated_at: t });
+          await settleDefault(rec);
+        }
       });
       return { ok: true };
+    });
+
+    // ---------------------------------------------------------------- several UPI IDs
+    app.get('/upi/accounts', async (req) => {
+      requirePerm(req.ctx, 'payment.read');
+      return { data: (await (await req.store()).records(({ rec }) => accountsOf(rec))).map(accountOut) };
+    });
+    app.post('/upi/accounts', async (req, reply) => {
+      requirePerm(req.ctx, 'settings.manage');
+      const b = accountBody.parse(req.body);
+      const upi = b.upiId.toLowerCase();
+      const row = await (await req.store()).records(async ({ rec }) => {
+        await rec.lock('upi-accounts');
+        const list = await accountsOf(rec);
+        if (list.length >= MAX_UPI_ACCOUNTS) throw new HttpError(409, 'too_many_upi_ids', `At most ${MAX_UPI_ACCOUNTS} UPI IDs.`);
+        if (list.some((a) => a.upi_id === upi)) throw new HttpError(409, 'upi_id_exists', 'This UPI ID is already added.');
+        const t = now();
+        const r = { id: uuidv7(), label: b.label ?? `UPI ${list.length + 1}`, merchant_name: b.merchantName, upi_id: upi, is_default: !list.length, is_active: true, created_at: t, updated_at: t };
+        await ensureSettings(rec, req.ctx.tenantId, r);
+        await rec.insert('upi_accounts', r);
+        await settleDefault(rec, b.isDefault || !list.length ? r.id : undefined);
+        return (await rec.get('upi_accounts', r.id))!;
+      });
+      return reply.code(201).send(accountOut(row));
+    });
+    const accountFor = async (rec: Records, id: string) => {
+      const a = await rec.get('upi_accounts', id, { forUpdate: true });
+      if (!a || !a.is_active) throw new HttpError(404, 'not_found', 'UPI ID not found');
+      return a;
+    };
+    app.put('/upi/accounts/:id', async (req) => {
+      requirePerm(req.ctx, 'settings.manage');
+      const { id } = z.object({ id: uuid }).parse(req.params);
+      const b = accountPatch.parse(req.body);
+      return accountOut(await (await req.store()).records(async ({ rec }) => {
+        await rec.lock('upi-accounts');
+        await accountFor(rec, id);
+        if (b.upiId && (await accountsOf(rec)).some((a) => a.id !== id && a.upi_id === b.upiId!.toLowerCase())) throw new HttpError(409, 'upi_id_exists', 'This UPI ID is already added.');
+        // requests already sent keep their own copy of the old UPI ID: they are not changed
+        await rec.update('upi_accounts', { id }, { ...(b.label ? { label: b.label } : {}), ...(b.merchantName ? { merchant_name: b.merchantName } : {}), ...(b.upiId ? { upi_id: b.upiId.toLowerCase() } : {}), updated_at: now() });
+        await settleDefault(rec);
+        return (await rec.get('upi_accounts', id))!;
+      }));
+    });
+    app.post('/upi/accounts/:id/default', async (req) => {
+      requirePerm(req.ctx, 'settings.manage');
+      const { id } = z.object({ id: uuid }).parse(req.params);
+      return accountOut(await (await req.store()).records(async ({ rec }) => {
+        await rec.lock('upi-accounts');
+        await accountFor(rec, id);
+        await settleDefault(rec, id);
+        return (await rec.get('upi_accounts', id))!;
+      }));
+    });
+    app.delete('/upi/accounts/:id', async (req, reply) => {
+      requirePerm(req.ctx, 'settings.manage');
+      const { id } = z.object({ id: uuid }).parse(req.params);
+      await (await req.store()).records(async ({ rec }) => {
+        await rec.lock('upi-accounts');
+        await accountFor(rec, id);
+        if ((await accountsOf(rec)).length <= 1) throw new HttpError(409, 'last_upi_id', 'This is your only UPI ID. Add another one first, or turn UPI payments off.');
+        // kept (inactive): requests made with it still show where they were paid
+        await rec.update('upi_accounts', { id }, { is_active: false, is_default: false, updated_at: now() });
+        await settleDefault(rec);
+      });
+      return reply.code(204).send();
     });
 
     // a payment request for one invoice: amount = what is still due, or less if the merchant allows a part payment
     app.post('/upi/generate', async (req, reply) => {
       requirePerm(req.ctx, 'payment.record');
-      const b = z.object({ invoiceId: uuid, amount: z.coerce.number().positive().max(999_999_999).optional() }).strict().parse(req.body);
+      const b = z.object({ invoiceId: uuid, amount: z.coerce.number().positive().max(999_999_999).optional(), accountId: uuid.optional() }).strict().parse(req.body);
       const tid = req.ctx.tenantId;
       const inv = await d.invoice(tid, b.invoiceId);
       if (!inv || !(await visible(req.ctx, inv.customerId))) throw new HttpError(404, 'not_found', 'Invoice not found');
@@ -207,43 +331,50 @@ export function upiModule(d: UpiDeps) {
       const cust = await core.customers.get(tid, inv.customerId);
       const store = await req.store();
       const t0 = now();
-      const { s, t, created } = await store.records(async ({ rec }) => {
+      const { s, t, created, accounts } = await store.records(async ({ rec }) => {
         const s = await settingsOf(rec);
-        if (!s || !s.is_active) throw new HttpError(422, 'upi_not_configured', 'Add your UPI ID first: Online payments → UPI settings.');
+        const accounts = await accountsOf(rec);
+        if (!s || !s.is_active || !accounts.length) throw new HttpError(422, 'upi_not_configured', 'Add your UPI ID first: Online payments → UPI settings.');
+        // the UPI ID asked for, else the default
+        const acc = b.accountId ? accounts.find((a) => a.id === b.accountId) : accounts[0];
+        if (!acc) throw new HttpError(404, 'not_found', 'UPI ID not found');
         await rec.lock(`upi-inv:${inv.invoiceId}`);
-        // the same open request again (same amount): reuse it; a different amount replaces the waiting one
+        // the same open request again (same amount, same UPI ID): reuse it; another amount or UPI ID replaces the waiting one
         const open = await rec.find('transactions', { invoice_id: inv.invoiceId, status: 'pending' });
         for (const o of open) {
           const cur = await fresh(rec, o);
           if (cur.status !== 'pending') continue;
-          if (parseScaled(String(cur.amount), 2) === amount) return { s, t: cur, created: false };
+          const sameId = (cur.upi_account_id ?? accounts[0]!.id) === acc.id;
+          if (sameId && parseScaled(String(cur.amount), 2) === amount) return { s, t: cur, created: false, accounts };
           await rec.update('transactions', { id: cur.id as string }, { status: 'expired', updated_at: t0 });
-          await log(rec, { id: cur.id as string, status: 'pending' }, 'replaced', 'expired', req.ctx.userId ?? 'system', 'a new request with another amount was made');
+          await log(rec, { id: cur.id as string, status: 'pending' }, 'replaced', 'expired', req.ctx.userId ?? 'system', sameId ? 'a new request with another amount was made' : `a new request to ${acc.upi_id} was made`);
         }
         let reference = newReference();
         while (await rec.count('transactions', { reference })) reference = newReference();
         const row = { id: uuidv7(), tenant_id: tid, invoice_id: inv.invoiceId, invoice_no: inv.invoiceNo, customer_id: inv.customerId, customer_name: cust.business_name,
           reference, amount: formatScaled(amount, 2), currency: 'INR', method: 'upi_direct', upi_txn_id: null, status: 'pending', payment_id: null,
           initiated_at: t0, utr_submitted_at: null, verified_at: null, verified_by: null, expires_at: new Date(t0.getTime() + (s.link_days as number) * 86_400_000),
+          upi_account_id: acc.id as string, payee_upi_id: acc.upi_id as string, payee_name: acc.merchant_name as string,
           created_by: req.ctx.userId ?? null, created_at: t0, updated_at: t0 };
         await rec.insert('transactions', row);
-        await log(rec, { id: row.id, status: null }, 'created', 'pending', req.ctx.userId ?? 'system', `₹${row.amount} for ${inv.invoiceNo}`);
-        return { s, t: row as Row, created: true };
+        await log(rec, { id: row.id, status: null }, 'created', 'pending', req.ctx.userId ?? 'system', `₹${row.amount} for ${inv.invoiceNo} to ${acc.upi_id}`);
+        return { s, t: row as Row, created: true, accounts };
       });
       const share = await shareable(tid, s, t);
-      return reply.code(created ? 201 : 200).send({ transaction: pub(t), ...share,
+      return reply.code(created ? 201 : 200).send({ transaction: pub(t), ...share, accounts: accounts.map(accountOut),
         whatsapp: { text: messageFor(s, t, cust.business_name, share.url), customerNumber: cust.whatsapp_number ?? null } });
     });
 
     app.get('/upi/transactions', async (req) => {
       requirePerm(req.ctx, 'payment.read');
-      const q = z.object({ status: z.string().max(20).optional(), customerId: uuid.optional(), invoiceNo: z.string().trim().max(40).optional(), method: z.string().max(30).optional(),
+      const q = z.object({ status: z.string().max(20).optional(), customerId: uuid.optional(), invoiceNo: z.string().trim().max(40).optional(), method: z.string().max(30).optional(), accountId: uuid.optional(),
         from: z.string().date().optional(), to: z.string().date().optional(), limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(req.query);
       const where: Record<string, unknown> = {};
       if (q.status) where.status = q.status;
       if (q.customerId) where.customer_id = q.customerId;
       if (q.invoiceNo) where.invoice_no = q.invoiceNo;
       if (q.method) where.method = q.method;
+      if (q.accountId) where.upi_account_id = q.accountId;
       if (q.from || q.to) where.created_at = { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+05:30`).getTime() + 86_400_000) } : {}) };
       const rows = await (await req.store()).records(async ({ rec }) => {
         const found = await rec.find('transactions', where as never, { orderBy: [['created_at', 'desc']], limit: q.limit });
@@ -348,11 +479,11 @@ export function upiModule(d: UpiDeps) {
 
     app.get('/upi/dashboard', async (req) => {
       requirePerm(req.ctx, 'payment.read');
-      const q = z.object({ from: z.string().date().optional(), to: z.string().date().optional() }).parse(req.query);
+      const q = z.object({ from: z.string().date().optional(), to: z.string().date().optional(), accountId: uuid.optional() }).parse(req.query);
       const day0 = (v: Date) => { const t = new Date(v.getTime() + 330 * 60_000); return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()) - 330 * 60_000); };
       const today = day0(now());
       const month = (() => { const t = new Date(now().getTime() + 330 * 60_000); return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 1) - 330 * 60_000); })();
-      const range: Record<string, unknown> = q.from || q.to ? { created_at: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+05:30`).getTime() + 86_400_000) } : {}) } } : {};
+      const range: Record<string, unknown> = { ...(q.accountId ? { upi_account_id: q.accountId } : {}), ...(q.from || q.to ? { created_at: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+05:30`).getTime() + 86_400_000) } : {}) } } : {}) };
       const mine = req.ctx.userId && !can(req.ctx, 'customer.all')
         ? new Set((await core.customers.list(req.ctx.tenantId, { assignedTo: req.ctx.userId, limit: 100 })).map((c) => c.id)) : null;
       return (await req.store()).records(async ({ rec }) => {

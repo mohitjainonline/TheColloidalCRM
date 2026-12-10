@@ -38,10 +38,10 @@ const looksPersonal = (v) => /^\d{10}@/.test(String(v || '').trim());   // mobil
 const field = (label, input, hint) => h('label', { class: 'f' }, h('span', {}, label), input, hint ? h('small', {}, hint) : null);
 
 // ------------------------------------------------------------------ dashboard + requests
-const filters = { status: '', invoiceNo: '', method: '', from: '', to: '' };
+const filters = { status: '', invoiceNo: '', method: '', accountId: '', from: '', to: '' };
 async function dashboard() {
   const qs = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString();
-  const range = new URLSearchParams(Object.entries({ from: filters.from, to: filters.to }).filter(([, v]) => v)).toString();
+  const range = new URLSearchParams(Object.entries({ from: filters.from, to: filters.to, accountId: filters.accountId }).filter(([, v]) => v)).toString();
   const [settings, dash, list, st, links] = await Promise.all([crm.api('/upi/settings'), crm.api(`/upi/dashboard${range ? `?${range}` : ''}`), crm.api(`/upi/transactions${qs ? `?${qs}` : ''}`), crm.api('/status'), crm.api('/requests?limit=50')]);
   const parts = [h('h2', {}, 'Payments'), h('p', { class: 'sub' }, 'Payment requests to your customers. UPI payments go straight to your own UPI ID; an invoice is marked paid only after you confirm the payment.')];
   if (settings.status === 200 && !settings.data) parts.push(h('div', { class: 'notice warn' }, h('b', {}, 'Add your UPI ID to start collecting by UPI. '),
@@ -59,17 +59,20 @@ async function dashboard() {
   status.value = filters.status; status.addEventListener('change', () => { filters.status = status.value; render(); });
   const method = h('select', {}, [['', 'Any method'], ['upi_direct', 'UPI (direct)']].map(([v, l]) => h('option', { value: v }, l)));
   method.value = filters.method; method.addEventListener('change', () => { filters.method = method.value; render(); });
-  parts.push(h('div', { class: 'row filters', style: 'margin-bottom:10px' }, status, method, input('invoiceNo', { placeholder: 'Invoice number', size: 14 }),
+  const accts = settings.status === 200 && settings.data ? settings.data.accounts || [] : [];
+  const account = h('select', {}, [['', 'Any UPI ID'], ...accts.map((x) => [x.id, `${x.label} · ${x.upiId}`])].map(([v, l]) => h('option', { value: v }, l)));
+  account.value = filters.accountId; account.addEventListener('change', () => { filters.accountId = account.value; render(); });
+  parts.push(h('div', { class: 'row filters', style: 'margin-bottom:10px' }, status, method, accts.length > 1 ? account : null, input('invoiceNo', { placeholder: 'Invoice number', size: 14 }),
     h('span', { class: 'muted' }, 'From'), input('from', { type: 'date' }), h('span', { class: 'muted' }, 'to'), input('to', { type: 'date' })));
   const rows = list.status === 200 ? list.data.data : [];
   if (list.status !== 200) parts.push(h('p', {}, errText(list)));
   else if (!rows.length) parts.push(h('div', { class: 'card empty' }, h('div', { style: 'font-size:2rem' }, '💸'), h('h3', {}, 'No UPI requests here'),
     h('p', { class: 'muted' }, 'Open Invoices & payments and press “UPI request” on an unpaid invoice.')));
   else parts.push(h('div', { class: 'card' }, h('table', {},
-    h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Amount'), h('th', {}, 'UTR'), h('th', {}, 'Made on'))),
+    h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Amount'), h('th', {}, 'Paid to'), h('th', {}, 'UTR'), h('th', {}, 'Made on'))),
     h('tbody', {}, rows.map((r) => h('tr', { class: 'click', onclick: () => go(`/upi/${r.id}`) },
       h('td', {}, h('b', {}, r.invoice_no), h('div', { class: 'muted', style: 'font-size:.82rem' }, r.reference)), h('td', {}, r.customer_name), h('td', {}, badge(UPI, r.status)),
-      h('td', { class: 'num' }, money(r.amount)), h('td', {}, r.upi_txn_id || '—'), h('td', {}, day(r.created_at))))))));
+      h('td', { class: 'num' }, money(r.amount)), h('td', {}, r.payee_upi_id || '—'), h('td', {}, r.upi_txn_id || '—'), h('td', {}, day(r.created_at))))))));
 
   // gateway links (Razorpay), as before
   const lrows = links.status === 200 ? links.data.data : [];
@@ -88,7 +91,7 @@ async function detail(id) {
   if (r.status !== 200) { root.replaceChildren(h('p', {}, errText(r)), h('button', { onclick: () => go('/') }, '← Back')); return; }
   const t = r.data;
   const parts = [h('p', {}, h('button', { class: 'small', onclick: () => go('/') }, '← All payments')),
-    h('h2', {}, `${money(t.amount)} · ${t.invoice_no}`), h('p', { class: 'sub' }, t.customer_name, ' · ', badge(UPI, t.status), ' · reference ', h('b', {}, t.reference))];
+    h('h2', {}, `${money(t.amount)} · ${t.invoice_no}`), h('p', { class: 'sub' }, t.customer_name, ' · ', badge(UPI, t.status), ' · reference ', h('b', {}, t.reference), t.payee_upi_id ? [' · paid to ', h('b', {}, t.payee_upi_id)] : null)];
 
   if (t.status === 'utr_submitted' && can('payment.record')) {
     const remarks = h('input', { placeholder: 'Optional note, e.g. seen in HDFC statement', maxlength: '300' });
@@ -141,37 +144,73 @@ async function detail(id) {
 async function settings() {
   const r = await crm.api('/upi/settings');
   const s = r.data || {};
+  const accounts = s.accounts || [];
+  const editable = can('settings.manage');
+  const lock = (els) => { if (!editable) els.forEach((el) => el.setAttribute('disabled', '')); };
+
+  // business details shown on the payment page (one set per workspace)
   const f = {
-    merchantName: h('input', { maxlength: '50', value: s.merchantName || ctx.workspace || '', required: true }),
-    upiId: h('input', { maxlength: '120', value: s.upiId || '', placeholder: 'yourshop@okicici', required: true, autocomplete: 'off' }),
     businessName: h('input', { maxlength: '100', value: s.businessName || ctx.workspace || '', required: true }),
     instructions: h('textarea', { maxlength: '500', rows: '3' }, s.instructions || ''),
     linkDays: h('input', { type: 'number', min: '1', max: '90', value: String(s.linkDays || 7) }),
     isActive: h('input', { type: 'checkbox', style: 'width:auto;margin:0', ...(s.isActive === false ? {} : { checked: true }) })
   };
+  lock(Object.values(f));
   const err = h('div', { class: 'err' });
-  const editable = can('settings.manage');
-  if (!editable) Object.values(f).forEach((el) => el.setAttribute('disabled', ''));
   const save = h('button', { class: 'primary', onclick: async () => {
     save.disabled = true; err.textContent = '';
-    const x = await crm.api('/upi/settings', { method: 'PUT', body: { merchantName: f.merchantName.value.trim(), upiId: f.upiId.value.trim(), businessName: f.businessName.value.trim(),
-      instructions: f.instructions.value.trim() || null, linkDays: Number(f.linkDays.value) || 7, isActive: f.isActive.checked } });
+    const x = await crm.api('/upi/settings', { method: 'PUT', body: { businessName: f.businessName.value.trim(), instructions: f.instructions.value.trim() || null, linkDays: Number(f.linkDays.value) || 7, isActive: f.isActive.checked } });
     save.disabled = false;
     if (x.status !== 200) { err.textContent = errText(x); return; }
-    if (looksPersonal(f.upiId.value)) crm.toast('Saved. This looks like a personal UPI ID: customers\' payments may be blocked. Use a merchant UPI ID.', true);
-    else crm.toast('UPI settings saved');
+    crm.toast('Saved');
   } }, 'Save');
+
+  // the UPI IDs: one is the default; a request can be sent to any of them
+  const add = { label: h('input', { maxlength: '40', placeholder: 'e.g. HDFC current, Shop 2' }), upiId: h('input', { maxlength: '120', placeholder: 'yourshop@okicici', autocomplete: 'off' }),
+    merchantName: h('input', { maxlength: '50', value: s.merchantName || ctx.workspace || '' }), isDefault: h('input', { type: 'checkbox', style: 'width:auto;margin:0' }) };
+  const addErr = h('div', { class: 'err' });
+  const addBtn = h('button', { class: 'primary', onclick: async () => {
+    addBtn.disabled = true; addErr.textContent = '';
+    const x = await crm.api('/upi/accounts', { method: 'POST', body: { ...(add.label.value.trim() ? { label: add.label.value.trim() } : {}), upiId: add.upiId.value.trim(), merchantName: add.merchantName.value.trim(), isDefault: add.isDefault.checked } });
+    addBtn.disabled = false;
+    if (x.status !== 201) { addErr.textContent = errText(x); return; }
+    if (looksPersonal(x.data.upiId)) crm.toast('Added. This looks like a personal UPI ID: customers\' payments may be blocked. Use a merchant UPI ID.', true); else crm.toast('UPI ID added');
+    settings();
+  } }, 'Add UPI ID');
+  const act = async (path, method, okText) => { const x = await crm.api(path, { method }); if (x.status >= 300) return crm.toast(errText(x), true); crm.toast(okText); settings(); };
+  const edit = (a) => {
+    const label = prompt('Name for this UPI ID (e.g. HDFC current)', a.label); if (label === null) return;
+    const name = prompt('Name customers see in their UPI app', a.merchantName); if (name === null) return;
+    crm.api(`/upi/accounts/${a.id}`, { method: 'PUT', body: { label: label.trim() || a.label, merchantName: name.trim() || a.merchantName } })
+      .then((x) => { if (x.status !== 200) return crm.toast(errText(x), true); crm.toast('Saved; links already sent keep the old details'); settings(); });
+  };
+  const list = accounts.length ? h('div', { class: 'card' }, h('table', {},
+    h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'UPI ID'), h('th', {}, 'Shown as'), h('th', {}))),
+    h('tbody', {}, accounts.map((a) => h('tr', {},
+      h('td', {}, h('b', {}, a.label), a.isDefault ? h('span', { class: 'badge info', style: 'margin-left:6px' }, 'Default') : null),
+      h('td', {}, a.upiId, looksPersonal(a.upiId) ? h('div', { class: 'muted', style: 'font-size:.82rem;color:var(--warn)' }, 'looks personal') : null), h('td', {}, a.merchantName),
+      h('td', {}, editable ? h('div', { class: 'row', style: 'justify-content:flex-end' },
+        a.isDefault ? null : h('button', { class: 'small', onclick: () => act(`/upi/accounts/${a.id}/default`, 'POST', `${a.label} is now the default`) }, 'Make default'),
+        h('button', { class: 'small', onclick: () => edit(a) }, 'Edit'),
+        accounts.length > 1 ? h('button', { class: 'small', onclick: () => confirm(`Remove ${a.upiId}? Links already sent to customers keep working.`) && act(`/upi/accounts/${a.id}`, 'DELETE', 'Removed') }, 'Remove') : null) : null)))))) 
+    : h('p', { class: 'muted' }, 'No UPI ID yet.');
+
   root.replaceChildren(h('h2', {}, 'UPI settings'),
-    h('p', { class: 'sub' }, 'Customers pay straight into this UPI ID. One never holds the money and takes no fee.'),
+    h('p', { class: 'sub' }, 'Customers pay straight into your UPI ID. One never holds the money and takes no fee.'),
     h('div', { class: 'notice warn' }, h('b', {}, 'Note: '), MERCHANT_NOTE),
+    h('h3', {}, 'Your UPI IDs'),
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'Add one or more (e.g. two bank accounts or two shops). New requests go to the default; you can pick another one when you make a request.'),
+    list,
+    editable ? h('details', { class: 'panel', style: 'margin-top:12px', ...(accounts.length ? {} : { open: true }) }, h('summary', {}, h('b', {}, 'Add UPI ID')),
+      h('div', { style: 'margin-top:10px' }, field('UPI ID (VPA)', add.upiId, 'Shown on the QR and in the customer\'s UPI app.'), field('Name customers see in the UPI app', add.merchantName, 'Usually your business name as your bank has it.'),
+        field('Name for you (optional)', add.label), h('label', { class: 'row', style: 'margin-bottom:12px' }, add.isDefault, ' Make it the default'), addErr, addBtn)) : null,
+    h('h3', {}, 'Payment page'),
     h('div', { class: 'panel' },
-      field('UPI ID (VPA)', f.upiId, 'Shown on the QR and in the customer\'s UPI app.'),
-      field('Name in the UPI app', f.merchantName, 'Usually your business name as your bank has it.'),
       field('Business name on the payment page', f.businessName),
       field('Payment instructions (optional)', f.instructions, 'E.g. "Please pay the exact amount. Questions: 98xxxxxx."'),
       field('A request stays payable for (days)', f.linkDays),
       h('label', { class: 'row', style: 'margin-bottom:12px' }, f.isActive, ' UPI payments on'),
-      err, editable ? save : h('p', { class: 'muted' }, 'Only an admin can change these settings.')));
+      err, accounts.length ? (editable ? save : h('p', { class: 'muted' }, 'Only an admin can change these settings.')) : h('p', { class: 'muted' }, 'Add a UPI ID first.')));
 }
 
 // in-app navigation: the shell's address bar follows (deep links and back / forward work)

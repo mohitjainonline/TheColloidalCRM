@@ -92,6 +92,7 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 
 ## E3. Free UPI collection (owner's spec, 2026-12-10)
 - ✅ **P37 (built 2026-12-10, not live): UPI collection** — har dukaan apni UPI ID (Online payments → UPI settings); invoice pe "UPI request": payment page `/pay/<signed token>` (QR, Pay using UPI button: GPay / PhonePe / Paytm, copy UPI ID / reference), customer UTR bhejta hai, dukaan bank statement dekh ke Approve / Reject; tabhi invoice paid (Inventory record_payment, method upi, UTR ek hi baar). WhatsApp: 24h window me app se, warna wa.me. Dashboard + filters, har badlav ka history. Records tables (Postgres / MySQL / Sheets). Plan `docs/upi-collection-plan.md`, API `docs/upi-collection-api.md`. Automatic verification baad me (gateway / bank provider; Cashfree + PayU branch `wip/gateways-cashfree-payu` pe).
+  - ✅ **Kai UPI ID (2026-12-10):** 10 tak, ek default; request banate waqt chuno (invoice window me "Pay into"); har request apni UPI ID ki copy rakhti hai (ID badle / hate to bheja link nahi badalta); purani ek-ID settings apne aap pehli ID ban jaati hai; dashboard me UPI ID filter.
 
 ## F. Hosted DB + guides
 - ✅ **P31 (done 2026-11-28, before P11; size limit reported, not enforced; price open): Hosted Postgres add-on** (paid app): auto provisioning, backups, export.
