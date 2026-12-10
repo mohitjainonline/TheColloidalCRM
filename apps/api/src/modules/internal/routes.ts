@@ -6,6 +6,7 @@ import type { DataPool, Pool } from '@crm/db';
 import { AppError, SecretVault } from '@crm/shared';
 import type { EventBus } from '../bus/bus.js';
 import { resolveForApp, resolveMoveTarget } from '../datastore/app-stores.js';
+import { payLinkInternalRoutes } from '../payments-public/pay-links.js';
 import type { TestHooks } from '../datastore/postgres.js';
 import type { HostedStores } from '../datastore/hosted.js';
 import type { GoogleSheets } from '../datastore/google.js';
@@ -23,6 +24,8 @@ import { coreVaultRoutes } from './core-vault.js';
 export interface InternalDeps extends AppTarget {
   keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; hosted?: HostedStores; google?: GoogleSheets;
   bus: EventBus; signingKey?: KeyObject; devApps: readonly string[];
+  /** public UPI payment pages: the key that signs their links, and the address they are served at */
+  payLinks?: { key: Buffer; publicUrl: string };
   /** business data (customers): each workspace's own database or the platform database; users live in the control pool */
   data: DataPool; control: Pool;
 }
@@ -56,6 +59,8 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
   await coreVaultRoutes(app, { vault: d.vault, caller: callerFor });
   // notification center: apps tell people (core:notify); people read them in the bell (/v1/notifications)
   await notificationRoutes(app, { pool: d.control, adminPool: d.adminPool, caller: callerFor });
+  // UPI collection: signed links to the public payment page (core:pay_links)
+  if (d.payLinks) await payLinkInternalRoutes(app, { ...d.payLinks, caller: callerFor });
 
   // P7: where THIS workspace keeps the calling app's data
   app.get('/internal/datastores/:app', async (req) => {

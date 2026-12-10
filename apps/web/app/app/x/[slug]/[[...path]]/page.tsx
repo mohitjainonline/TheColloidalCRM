@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { apiRaw, perms } from '../../../../../lib/api';
-import { FRAME_ACTIONS, FRAME_METHODS, FRAME_PROTOCOL, buildSrcdoc, safeAppPath } from '../../../../../lib/appFrame';
+import { FRAME_ACTIONS, safeExternal, FRAME_METHODS, FRAME_PROTOCOL, buildSrcdoc, safeAppPath } from '../../../../../lib/appFrame';
 import { Empty, NeedsApp, openProtected, useToast, useWorkspace } from '../../../../ui';
 
 /** /app/x/<slug>/<path...>: an app's own UI (container apps), in a sandboxed frame with the crm bridge (lib/appFrame.ts). */
@@ -49,7 +49,7 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
     const onMessage = async (e: MessageEvent) => {
       const win = frame.current?.contentWindow;
       if (!win || e.source !== win || !e.data || e.data.crm !== FRAME_PROTOCOL) return;
-      const m = e.data as { type: string; id?: number; path?: unknown; method?: string; body?: unknown; text?: string; bad?: boolean; name?: string; args?: unknown };
+      const m = e.data as { type: string; id?: number; path?: unknown; method?: string; body?: unknown; text?: string; bad?: boolean; name?: string; args?: unknown; url?: unknown };
       const reply = (msg: Record<string, unknown>) => win.postMessage({ crm: FRAME_PROTOCOL, ...msg }, '*');
       if (m.type === 'hello') reply({ type: 'init', ctx: { app: { slug, name: app?.name ?? slug }, path: pathRef.current, perms: perms(), workspace: ws?.name ?? '', apps: ws?.apps ?? [] } });
       else if (m.type === 'api') {
@@ -73,6 +73,12 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
         const p = safeAppPath(m.path);
         if (p) openProtected(`/v1/apps/${slug}${p}`).catch(() => toast('Could not open the file', true));
       } else if (m.type === 'toast' && typeof m.text === 'string') toast(m.text, !!m.bad);
+      else if (m.type === 'copy' && typeof m.text === 'string') navigator.clipboard.writeText(m.text).then(() => toast('Copied'), () => toast('Could not copy', true));
+      else if (m.type === 'external') {
+        // only wa.me (a prepared WhatsApp message) and this site's own payment pages
+        const u = safeExternal(m.url, window.location.origin);
+        if (u) window.open(u, '_blank', 'noopener,noreferrer'); else toast('That link cannot be opened from here', true);
+      }
     };
     addEventListener('message', onMessage);
     return () => removeEventListener('message', onMessage);

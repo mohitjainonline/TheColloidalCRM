@@ -8,5 +8,9 @@
     "build": "tsc -b",
     "start": "node dist/main.js"
   },
-  "dependencies": { "@crm/app-sdk": "*", "zod": "^3.23.8" }
+  "dependencies": {
+    "@crm/app-sdk": "*",
+    "qrcode-generator": "^1.5.2",
+    "zod": "^3.23.8"
+  }
 }

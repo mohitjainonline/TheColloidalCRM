@@ -10,6 +10,7 @@ const schema = z.object({
   DATABASE_ADMIN_URL: z.string().optional(),       // crm_admin (BYPASSRLS)   – platform jobs only
   DATABASE_OWNER_URL: z.string().optional(),       // crm_owner               – migrations, pg-boss
   MASTER_KEY: z.string().min(1),                   // base64, 32 bytes
+  PUBLIC_APP_URL: z.string().url().default('https://one.thecolloidal.com'),   // where people open the app (links sent to customers, e.g. UPI payment pages)
   JWT_SECRET: z.string().min(16),
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   STORAGE_LOCAL_PATH: z.string().default('./data/files'),

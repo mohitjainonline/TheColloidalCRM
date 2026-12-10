@@ -83,9 +83,10 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
       },
       // a verified gateway payment (Online payments app): the money really arrived, so it is never refused
       record_payment: async (req) => {
-        const b = z.object({ customerId: uuid, invoiceId: uuid.nullable().optional(), amount: money, currency: z.string().length(3).default('INR'), provider: z.string().max(100), providerRef: z.string().max(200), paidAt: z.string().datetime().optional() }).parse(req.body);
+        const b = z.object({ customerId: uuid, invoiceId: uuid.nullable().optional(), amount: money, currency: z.string().length(3).default('INR'), provider: z.string().max(100), providerRef: z.string().max(200), paidAt: z.string().datetime().optional(),
+          method: z.enum(['gateway', 'upi']).default('gateway') }).parse(req.body);   // upi: a UPI payment the merchant verified (UTR as providerRef)
         const ws = await core.workspace.get(req.ctx.tenantId);
-        return (await req.store()).records((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2), method: 'gateway', currency: b.currency,
+        return (await req.store()).records((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2), method: b.method, currency: b.currency,
           provider: b.provider, providerRef: b.providerRef, paidAt: b.paidAt ? new Date(b.paidAt) : null, strict: false, timezone: ws.timezone }));
       },
       // an order's status, moved by another app (e.g. an AI proposal a person confirmed); the person is named in uid

@@ -33,5 +33,56 @@ export const schema = defineSchema('pay_', [
       result: 'text',
       received_at: 'timestamp'
     } }
+  } },
+  // Free UPI collection (2026-12-10): the merchant's own UPI ID, one payment request per invoice amount, and the history of
+  // every status change. Money goes straight to the merchant's UPI ID; a request is paid only when the merchant approves
+  // the UTR (or, later, an authorised provider confirms it). One store = one workspace, so tenant_id is for exports/checks.
+  { version: 2, tables: {
+    merchant_settings: { key: 'id', columns: {
+      id: 'text',                                        // always 'default': one configuration per workspace
+      tenant_id: 'text',
+      merchant_name: 'text',                             // shown in the customer's UPI app (pn)
+      upi_id: 'text',                                    // VPA, e.g. shop@okicici (not a secret: it is on every QR)
+      business_name: 'text',
+      qr_code_path: { type: 'text', nullable: true },    // optional uploaded QR (not used in v1: the generated QR carries amount and reference)
+      instructions: { type: 'text', nullable: true },
+      link_days: 'int',                                  // a request stays payable this many days
+      is_active: 'bool',
+      created_at: 'timestamp',
+      updated_at: 'timestamp'
+    } },
+    transactions: { key: 'id', columns: {
+      id: 'uuid',
+      tenant_id: 'text',
+      invoice_id: 'uuid',
+      invoice_no: 'text',
+      customer_id: 'uuid',
+      customer_name: 'text',
+      reference: 'text',                                 // PAY-XXXXXXXX: in the UPI note and the merchant's statement
+      amount: { type: 'decimal', scale: 2 },
+      currency: 'text',
+      method: 'text',                                    // upi_direct (later: an authorised provider's name)
+      upi_txn_id: { type: 'text', nullable: true },      // UTR given by the customer or the merchant
+      status: 'text',                                    // pending | utr_submitted | approving (a moment) | paid | rejected | expired | failed
+      payment_id: { type: 'text', nullable: true },      // the Inventory payment once approved
+      initiated_at: 'timestamp',
+      utr_submitted_at: { type: 'timestamp', nullable: true },
+      verified_at: { type: 'timestamp', nullable: true },
+      verified_by: { type: 'text', nullable: true },
+      expires_at: 'timestamp',
+      created_by: { type: 'text', nullable: true },
+      created_at: 'timestamp',
+      updated_at: 'timestamp'
+    }, unique: [['reference']], index: [['invoice_id', 'created_at'], ['status', 'created_at'], ['upi_txn_id']] },
+    verification_logs: { key: 'id', columns: {
+      id: 'uuid',
+      transaction_id: 'uuid',
+      action: 'text',                                    // created | utr_submitted | approved | rejected | expired | replaced
+      previous_status: { type: 'text', nullable: true },
+      new_status: 'text',
+      remarks: { type: 'text', nullable: true },
+      action_by: 'text',                                 // a user id, or 'customer' / 'system' / a provider
+      created_at: 'timestamp'
+    }, index: [['transaction_id', 'created_at']] }
   } }
 ]);

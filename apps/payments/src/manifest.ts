@@ -1,6 +1,6 @@
 import { defineManifest } from '@crm/app-sdk';
 
-/** Online payments: payment links at the workspace's own Razorpay account; verified payments are recorded by the Inventory app. */
+/** Online payments: free UPI collection to the workspace's own UPI ID (UTR checked by the merchant), and Razorpay payment links; payments are recorded by the Inventory app. */
 export const manifest = defineManifest({
   slug: 'payments',
   name: 'Online payments',
@@ -13,16 +13,17 @@ export const manifest = defineManifest({
   tablePrefix: 'pay_',
   engines: ['postgres', 'mysql', 'sheets'],
   // the Razorpay keys come from core's vault; invoices and payments are the Inventory app's
-  permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'inventory:read', 'inventory:record_payment'],
+  permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'core:pay_links', 'core:notify', 'inventory:read', 'inventory:record_payment', 'whatsapp:send'],
   // core forwards Razorpay's webhook (it keeps the public address) to this operation
-  provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }],
+  // …and the public UPI payment page (core checks the signed link, then asks for this workspace's request)
+  provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }, { name: 'checkout', scope: 'payments:checkout', write: false }, { name: 'submit_utr', scope: 'payments:submit_utr', write: true }],
   events: { emits: [], consumes: [] },
-  ui: { bundle: '/ui/app.js', nav: [{ label: 'Payment links', path: '/', icon: '💳' }] },
+  ui: { bundle: '/ui/app.js', nav: [{ label: 'Payments', path: '/', icon: '💳' }, { label: 'UPI settings', path: '/upi/settings', icon: '⚙️' }] },
   needsConnection: 'razorpay',
   guide: { setupSteps: [
-    'Create a Razorpay account (or use yours) and make API keys in Razorpay Dashboard → Account & Settings → API Keys.',
-    'In One: App Store → Online payments → Finish setup, paste the key id, the key secret and a webhook secret you choose. Copy the webhook address shown there.',
-    'In Razorpay: Account & Settings → Webhooks → Add: paste the address, the same secret, and tick payment_link.paid, payment_link.partially_paid, payment_link.expired, payment_link.cancelled and payment.failed.',
-    'Open an unpaid invoice (Invoices & payments) and press "Payment link". The payment is recorded by itself once Razorpay confirms it.'
+    'Free UPI: open Online payments → UPI settings and add your merchant UPI ID (money goes straight to you, no fee).',
+    'On an unpaid invoice (Invoices & payments) press "UPI request" and send the link or QR to the customer (WhatsApp button included).',
+    'When the customer sends the UTR, check your bank statement and press "Approve" on the Payments page; only then is the invoice paid.',
+    'Optional, automatic: connect Razorpay (Finish setup: key id, key secret, webhook secret; add the webhook in Razorpay) and use "Payment link".'
   ] }
 });

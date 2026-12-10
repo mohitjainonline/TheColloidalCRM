@@ -144,6 +144,16 @@ export class CoreClient {
       this.request<{ id: string }>('/internal/core/notifications', tenantId, 'POST', n)
   };
 
+  /**
+   * Public payment pages (UPI collection): core signs a link for one of the app's payment requests (scope core:pay_links).
+   * The token names the workspace and the request and cannot be changed without breaking the signature; the page reads
+   * everything else (amount, UPI ID) from the app, never from the link.
+   */
+  readonly payLinks = {
+    sign: (tenantId: string, transactionId: string) =>
+      this.request<{ token: string; url: string }>('/internal/core/pay-links', tenantId, 'POST', { transactionId })
+  };
+
   /** Calls another app's internal API, e.g. call('inventory', '/reserve', { tenantId, method: 'POST', body }). */
   call<T = unknown>(targetApp: string, path: string, c: CallOptions): Promise<T> {
     if (!/^[a-z][a-z0-9-]{1,30}$/.test(targetApp)) throw new Error(`bad app slug "${targetApp}"`);

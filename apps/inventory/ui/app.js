@@ -156,6 +156,7 @@ async function invoicesPage() {
         h('td', {}, overdue(i) ? h('span', { class: 'badge bad' }, `Overdue · ${day(i.due_date)}`) : day(i.due_date)),
         h('td', {}, h('div', { class: 'row', style: 'justify-content:flex-end' },
           can('payment.record') && open(i) ? h('button', { class: 'primary small', onclick: () => recordPayment(i) }, 'Record payment') : null,
+          hasApp('payments') && can('payment.record') && open(i) ? h('button', { class: 'small', onclick: () => upiRequest(i) }, 'UPI request') : null,
           hasApp('payments') && can('payment.record') && open(i) ? h('button', { class: 'small', onclick: () => paymentLink(i) }, 'Payment link') : null,
           can('invoice.write') && open(i) && Number(i.amount_paid) === 0 ? h('button', { class: 'small', onclick: () => voidInvoice(i) }, 'Cancel') : null,
           h('button', { class: 'small', onclick: () => crm.open(`/invoices/${i.id}/pdf`) }, 'PDF'))))))),
@@ -188,6 +189,23 @@ async function paymentLink(i) {
   const box = h('input', { value: url, readonly: true, style: 'width:100%', onfocus: (e) => e.target.select() });
   modal(`Payment link · ${i.invoice_no}`, h('div', {}, h('p', {}, 'Send this link to your customer. The payment is recorded here automatically once they pay.'), box),
     [h('button', { onclick: async () => { try { await navigator.clipboard.writeText(url); crm.toast('Link copied'); } catch { box.focus(); crm.toast('Select the link and copy it', true); } } }, 'Copy link')]);
+}
+
+// a free UPI payment request (Online payments app): the customer pays into the merchant's own UPI ID; the invoice is marked
+// paid only after the merchant confirms the UTR (Payments page)
+async function upiRequest(i) {
+  const r = await crm.action('upi_request', { invoiceId: i.id });
+  if (r.status !== 200 && r.status !== 201) return crm.toast(errText(r), true);
+  const d = r.data;
+  const qr = h('div', { style: 'background:#fff;padding:8px;border-radius:10px;width:170px;border:1px solid var(--line)' }); qr.innerHTML = d.qrSvg;   // made by the payments app's server
+  const digits = (d.whatsapp.customerNumber || '').replace(/\D/g, '');
+  modal(`UPI request · ${i.invoice_no}`, h('div', {},
+    h('p', { style: 'margin-top:0' }, `${money(d.transaction.amount)} to your UPI ID. Send the link to ${i.customer_name}; their UPI app opens with the amount filled in.`),
+    h('div', { class: 'row', style: 'align-items:flex-start' }, qr, h('div', { style: 'flex:1;min-width:200px' },
+      h('code', { style: 'word-break:break-all;display:block' }, d.url),
+      h('p', { class: 'muted' }, 'When they pay, they can send you the UTR. Check it in your bank statement and approve it on the Payments page; only then is the invoice paid.'))), null),
+    [h('button', { onclick: () => crm.copy(d.url) }, 'Copy link'),
+     digits ? h('button', { class: 'primary', onclick: () => crm.external(`https://wa.me/${digits}?text=${encodeURIComponent(d.whatsapp.text)}`) }, 'WhatsApp') : h('button', { onclick: () => crm.copy(d.whatsapp.text) }, 'Copy message')]);
 }
 
 async function voidInvoice(i) {

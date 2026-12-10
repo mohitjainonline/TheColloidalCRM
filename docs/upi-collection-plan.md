@@ -1,6 +1,6 @@
 # Free UPI Payment Collection: technical plan (for approval)
 
-Status: **plan only, nothing built yet** (2026-12-10). Implementation starts after the owner approves.
+Status: **approved by the owner and built 2026-12-10** (open points decided as proposed: no QR upload in v1, full balance by default with part amounts allowed, 7 days, approval by `payment.record`). API: `docs/upi-collection-api.md`.
 
 ## 1. What exists today (analysis)
 

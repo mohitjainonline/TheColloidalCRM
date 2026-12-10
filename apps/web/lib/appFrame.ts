@@ -14,6 +14,9 @@
  *   crm.open('/invoices/42/pdf')       -> the shell downloads one of the app's files (GET) and opens it in a new tab
  *   await crm.action('payment_link', { invoiceId })  -> { status, data }: a few named actions of OTHER apps, allowed per app
  *                                         by the shell (FRAME_ACTIONS) and done with the person's own rights
+ *   crm.copy('text')                    -> the shell copies text to the clipboard (the sandbox cannot)
+ *   crm.external('https://wa.me/...')   -> the shell opens a link in a new tab; only WhatsApp (wa.me) and this site's own
+ *                                         payment pages (/pay/...) are allowed (see safeExternal)
  */
 export const FRAME_PROTOCOL = 1;
 
@@ -35,7 +38,9 @@ const BOOTSTRAP = `(() => {
     open: (path) => post({ type: 'open', path }),
     action: (name, args = {}) => new Promise((resolve) => { const id = ++seq; waiting.set(id, resolve); post({ type: 'action', id, name, args }); }),
     onPath: (f) => { pathListeners.push(f); },
-    toast: (text, bad) => post({ type: 'toast', text: String(text).slice(0, 300), bad: !!bad })
+    toast: (text, bad) => post({ type: 'toast', text: String(text).slice(0, 300), bad: !!bad }),
+    copy: (text) => post({ type: 'copy', text: String(text).slice(0, 4000) }),
+    external: (url) => post({ type: 'external', url: String(url).slice(0, 4000) })
   });
   // phones: tables become cards; each cell gets its column name (data-label) from the table's header
   const label = () => { for (const t of document.querySelectorAll('table')) { const hs = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim()); if (!hs.length) continue;
@@ -88,7 +93,20 @@ export const FRAME_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
  * Only these exist; the shell checks the ids and the person's own login decides what is allowed.
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A link an app may open outside the frame: WhatsApp's wa.me (with a prepared message) or this site's payment pages. */
+export function safeExternal(url: unknown, origin: string): string | null {
+  if (typeof url !== 'string' || url.length > 4000) return null;
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password) return null;
+  if (u.hostname === 'wa.me' && /^\/\d{6,15}$/.test(u.pathname)) return u.toString();
+  if (u.origin === origin && /^\/pay\/[A-Za-z0-9_-]{64}$/.test(u.pathname) && !u.search) return u.toString();
+  return null;
+}
+
 export const FRAME_ACTIONS: Record<string, { from: string; needs: string; call: (args: Record<string, unknown>) => { path: string; body: unknown } | null }> = {
   // Inventory's invoice screen: a Razorpay payment link (the Online payments app, its own container since P16)
+  // Inventory's invoice screen: a free UPI payment request (the merchant's own UPI ID; Online payments app)
+  upi_request: { from: 'inventory', needs: 'payments', call: (a) => (typeof a.invoiceId === 'string' && UUID.test(a.invoiceId) ? { path: '/v1/apps/payments/upi/generate', body: { invoiceId: a.invoiceId } } : null) },
   payment_link: { from: 'inventory', needs: 'payments', call: (a) => (typeof a.invoiceId === 'string' && UUID.test(a.invoiceId) ? { path: `/v1/apps/payments/invoices/${a.invoiceId}/link`, body: {} } : null) }
 };

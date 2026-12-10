@@ -3,6 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type KeyInput, type Row, type StoreManagerOptions, type StoreResolver, type TenantContext } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
+import { upiModule } from './upi.js';
 import { schema } from './schema.js';
 import { formatScaled, parseScaled } from './money.js';
 import { GatewayApiError, InvalidSignature, RazorpayHttpApi, razorpayAdapter, type PaymentGatewayAdapter, type RazorpayApi } from './razorpay.js';
@@ -47,9 +48,12 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
     return inv;
   };
 
+  const upi = upiModule({ core, stores, invoice });
+
   return createAppServer({
     manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: UI_DIR,
     api: {
+      ...upi.ops,
       // Razorpay's webhook, forwarded by core from its public address with the raw body (signatures are over the raw bytes)
       webhook: async (req) => {
         if (req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform forwards webhooks.');
@@ -105,6 +109,7 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
       }
     },
     routes: (app) => {
+      upi.routes(app);
       // a payment link for one invoice, at the workspace's own Razorpay account
       app.post('/invoices/:id/link', async (req, reply) => {
         requirePerm(req.ctx, 'payment.record');

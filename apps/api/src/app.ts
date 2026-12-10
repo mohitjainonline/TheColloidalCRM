@@ -38,6 +38,7 @@ import { HostedStores } from './modules/datastore/hosted.js';
 import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
 import { paymentWebhookRoutes } from './modules/integrations/gateway.js';
+import { payLinkKey, payLinkPublicRoutes } from './modules/payments-public/pay-links.js';
 import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
@@ -162,7 +163,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await marketplaceRoutes(app, { pool, marketplace, gate, signingKey, ...appTarget });
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
-  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, ...appTarget });
+  const payKey = payLinkKey(config.MASTER_KEY);
+  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, payLinks: { key: payKey, publicUrl: config.PUBLIC_APP_URL }, ...appTarget });
   await integrationCatalogRoutes(app, { pool, gate, signingKey, ...appTarget });
   await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, apps: { gate, signingKey, ...appTarget } });
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
@@ -172,6 +174,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
     meta: new MetaGraph({ appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_ES_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION }, metaFetch) });
   // payment gateways' webhook: the public address stays here, the work is done by the Online payments app (P16)
   await paymentWebhookRoutes(app, { adminPool, vault, gate, signingKey, ...appTarget });
+  await payLinkPublicRoutes(app, { gate, signingKey, key: payKey, ...appTarget });
 
   return app;
 }

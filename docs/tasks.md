@@ -90,6 +90,9 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 
 - ✅ **P36 (built and live 2026-12-07): Notification center + live WhatsApp chats** — shell me 🔔 (aaj / pehle, unread count, mark read, desktop alerts opt-in); apps `core:notify` se bhejte hain; WhatsApp ka naya message = ek notification per chat (count ke saath), sirf jinhe wo chat dikhni chahiye; chats screen apne aap update (list 5 s, khuli chat 3 s), deep link `/c/<id>`. Migration 021.
 
+## E3. Free UPI collection (owner's spec, 2026-12-10)
+- ✅ **P37 (built 2026-12-10, not live): UPI collection** — har dukaan apni UPI ID (Online payments → UPI settings); invoice pe "UPI request": payment page `/pay/<signed token>` (QR, Pay using UPI button: GPay / PhonePe / Paytm, copy UPI ID / reference), customer UTR bhejta hai, dukaan bank statement dekh ke Approve / Reject; tabhi invoice paid (Inventory record_payment, method upi, UTR ek hi baar). WhatsApp: 24h window me app se, warna wa.me. Dashboard + filters, har badlav ka history. Records tables (Postgres / MySQL / Sheets). Plan `docs/upi-collection-plan.md`, API `docs/upi-collection-api.md`. Automatic verification baad me (gateway / bank provider; Cashfree + PayU branch `wip/gateways-cashfree-payu` pe).
+
 ## F. Hosted DB + guides
 - ✅ **P31 (done 2026-11-28, before P11; size limit reported, not enforced; price open): Hosted Postgres add-on** (paid app): auto provisioning, backups, export.
 - ✅ **P32 (built 2026-12-09, live 2026-12-10): Guides** — website pe `/guides` (www.thecolloidal.com/guides): Your database (naya), Google Sheet, WhatsApp, Online payments, AI assistant, Connect other tools. Wahi `docs/guides/*.md` build ke waqt page bante hain; team ke hisse `<!-- team -->…<!-- /team -->` me, publish nahi hote (build ruk jaata hai agar team wali cheez bahar reh gayi). App Store me har app pe "Read the full setup guide", Database panel me Guide link. Purane status notes hataaye.

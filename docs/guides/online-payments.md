@@ -1,6 +1,21 @@
 # Online payments: setup guide
 
-Send your customers a Razorpay payment link for any unpaid invoice. When they pay, the payment is recorded on the invoice by itself. The money goes to your own Razorpay account; One never holds it.
+Collect invoice payments online in two ways: **free UPI** straight to your own UPI ID (you confirm each payment), or a **Razorpay** payment link (confirmed automatically). Either way the money goes to your own account; One never holds it.
+
+## Free: UPI to your own UPI ID
+
+No gateway and no fee: customers pay straight into your UPI ID, from Google Pay, PhonePe, Paytm or any UPI app.
+
+1. **Online payments → UPI settings**: your UPI ID, the name customers see, your business name, optional instructions, and how many days a request stays payable (7 by default). **Use a merchant UPI ID** (from your bank's current account, PhonePe Business, Paytm for Business, BharatPe…): UPI apps often block or limit payments with an amount to personal UPI IDs.
+2. **Invoices & payments → UPI request** on an unpaid invoice. You get a payment page link, a QR code and a ready WhatsApp message. Send it (the **WhatsApp** button opens your WhatsApp with the message; on the Payments page, **Send on WhatsApp** sends it from your connected WhatsApp number when the customer wrote to you in the last 24 hours).
+3. The customer opens the page, presses **Pay using UPI** (their UPI app opens with the amount filled in) or scans the QR, pays, and can type the 12-digit **UTR** (UPI transaction ID) on the page. You get a notification.
+4. **Check your bank statement**, then on the Payments page press **Approve: money received** (or **Reject** with a reason; the customer can send the correct UTR). Only then is the invoice paid. You can also approve with a UTR you found yourself.
+
+UPI does not tell One that money arrived, so **nothing is marked paid automatically**: not when the customer presses Pay, not when they come back from the UPI app, not for a screenshot. Each UTR can be used once. Every change (sent, approved, rejected, expired) is kept in the request's history. The Payments page shows what you asked for, received, what is pending, expired, and what came in today and this month, with filters.
+
+## Automatic: a payment gateway (Razorpay)
+
+A gateway confirms payments by itself (it charges a fee per payment, billed to you by the gateway).
 
 ## What you need
 

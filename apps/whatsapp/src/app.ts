@@ -228,6 +228,23 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         if (b.messages.length) await flush(tid).catch((e) => req.log.error({ err: e }, 'whatsapp send failed'));
         return { results };
       },
+      // another app sends a text to a customer (e.g. Online payments: a UPI payment request). Same rules as the team's reply:
+      // only inside the 24-hour window of that customer's latest conversation, never to a customer who wrote STOP
+      send_text: async (req) => {
+        const b = z.object({ customerId: uuid, text: z.string().trim().min(1).max(1000) }).strict().parse(req.body);
+        const store = await req.store();
+        const conv = (await store.records(({ rec }) => rec.find('conversations', { customer_id: b.customerId }, { orderBy: [['last_message_at', 'desc']], limit: 1 })))[0];
+        if (!conv) throw new HttpError(422, 'no_conversation', 'This customer has not written on WhatsApp yet.');
+        if (!conv.window_expires_at || new Date(conv.window_expires_at as Date).getTime() < Date.now())
+          throw new HttpError(422, 'outside_24h_window', 'The 24-hour window is closed; an approved template is required (not available yet)');
+        if ((await store.records(({ rec }) => latestConsent(rec, b.customerId))) === 'opted_out') throw new HttpError(422, 'customer_opted_out', 'This customer asked for no messages (STOP).');
+        const id = uuidv7();
+        await store.records(({ rec }) => rec.insert('messages', { id, conversation_id: conv.id as string, direction: 'out', type: 'text', body: b.text, status: 'queued', provider_message_id: null,
+          error: null, attempts: 0, force_send: false, sent_by: req.ctx.userId ?? null, created_at: tick() }));
+        await flush(req.ctx.tenantId).catch((e) => req.log.error({ err: e }, 'whatsapp send failed'));
+        const row = (await store.records(({ rec }) => rec.get('messages', id)))!;
+        return { id, status: row.status, error: row.error ?? null };
+      },
       // core's worker: retry what is still queued
       flush: async (req) => {
         if (req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform asks for this.');
