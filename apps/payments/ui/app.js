@@ -33,6 +33,8 @@ document.head.append(h('style', {}, `h2{margin:0 0 4px}h3{margin:18px 0 8px}.sub
 label.f{display:block;margin:0 0 12px}label.f span{display:block;font-weight:600;margin-bottom:4px}label.f small{color:var(--muted)}.err{color:var(--bad);margin-top:8px}.filters input,.filters select{width:auto}
 .qr{background:#fff;padding:8px;border-radius:10px;width:180px;border:1px solid var(--line)}.qr svg{display:block;width:100%;height:auto}.hist li{margin:4px 0}.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 14px}`));
 
+const MERCHANT_NOTE = 'Use a merchant UPI ID. Google Pay / PhonePe can block QR codes or links with an amount to a personal UPI ID. A business UPI ID (bank current account, PhonePe Business, Paytm for Business, BharatPe…) works and is free.';
+const looksPersonal = (v) => /^\d{10}@/.test(String(v || '').trim());   // mobile-number IDs are usually personal
 const field = (label, input, hint) => h('label', { class: 'f' }, h('span', {}, label), input, hint ? h('small', {}, hint) : null);
 
 // ------------------------------------------------------------------ dashboard + requests
@@ -44,6 +46,7 @@ async function dashboard() {
   const parts = [h('h2', {}, 'Payments'), h('p', { class: 'sub' }, 'Payment requests to your customers. UPI payments go straight to your own UPI ID; an invoice is marked paid only after you confirm the payment.')];
   if (settings.status === 200 && !settings.data) parts.push(h('div', { class: 'notice warn' }, h('b', {}, 'Add your UPI ID to start collecting by UPI. '),
     can('settings.manage') ? h('button', { class: 'small', onclick: () => go('/upi/settings') }, 'UPI settings') : 'Ask an admin to add it (UPI settings).'));
+  if (settings.status === 200 && settings.data) parts.push(h('div', { class: `notice${looksPersonal(settings.data.upiId) ? ' warn' : ''}` }, h('b', {}, looksPersonal(settings.data.upiId) ? `${settings.data.upiId} looks like a personal UPI ID. ` : 'Note: '), MERCHANT_NOTE));
   if (dash.status === 200) {
     const d = dash.data;
     const tile = (label, v, sub) => h('div', { class: 'tile' }, h('small', {}, label), h('b', {}, v), sub ? h('small', {}, sub) : null);
@@ -145,7 +148,7 @@ async function settings() {
     businessName: h('input', { maxlength: '100', value: s.businessName || ctx.workspace || '', required: true }),
     instructions: h('textarea', { maxlength: '500', rows: '3' }, s.instructions || ''),
     linkDays: h('input', { type: 'number', min: '1', max: '90', value: String(s.linkDays || 7) }),
-    isActive: h('input', { type: 'checkbox', ...(s.isActive === false ? {} : { checked: true }) })
+    isActive: h('input', { type: 'checkbox', style: 'width:auto;margin:0', ...(s.isActive === false ? {} : { checked: true }) })
   };
   const err = h('div', { class: 'err' });
   const editable = can('settings.manage');
@@ -156,11 +159,12 @@ async function settings() {
       instructions: f.instructions.value.trim() || null, linkDays: Number(f.linkDays.value) || 7, isActive: f.isActive.checked } });
     save.disabled = false;
     if (x.status !== 200) { err.textContent = errText(x); return; }
-    crm.toast('UPI settings saved');
+    if (looksPersonal(f.upiId.value)) crm.toast('Saved. This looks like a personal UPI ID: customers\' payments may be blocked. Use a merchant UPI ID.', true);
+    else crm.toast('UPI settings saved');
   } }, 'Save');
   root.replaceChildren(h('h2', {}, 'UPI settings'),
     h('p', { class: 'sub' }, 'Customers pay straight into this UPI ID. One never holds the money and takes no fee.'),
-    h('div', { class: 'notice' }, h('b', {}, 'Use a merchant UPI ID. '), 'Google Pay, PhonePe and Paytm often block or limit payments with an amount to personal UPI IDs. A business / merchant UPI ID (from your bank\'s current account, PhonePe Business, Paytm for Business, BharatPe…) works and is free for you.'),
+    h('div', { class: 'notice warn' }, h('b', {}, 'Note: '), MERCHANT_NOTE),
     h('div', { class: 'panel' },
       field('UPI ID (VPA)', f.upiId, 'Shown on the QR and in the customer\'s UPI app.'),
       field('Name in the UPI app', f.merchantName, 'Usually your business name as your bank has it.'),
