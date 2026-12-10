@@ -46,7 +46,6 @@ async function dashboard() {
   const parts = [h('h2', {}, 'Payments'), h('p', { class: 'sub' }, 'Payment requests to your customers. UPI payments go straight to your own UPI ID; an invoice is marked paid only after you confirm the payment.')];
   if (settings.status === 200 && !settings.data) parts.push(h('div', { class: 'notice warn' }, h('b', {}, 'Add your UPI ID to start collecting by UPI. '),
     can('settings.manage') ? h('button', { class: 'small', onclick: () => go('/upi/settings') }, 'UPI settings') : 'Ask an admin to add it (UPI settings).'));
-  if (settings.status === 200 && settings.data) parts.push(h('div', { class: `notice${looksPersonal(settings.data.upiId) ? ' warn' : ''}` }, h('b', {}, looksPersonal(settings.data.upiId) ? `${settings.data.upiId} looks like a personal UPI ID. ` : 'Note: '), MERCHANT_NOTE));
   if (dash.status === 200) {
     const d = dash.data;
     const tile = (label, v, sub) => h('div', { class: 'tile' }, h('small', {}, label), h('b', {}, v), sub ? h('small', {}, sub) : null);

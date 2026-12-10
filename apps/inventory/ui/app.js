@@ -203,8 +203,7 @@ async function upiRequest(i) {
     h('p', { style: 'margin-top:0' }, `${money(d.transaction.amount)} to your UPI ID. Send the link to ${i.customer_name}; their UPI app opens with the amount filled in.`),
     h('div', { class: 'row', style: 'align-items:flex-start' }, qr, h('div', { style: 'flex:1;min-width:200px' },
       h('code', { style: 'word-break:break-all;display:block' }, d.url),
-      h('p', { class: 'muted' }, 'When they pay, they can send you the UTR. Check it in your bank statement and approve it on the Payments page; only then is the invoice paid.'))),
-    h('div', { class: 'notice warn', style: 'font-size:.9rem' }, h('b', {}, 'Note: '), 'Google Pay / PhonePe can block QR codes or links with an amount to a personal UPI ID. Use a merchant UPI ID (Payments → UPI settings).')),
+      h('p', { class: 'muted' }, 'When they pay, they can send you the UTR. Check it in your bank statement and approve it on the Payments page; only then is the invoice paid.'))), null),
     [h('button', { onclick: () => crm.copy(d.url) }, 'Copy link'),
      digits ? h('button', { class: 'primary', onclick: () => crm.external(`https://wa.me/${digits}?text=${encodeURIComponent(d.whatsapp.text)}`) }, 'WhatsApp') : h('button', { onclick: () => crm.copy(d.whatsapp.text) }, 'Copy message')]);
 }
