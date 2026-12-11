@@ -114,8 +114,14 @@ export class GoogleSheets {
       method: 'POST', headers: { authorization: `Bearer ${tok.access_token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ name: folderName.slice(0, 200), mimeType: 'application/vnd.google-apps.folder' }), signal: AbortSignal.timeout(15_000)
     }).catch(() => { throw new AppError(502, 'google_unavailable', 'Google did not answer. Try again in a minute.'); });
-    const j = await res.json().catch(() => ({})) as { id?: string; webViewLink?: string };
-    if (!res.ok || !j.id) throw new AppError(502, 'google_folder_failed', 'Google did not create the photo folder. Try again.');
+    const j = await res.json().catch(() => ({})) as { id?: string; webViewLink?: string; error?: { errors?: { reason?: string }[]; status?: string } };
+    if (!res.ok || !j.id) {
+      // Google's reason code only (never its text): tells us what to fix
+      const reason = j.error?.errors?.[0]?.reason ?? j.error?.status ?? String(res.status);
+      if (reason === 'accessNotConfigured' || reason === 'SERVICE_DISABLED') throw new AppError(503, 'google_drive_api_disabled', 'Google Drive API is not enabled for this app in Google Cloud. Enable it, then connect again.');
+      if (reason === 'storageQuotaExceeded') throw new AppError(507, 'drive_full', 'Your Google Drive is full. Free some space and connect again.');
+      throw new AppError(502, 'google_folder_failed', `Google did not create the photo folder (${reason}). Try again.`);
+    }
     return { tenantId: s.tenant_id, userId: s.user_id, folderId: j.id, folderUrl: j.webViewLink ?? `https://drive.google.com/drive/folders/${j.id}`, refreshToken: tok.refresh_token };
   }
 

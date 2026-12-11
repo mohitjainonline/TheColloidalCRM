@@ -71,7 +71,9 @@ const DRIVE_ERR: Record<string, string> = {
   access_denied: 'Google Drive was not connected: access was not allowed in the Google window.',
   google_scope_missing: 'Google Drive was not connected: please allow One to create its photo folder.',
   google_no_refresh_token: 'Google Drive was not connected: please connect again and allow access.',
-  oauth_state_invalid: 'That Google link expired. Press "Connect Google Drive" again.'
+  oauth_state_invalid: 'That Google link expired. Press "Connect Google Drive" again.',
+  google_drive_api_disabled: 'Google Drive is not switched on for One yet (the One team must enable the Google Drive API). Please try again later.',
+  drive_full: 'Your Google Drive is full. Free some space and connect again.'
 };
 
 /** What happens when Google Drive is connected for photos: shown BEFORE the person goes to Google. */

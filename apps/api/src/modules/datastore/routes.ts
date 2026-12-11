@@ -306,7 +306,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
         await d.drive.save(r.tenantId, r.userId, { folderId: r.folderId, folderUrl: r.folderUrl, folderName, refreshToken: r.refreshToken });
         return toProducts('connected');
       } catch (e) {
-        req.log.warn({ code: (e as AppError).code }, 'google drive connect failed');
+        req.log.warn({ code: (e as AppError).code, detail: (e as AppError).message }, 'google drive connect failed');
         return toProducts('error', { reason: e instanceof AppError ? e.code : 'google_error' });
       }
     }
