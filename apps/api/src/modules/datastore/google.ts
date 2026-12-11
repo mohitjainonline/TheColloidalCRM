@@ -37,19 +37,19 @@ export class GoogleSheets {
   get redirectOrigin(): string { return this.d.config.redirectUrl ?? ''; }
 
   /** Who started this connect (to name the spreadsheet), without using the state up. */
-  async peek(state: string): Promise<{ tenantId: string; appSlug: string } | undefined> {
-    const r = (await this.d.adminPool.query<{ tenant_id: string; app_slug: string }>(`SELECT tenant_id, app_slug FROM oauth_states WHERE id=$1 AND used_at IS NULL AND expires_at > now()`, [state])).rows[0];
-    return r && { tenantId: r.tenant_id, appSlug: r.app_slug };
+  async peek(state: string): Promise<{ tenantId: string; appSlug: string; purpose: 'sheet' | 'drive_photos' } | undefined> {
+    const r = (await this.d.adminPool.query<{ tenant_id: string; app_slug: string; purpose: 'sheet' | 'drive_photos' }>(`SELECT tenant_id, app_slug, purpose FROM oauth_states WHERE id=$1 AND used_at IS NULL AND expires_at > now()`, [state])).rows[0];
+    return r && { tenantId: r.tenant_id, appSlug: r.app_slug, purpose: r.purpose };
   }
   private now() { return (this.d.now ?? Date.now)(); }
   private need() { if (!this.enabled) throw new AppError(503, 'google_not_configured', 'Google Sheets is not available on this server yet.'); }
 
   /** Step 1: where to send the person. `state` is single-use, tied to this workspace, person and app, valid 10 minutes. */
-  async start(tenantId: string, userId: string, appSlug: string): Promise<{ url: string }> {
+  async start(tenantId: string, userId: string, appSlug: string, purpose: 'sheet' | 'drive_photos' = 'sheet'): Promise<{ url: string }> {
     this.need();
     const id = randomUUID();
-    await this.d.adminPool.query(`INSERT INTO oauth_states (id, tenant_id, user_id, provider, app_slug, expires_at) VALUES ($1,$2,$3,'google',$4,$5)`,
-      [id, tenantId, userId, appSlug, new Date(this.now() + STATE_TTL_MS)]);
+    await this.d.adminPool.query(`INSERT INTO oauth_states (id, tenant_id, user_id, provider, app_slug, expires_at, purpose) VALUES ($1,$2,$3,'google',$4,$5,$6)`,
+      [id, tenantId, userId, appSlug, new Date(this.now() + STATE_TTL_MS), purpose]);
     const q = new URLSearchParams({
       client_id: this.d.config.clientId!, redirect_uri: this.d.config.redirectUrl!, response_type: 'code', scope: GOOGLE_SCOPE,
       access_type: 'offline', prompt: 'consent', include_granted_scopes: 'false', state: id
@@ -97,6 +97,39 @@ export class GoogleSheets {
     if (!res.ok || !j.access_token) throw new AppError(502, 'google_token_failed', 'Google did not give access. Try again.');   // never echo Google's text
     return { access_token: j.access_token, expires_in: j.expires_in ?? 3600, refresh_token: j.refresh_token, scope: j.scope };
   }
+
+  /**
+   * The photo folder (product photos in the person's own Drive): check the state, exchange the code, create the folder
+   * (drive.file: One can open only what it creates, nothing else in that Drive), keep the refresh token for the vault.
+   */
+  async finishDrive(state: string, code: string, folderName: string): Promise<{ tenantId: string; userId: string; folderId: string; folderUrl: string; refreshToken: string }> {
+    this.need();
+    const s = (await this.d.adminPool.query<{ tenant_id: string; user_id: string }>(
+      `UPDATE oauth_states SET used_at=now() WHERE id=$1 AND provider='google' AND purpose='drive_photos' AND used_at IS NULL AND expires_at > now() RETURNING tenant_id, user_id`, [state])).rows[0];
+    if (!s) throw new AppError(400, 'oauth_state_invalid', 'This link has expired or was already used. Start "Connect Google Drive" again.');
+    const tok = await this.token({ grant_type: 'authorization_code', code, redirect_uri: this.d.config.redirectUrl! });
+    if (!tok.refresh_token) throw new AppError(400, 'google_no_refresh_token', 'Google did not give lasting access. Please connect again and allow access.');
+    if (!String(tok.scope ?? '').split(' ').includes(GOOGLE_SCOPE)) throw new AppError(400, 'google_scope_missing', 'Please allow One to create its photo folder in your Google Drive.');
+    const res = await this.fetch('https://www.googleapis.com/drive/v3/files?fields=id,webViewLink', {
+      method: 'POST', headers: { authorization: `Bearer ${tok.access_token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: folderName.slice(0, 200), mimeType: 'application/vnd.google-apps.folder' }), signal: AbortSignal.timeout(15_000)
+    }).catch(() => { throw new AppError(502, 'google_unavailable', 'Google did not answer. Try again in a minute.'); });
+    const j = await res.json().catch(() => ({})) as { id?: string; webViewLink?: string };
+    if (!res.ok || !j.id) throw new AppError(502, 'google_folder_failed', 'Google did not create the photo folder. Try again.');
+    return { tenantId: s.tenant_id, userId: s.user_id, folderId: j.id, folderUrl: j.webViewLink ?? `https://drive.google.com/drive/folders/${j.id}`, refreshToken: tok.refresh_token };
+  }
+
+  /** A fresh access token from a refresh token (Drive photos keep their own cache). */
+  async refresh(refreshToken: string): Promise<{ accessToken: string; expiresAt: number }> {
+    this.need();
+    const t = await this.token({ grant_type: 'refresh_token', refresh_token: refreshToken });
+    return { accessToken: t.access_token, expiresAt: this.now() + t.expires_in * 1000 };
+  }
+  /** Google forgets a refresh token (disconnect), best effort. */
+  async revokeToken(refreshToken: string): Promise<void> {
+    await this.fetch(`${REVOKE_URL}?${new URLSearchParams({ token: refreshToken })}`, { method: 'POST', signal: AbortSignal.timeout(10_000) }).catch(() => {});
+  }
+  get http(): typeof fetch { return this.fetch; }
 
   /** Sealed for the vault (bound to the workspace and the store row). */
   seal(tenantId: string, storeId: string, refreshToken: string) {

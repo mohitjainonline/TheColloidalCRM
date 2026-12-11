@@ -1,20 +1,19 @@
 import { createHash, createHmac, hkdfSync, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type DataPool } from '@crm/db';
 import { AppError, badRequest } from '@crm/shared';
 import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
+import type { DrivePhotos } from './drive.js';
 
 /**
  * Product photos (2026-12-10, for the WhatsApp catalog). A photo is uploaded as the raw image body (JPEG or PNG: what
- * Meta's catalog takes,
- * checked by its bytes, at most 5 MB, at most 10 per product), kept under STORAGE_LOCAL_PATH/<workspace>/products/, and
- * served at a signed address: /v1/media/<token>, token = workspace + file id + HMAC (key derived from MASTER_KEY). The
- * address cannot be guessed or changed; it is public on purpose (Meta fetches catalog images from it, and the photos are
- * shown to customers anyway). The first photo (sort order) is the main one.
+ * Meta's catalog takes, checked by its bytes, at most 5 MB, at most 10 per product) and kept in the workspace's OWN
+ * Google Drive (owner's decision, 2026-12-11; see ./drive.ts): One stores no photo, only its Drive file id. It is shown at
+ * a signed address, /v1/media/<token> (token = workspace + file id + HMAC, key derived from MASTER_KEY), which fetches it
+ * from that Drive with the workspace's access and passes it on without keeping it. The address cannot be guessed or
+ * changed; it is public on purpose (Meta fetches catalog images from it). The first photo (sort order) is the main one.
  */
 export const MAX_PHOTOS = 10;
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
@@ -65,7 +64,7 @@ export function imageInfo(b: Buffer): { kind: 'jpeg' | 'png' | 'webp'; width: nu
   return null;
 }
 
-export interface PhotoDeps { pool: DataPool; key: Buffer; storageRoot: string; publicUrl: string }
+export interface PhotoDeps { pool: DataPool; key: Buffer; publicUrl: string; drive: DrivePhotos; googleStart?: (tenantId: string, userId: string) => Promise<{ url: string }> }
 /** The address of a photo (for people's screens and for Meta's catalog). */
 export const photoUrl = (d: Pick<PhotoDeps, 'key' | 'publicUrl'>, tenantId: string, fileId: string, mime = 'image/jpeg') =>
   `${d.publicUrl.replace(/\/$/, '')}/api/v1/media/${signMedia(d.key, tenantId, fileId)}.${mime === 'image/png' ? 'png' : 'jpg'}`;
@@ -109,11 +108,14 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
       const tid = req.user.tid;
       const fileId = randomUUID();
       const t = TYPES[info.kind as 'jpeg' | 'png']!;
-      const key = `${tid}/products/${fileId}.${t.ext}`;
-      const abs = path.join(d.storageRoot, key);
-      await mkdir(path.dirname(abs), { recursive: true });
-      await writeFile(`${abs}.part`, body, { mode: 0o640 });
-      await rename(`${abs}.part`, abs);
+      // checked before uploading: the product exists here and has room
+      const pname = await withTenant(d.pool, tid, async (c) => {
+        await needProduct(c, id);
+        const n = (await c.query<{ n: number }>('SELECT count(*)::int AS n FROM product_files WHERE product_id=$1', [id])).rows[0]!.n;
+        if (n >= MAX_PHOTOS) throw new AppError(409, 'too_many_photos', `At most ${MAX_PHOTOS} photos per product.`);
+        return (await c.query<{ sku: string; name: string }>('SELECT sku, name FROM products WHERE id=$1', [id])).rows[0]!;
+      });
+      const driveId = await d.drive.upload(tid, body, t.mime, `${`${pname.sku} ${pname.name}`.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 120)}.${t.ext}`);
       try {
         await withTenant(d.pool, tid, async (c) => {
           await needProduct(c, id);
@@ -121,12 +123,12 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
           if (n >= MAX_PHOTOS) throw new AppError(409, 'too_many_photos', `At most ${MAX_PHOTOS} photos per product.`);
           await c.query(`INSERT INTO files (id, tenant_id, storage_key, filename, mime_type, size_bytes, sha256, purpose, scan_status, created_by)
                          VALUES ($1,$2,$3,$4,$5,$6,$7,'product_image','skipped',$8)`,
-            [fileId, tid, key, `${id}.${t.ext}`, t.mime, body.length, createHash('sha256').update(body).digest('hex'), req.user.sub]);
+            [fileId, tid, `gdrive:${driveId}`, `${id}.${t.ext}`, t.mime, body.length, createHash('sha256').update(body).digest('hex'), req.user.sub]);
           await c.query('INSERT INTO product_files (product_id, file_id, tenant_id, sort_order) VALUES ($1,$2,$3,$4)', [id, fileId, tid, n]);
-          await audit(c, tid, req.user.sub, 'product.photo_add', 'product', id, { fileId, width: info.width, height: info.height });
+          await audit(c, tid, req.user.sub, 'product.photo_add', 'product', id, { fileId, driveId, width: info.width, height: info.height });
           await changed(c, tid, id);
         });
-      } catch (e) { await unlink(abs).catch(() => {}); throw e; }
+      } catch (e) { await d.drive.trash(tid, driveId); throw e; }
       return reply.code(201).send({ id: fileId, url: photoUrl(d, tid, fileId, t.mime), width: info.width, height: info.height });
     });
 
@@ -142,7 +144,7 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
         await changed(c, tid, id);
         return r.storage_key;
       });
-      await unlink(path.join(d.storageRoot, key)).catch(() => {});
+      if (key.startsWith('gdrive:')) await d.drive.trash(tid, key.slice(7));   // to the Drive trash: the owner can restore it there
       return reply.code(204).send();
     });
 
@@ -161,17 +163,27 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
     });
   });
 
+  // where photos are kept: the workspace's own Google Drive
+  app.get('/v1/products/photo-storage', { preHandler: requirePerm('product.read') }, async (req) => d.drive.status(req.user.tid));
+  app.post('/v1/products/photo-storage/google', { preHandler: requirePerm('product.write') }, async (req) => {
+    if (!d.drive.available || !d.googleStart) throw new AppError(503, 'google_not_configured', 'Google Drive is not available on this server yet.');
+    return d.googleStart(req.user.tid, req.user.sub);
+  });
+  app.delete('/v1/products/photo-storage', { preHandler: requirePerm('product.write') }, async (req, reply) => {
+    if (!(await d.drive.disconnect(req.user.tid, req.user.sub))) throw new AppError(404, 'not_found', 'Google Drive is not connected.');
+    return reply.code(204).send();
+  });
+
   // the photo itself, at its signed address (no login: Meta and customers' phones fetch it)
-  app.get('/v1/media/:token', async (req, reply) => {
+  app.get('/v1/media/:token', { config: { rateLimit: { max: 2000, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { token } = z.object({ token: z.string().max(80) }).parse(req.params);
     const v = verifyMedia(d.key, token);
     if (!v) throw new AppError(404, 'not_found', 'Not found');
     const f = await withTenant(d.pool, v.tenantId, async (c) => (await c.query<{ storage_key: string; mime_type: string }>(
       `SELECT storage_key, mime_type FROM files WHERE id=$1 AND purpose='product_image'`, [v.fileId])).rows[0]).catch(() => undefined);
     if (!f) throw new AppError(404, 'not_found', 'Not found');
-    const abs = path.join(d.storageRoot, f.storage_key);
-    if (!abs.startsWith(path.resolve(d.storageRoot) + path.sep)) throw new AppError(404, 'not_found', 'Not found');
-    const data = await readFile(abs).catch(() => null);
+    if (!f.storage_key.startsWith('gdrive:')) throw new AppError(404, 'not_found', 'Not found');
+    const data = await d.drive.download(v.tenantId, f.storage_key.slice(7)).catch(() => null);   // passed on, never kept
     if (!data) throw new AppError(404, 'not_found', 'Not found');
     return reply.type(f.mime_type).header('cache-control', 'public, max-age=86400, immutable').header('x-content-type-options', 'nosniff')
       .header('content-security-policy', "default-src 'none'").send(data);

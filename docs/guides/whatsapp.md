@@ -50,7 +50,10 @@ They write to your number:
 
 Customers can browse your products with photos inside WhatsApp, put them in a cart and send it. The cart becomes an order in One straight away, priced with **their** prices, GST, stock and credit (the catalog shows your list price with GST).
 
-1. **Photos:** Products → open a product → **Photos** → add one or more (JPEG or PNG, at least 500 × 500 pixels, up to 10; the first is the main one). Products without a photo are not put in the catalog.
+1. **Photos (kept in your own Google Drive):** Products → open a product → **Photos** → **Connect Google Drive** (once; read the note shown there first) → add photos (JPEG or PNG, at least 500 × 500 pixels, up to 10; the first is the main one). Products without a photo are not put in the catalog.
+   - One creates one folder in your Drive, "One – Product photos – your business", and can open only what it puts there (nothing else in your Drive).
+   - One keeps no copy of your photos. Do not delete or move them in Drive: they would disappear from your products and catalog. Removing a photo in One moves it to your Drive trash.
+   - Disconnect any time (Photos → Disconnect): the photos stay in your Drive; One stops showing them.
 2. **A catalog in Meta (once):** in Meta Commerce Manager create a catalog (products) and connect it to your WhatsApp account (WhatsApp Manager → Catalog). In Business Settings give the system user of your WhatsApp token access to that catalog.
 3. **In One:** WhatsApp catalog → paste the catalog id → **Save** → **Sync now**.
 4. After that, every change to a product (name, price, photos, on / off, deleted) is sent to the catalog by itself. The page shows what is in the catalog and anything Meta refused (for example a photo it could not use).

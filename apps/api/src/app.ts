@@ -40,6 +40,7 @@ import { catalogRoutes as integrationCatalogRoutes } from './modules/integration
 import { paymentWebhookRoutes } from './modules/integrations/gateway.js';
 import { payLinkKey, payLinkPublicRoutes } from './modules/payments-public/pay-links.js';
 import { mediaKey, productPhotoRoutes } from './modules/catalog/photos.js';
+import { DrivePhotos } from './modules/catalog/drive.js';
 import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
@@ -155,7 +156,9 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await crmRoutes(app, router, pool);
   const photos = { key: mediaKey(config.MASTER_KEY), publicUrl: config.PUBLIC_APP_URL };
   await catalogRoutes(app, router, photos);
-  await productPhotoRoutes(app, { pool: router, storageRoot: config.STORAGE_LOCAL_PATH, ...photos });
+  // product photos live in the workspace's own Google Drive (One keeps none); the same Google sign-in as Sheets
+  const drive = new DrivePhotos({ adminPool, vault, google });
+  await productPhotoRoutes(app, { pool: router, drive, googleStart: (tid, uid) => google.start(tid, uid, 'products', 'drive_photos'), ...photos });
   await pricingRoutes(app, router);
   await goneRoutes(app);   // old order / invoice / payment / stock routes: 410, they live in the Inventory app (13f)
   await connectionRoutes(app, pool, vault, gate);
@@ -169,7 +172,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const payKey = payLinkKey(config.MASTER_KEY);
   await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, payLinks: { key: payKey, publicUrl: config.PUBLIC_APP_URL }, photos, ...appTarget });
   await integrationCatalogRoutes(app, { pool, gate, signingKey, ...appTarget });
-  await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, apps: { gate, signingKey, ...appTarget } });
+  await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, apps: { gate, signingKey, ...appTarget } });
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
   await aiConnectionRoutes(app, { pool });
   // WhatsApp: core keeps Meta's one webhook address and the number registry; the rest is the WhatsApp app's (P17)

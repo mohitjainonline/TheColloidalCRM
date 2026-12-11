@@ -14,6 +14,7 @@ import { appBySlug, isOffered } from '../marketplace/registry.js';
 import type { HostedStores } from './hosted.js';
 import type { GoogleSheets } from './google.js';
 import { callAppStore, type AppOpDeps } from '../apps-clients/app-op.js';
+import type { DrivePhotos } from '../catalog/drive.js';
 
 const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
 const SUPPORTED = ['postgres'] as const; // mysql, mssql, mongo, sheets follow (see docs/byodb-design.md)
@@ -28,7 +29,7 @@ const body = z.object({
   tlsMode: z.enum(['verify', 'require']).default('verify')
 }).strict();
 
-export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps }): Promise<void> {
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps; drive?: DrivePhotos }): Promise<void> {
   const guard = requirePerm('integration.manage');
   // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
   const recent = new Map<string, number[]>();
@@ -291,6 +292,24 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
       return reply.redirect(`${origin}/app/apps?${new URLSearchParams({ sheet: status, ...extra })}`, 302);
     };
     if (!d.google?.enabled) return back('error', { reason: 'google_not_configured' });
+    // the product-photo folder (same Google sign-in, same address): back to Products
+    const pre0 = q.state ? await d.google.peek(q.state).catch(() => undefined) : undefined;
+    if (pre0?.purpose === 'drive_photos') {
+      const origin = new URL(d.google.redirectOrigin).origin;
+      const toProducts = (status: string, extra: Record<string, string> = {}) => reply.redirect(`${origin}/app/products?${new URLSearchParams({ drive: status, ...extra })}`, 302);
+      if (!d.drive) return toProducts('error', { reason: 'google_not_configured' });
+      if (q.error || !q.code) return toProducts('error', { reason: q.error === 'access_denied' ? 'access_denied' : 'google_error' });
+      try {
+        const ws = (await d.pool.query<{ name: string }>('SELECT COALESCE(display_name, legal_name) AS name FROM tenants WHERE id=$1', [pre0.tenantId]).catch(() => ({ rows: [] as { name: string }[] }))).rows[0]?.name;
+        const folderName = `One – Product photos${ws ? ` – ${ws}` : ''}`;
+        const r = await d.google.finishDrive(q.state!, q.code, folderName);
+        await d.drive.save(r.tenantId, r.userId, { folderId: r.folderId, folderUrl: r.folderUrl, folderName, refreshToken: r.refreshToken });
+        return toProducts('connected');
+      } catch (e) {
+        req.log.warn({ code: (e as AppError).code }, 'google drive connect failed');
+        return toProducts('error', { reason: e instanceof AppError ? e.code : 'google_error' });
+      }
+    }
     if (q.error || !q.state || !q.code) return back('error', { reason: q.error === 'access_denied' ? 'access_denied' : 'google_error' });
     try {
       const pre = await d.google.peek(q.state);
