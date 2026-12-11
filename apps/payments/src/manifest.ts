@@ -16,7 +16,7 @@ export const manifest = defineManifest({
   permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'core:pay_links', 'core:notify', 'inventory:read', 'inventory:record_payment', 'whatsapp:send'],
   // core forwards Razorpay's webhook (it keeps the public address) to this operation
   // …and the public UPI payment page (core checks the signed link, then asks for this workspace's request)
-  provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }, { name: 'checkout', scope: 'payments:checkout', write: false }, { name: 'submit_utr', scope: 'payments:submit_utr', write: true }],
+  provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }, { name: 'checkout', scope: 'payments:checkout', write: false }, { name: 'submit_utr', scope: 'payments:submit_utr', write: true }, { name: 'chat_utr', scope: 'payments:chat_utr', write: true }],
   events: { emits: [], consumes: [] },
   ui: { bundle: '/ui/app.js', nav: [{ label: 'Payments', path: '/', icon: '💳' }, { label: 'UPI settings', path: '/upi/settings', icon: '⚙️' }] },
   needsConnection: 'razorpay',

@@ -40,5 +40,15 @@ export const schema = defineSchema('wa_', [
     }, index: [['customer_id', 'recorded_at']] }
   } },
   // what is waiting to be sent (stores from before R7 had a partial index for this; both are fine together)
-  { version: 2, addIndex: { messages: [['status', 'created_at']] } }
+  { version: 2, addIndex: { messages: [['status', 'created_at']] } },
+  // the WhatsApp catalog (2026-12-10): its id, and what was last sent for each product (so unchanged products are not resent)
+  { version: 3, tables: {
+    catalog_settings: { key: 'id', columns: {
+      id: 'text', catalog_id: { type: 'text', nullable: true }, wa_account_id: { type: 'text', nullable: true }, updated_at: 'timestamp'
+    } },
+    catalog_items: { key: 'product_id', columns: {
+      product_id: 'text', status: 'text',                 // synced | skipped | removed | error | pending
+      synced_hash: { type: 'text', nullable: true }, error: { type: 'text', nullable: true }, synced_at: 'timestamp'
+    } }
+  } }
 ]);

@@ -21,6 +21,8 @@ export interface InboundMessage {
   profileName?: string;
   type: string;
   text?: string;
+  /** a cart sent from the WhatsApp catalog (type "order"): our product ids as retailer ids, quantities */
+  order?: { catalogId: string; items: { retailerId: string; quantity: number }[]; text?: string };
 }
 export interface StatusUpdate { phoneNumberId: string; id: string; status: 'sent' | 'delivered' | 'read' | 'failed'; errorTitle?: string }
 
@@ -39,7 +41,13 @@ export function parseMetaWebhook(body: unknown): { messages: InboundMessage[]; s
         if (typeof m?.id !== 'string' || typeof m?.from !== 'string') continue;
         out.messages.push({
           id: m.id, from: m.from, phoneNumberId, profileName: names.get(m.from) || undefined, type: String(m.type ?? 'unknown'),
-          text: m.type === 'text' && typeof m.text?.body === 'string' ? m.text.body : undefined
+          text: m.type === 'text' && typeof m.text?.body === 'string' ? m.text.body : undefined,
+          ...(m.type === 'order' && m.order && Array.isArray(m.order.product_items) ? { order: {
+            catalogId: String(m.order.catalog_id ?? ''),
+            items: (m.order.product_items as any[]).filter((x) => typeof x?.product_retailer_id === 'string').slice(0, 100)
+              .map((x) => ({ retailerId: String(x.product_retailer_id).slice(0, 100), quantity: Math.max(0, Math.floor(Number(x.quantity) || 0)) })),
+            ...(typeof m.order.text === 'string' ? { text: m.order.text.slice(0, 1000) } : {})
+          } } : {})
         });
       }
       for (const s of v.statuses ?? []) {

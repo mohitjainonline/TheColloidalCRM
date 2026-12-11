@@ -24,6 +24,8 @@ export interface CoreProduct {
   id: string; sku: string; name: string; description: string | null; category: string | null; brand: string | null; barcode: string | null;
   uom: string; hsn_sac: string | null; tax_rate: string; mrp: string | null; base_price: string; price_includes_tax: boolean;
   min_order_qty: string; qty_multiple: string | null; track_stock: boolean; is_active: boolean;
+  /** public addresses of the product's photos, main first (JPEG or PNG, at least 500 x 500) */
+  photos?: string[];
 }
 export interface ProductInput {
   sku: string; name: string; basePrice: number; description?: string | null; category?: string | null; brand?: string | null; barcode?: string | null;

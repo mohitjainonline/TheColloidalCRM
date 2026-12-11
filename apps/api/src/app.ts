@@ -39,6 +39,7 @@ import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.j
 import { catalogRoutes as integrationCatalogRoutes } from './modules/integrations/catalog.js';
 import { paymentWebhookRoutes } from './modules/integrations/gateway.js';
 import { payLinkKey, payLinkPublicRoutes } from './modules/payments-public/pay-links.js';
+import { mediaKey, productPhotoRoutes } from './modules/catalog/photos.js';
 import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
@@ -152,7 +153,9 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const appTarget = { endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS, fetch: appFetch };
   const inventory = new InventoryClient({ gate, signingKey, ...appTarget });
   await crmRoutes(app, router, pool);
-  await catalogRoutes(app, router);
+  const photos = { key: mediaKey(config.MASTER_KEY), publicUrl: config.PUBLIC_APP_URL };
+  await catalogRoutes(app, router, photos);
+  await productPhotoRoutes(app, { pool: router, storageRoot: config.STORAGE_LOCAL_PATH, ...photos });
   await pricingRoutes(app, router);
   await goneRoutes(app);   // old order / invoice / payment / stock routes: 410, they live in the Inventory app (13f)
   await connectionRoutes(app, pool, vault, gate);
@@ -164,7 +167,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
   const payKey = payLinkKey(config.MASTER_KEY);
-  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, payLinks: { key: payKey, publicUrl: config.PUBLIC_APP_URL }, ...appTarget });
+  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, payLinks: { key: payKey, publicUrl: config.PUBLIC_APP_URL }, photos, ...appTarget });
   await integrationCatalogRoutes(app, { pool, gate, signingKey, ...appTarget });
   await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, apps: { gate, signingKey, ...appTarget } });
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)

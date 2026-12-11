@@ -37,7 +37,9 @@ const COLS = { name: 'name', description: 'description', category: 'category', b
   minOrderQty: 'min_order_qty', qtyMultiple: 'qty_multiple', trackStock: 'track_stock', isActive: 'is_active' };
 
 const BASE = `p.id, p.sku, p.name, p.description, p.category, p.brand, p.barcode, p.uom, p.hsn_sac, p.tax_rate, p.mrp, p.base_price,
-  p.price_includes_tax, p.min_order_qty, p.qty_multiple, p.track_stock, p.is_active`;
+  p.price_includes_tax, p.min_order_qty, p.qty_multiple, p.track_stock, p.is_active,
+  COALESCE((SELECT json_agg(json_build_object('id', f.id, 'mime', f.mime_type) ORDER BY pf.sort_order, f.created_at, f.id)
+              FROM product_files pf JOIN files f ON f.id = pf.file_id WHERE pf.product_id = p.id), '[]'::json) AS photo_files`;
 /** Product rows never include customer-specific prices (those come from a quote) nor stock (the Inventory app's). */
 const FROM = 'FROM products p';
 

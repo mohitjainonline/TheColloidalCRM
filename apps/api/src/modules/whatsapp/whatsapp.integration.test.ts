@@ -45,7 +45,7 @@ before(async () => {
 after(async () => { if (h) await h.close(); });
 
 type Auth = { accessToken: string; tenantId: string };
-const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, tok: string, payload?: unknown, headers: Record<string, string> = {}) =>
+const call = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, tok: string, payload?: unknown, headers: Record<string, string> = {}) =>
   app.inject({ method, url, payload: payload as object, headers: { authorization: `Bearer ${tok}`, ...headers } });
 const digits = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 10)).join('').replace(/^0/, '7');
 
@@ -401,4 +401,40 @@ test('OLD ADDRESSES (P17): core\'s inbox routes answer 410 with the WhatsApp app
   assert.match(r.json().error.message, /\/v1\/apps\/whatsapp\/conversations/);
   assert.equal((await call('POST', `/v1/conversations/${randomUUID()}/messages`, s.t.accessToken, { text: 'x' })).statusCode, 410);
   assert.deepEqual((await s.say('hi')).res.results, ['handled']);                       // /webhooks/whatsapp still works
+});
+
+test('CATALOG ORDER + UTR IN CHAT: a cart from the WhatsApp catalog becomes an order at the customer\'s price; a UTR written in the chat waits on the UPI request', { skip }, async () => {
+  const s = await setup('wacat', { basePrice: 100, taxRate: 5 }, { gstin: null });
+  // the customer's own price (a special price) must be used, not the catalog's list price
+  // a cart sent from the catalog (Meta's "order" message, signed like every webhook)
+  const cartBody = { object: 'whatsapp_business_account', entry: [{ id: 'WABA', changes: [{ field: 'messages', value: {
+    messaging_product: 'whatsapp', metadata: { display_phone_number: '15550001111', phone_number_id: s.phoneNumberId },
+    contacts: [{ profile: { name: 'Test User' }, wa_id: s.from }],
+    messages: [{ from: s.from, id: `wamid.cart.${randomUUID()}`, timestamp: '1', type: 'order',
+      order: { catalog_id: '1234567890', text: 'please deliver', product_items: [{ product_retailer_id: s.prod.id, quantity: 3, item_price: 1, currency: 'INR' }, { product_retailer_id: 'not-ours', quantity: 1, item_price: 1, currency: 'INR' }] } }]
+  } }] }] };
+  const before = sender.sent.length;
+  const r = await hook(cartBody);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual(r.json().results, ['order_created']);
+  const mine = (await orders(s.t)).filter((o) => o.customer_id === s.cust.id && o.source === 'whatsapp');
+  assert.equal(mine.length, 1);
+  const order = (await h.invCall('GET', `/orders/${mine[0]!.id}`, s.t.tenantId)).json();
+  assert.equal(order.total, '315.00', JSON.stringify(order).slice(0, 300));     // 3 x 100 + 5% GST, priced by the server (the cart said 1 each)
+  assert.match(sender.sent.slice(before).map((m) => m.body).join('\n'), /Order ORD-\d+ received[\s\S]*₹315\.00[\s\S]*could not be found/);
+  assert.deepEqual((await hook(cartBody)).json().results, ['duplicate']);        // Meta re-delivers: still one order
+
+  // UPI: the merchant's UPI ID, a request for the invoice; the customer writes the UTR in the chat
+  await admin.query('UPDATE tenants SET gstin=$2 WHERE id=$1', [s.t.tenantId, '27ABCDE1234F1Z5']);
+  const inv = (await h.invCall('POST', `/orders/${mine[0]!.id}/invoice`, s.t.tenantId, {})).json();
+  assert.ok(inv.id, JSON.stringify(inv));
+  await call('POST', '/v1/marketplace/apps/payments/subscribe', s.t.accessToken, { withDependencies: true });
+  assert.equal((await call('PUT', '/v1/apps/payments/upi/settings', s.t.accessToken, { merchantName: 'Cat Shop', upiId: 'catshop@okicici', businessName: 'Cat Shop' })).statusCode, 200);
+  const req = (await call('POST', '/v1/apps/payments/upi/generate', s.t.accessToken, { invoiceId: inv.id })).json().transaction;
+  assert.ok(req?.id);
+  const said = await s.say('UTR 412345678901');
+  assert.match(said.replies.join('\n'), /received your UPI transaction ID for INV-\d+/);
+  const t = (await call('GET', `/v1/apps/payments/upi/transactions/${req.id}`, s.t.accessToken)).json();
+  assert.deepEqual([t.status, t.upi_txn_id], ['utr_submitted', '412345678901']);
+  assert.notEqual((await h.invCall('GET', `/invoices/${inv.id}`, s.t.tenantId)).json().status, 'paid');   // only the merchant's approval pays it
 });

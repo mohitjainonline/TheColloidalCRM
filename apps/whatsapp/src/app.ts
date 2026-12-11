@@ -1,10 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type KeyInput, type Records, type StoreManagerOptions, type StoreResolver, type TenantContext } from '@crm/app-sdk';
+import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type KeyInput, type Records, type StoreManagerOptions, type StoreResolver, type TenantContext, type RecordsEventHandler } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
 import { schema } from './schema.js';
-import { emptyState, runBot, type BotState } from './bot.js';
+import { emptyState, placeOrder, runBot, type BotState } from './bot.js';
+import { MetaCatalogApi, catalogModule, type CatalogApi } from './catalog.js';
 import { MetaGraphSender, PermanentSendError, TransientSendError, type WhatsAppSender } from './meta.js';
 
 export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
@@ -27,10 +28,13 @@ const notFound = (what: string) => new HttpError(404, 'not_found', `${what} not 
 
 /** Timestamps that never go backwards within this process, so a reply always sorts after the message it answers. */
 let lastTs = 0;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tick = () => { lastTs = Math.max(Date.now(), lastTs + 1); return new Date(lastTs); };
 
 const inboundBody = z.object({
-  messages: z.array(z.object({ id: z.string().min(1).max(200), from: z.string().regex(/^\d{6,20}$/), waAccountId: uuid, profileName: z.string().max(200).optional(), type: z.string().max(40), text: z.string().max(5000).optional() })).max(100).default([]),
+  messages: z.array(z.object({ id: z.string().min(1).max(200), from: z.string().regex(/^\d{6,20}$/), waAccountId: uuid, profileName: z.string().max(200).optional(), type: z.string().max(40), text: z.string().max(5000).optional(),
+    // a cart from the WhatsApp catalog: retailer ids are our product ids
+    order: z.object({ catalogId: z.string().max(40), items: z.array(z.object({ retailerId: z.string().max(100), quantity: z.number().int().min(0).max(100000) })).max(100), text: z.string().max(1000).optional() }).optional() })).max(100).default([]),
   statuses: z.array(z.object({ id: z.string().min(1).max(200), status: z.enum(['sent', 'delivered', 'read', 'failed']), errorTitle: z.string().max(300).optional() })).max(500).default([])
 });
 type Inbound = z.infer<typeof inboundBody>['messages'][number];
@@ -41,7 +45,7 @@ type Inbound = z.infer<typeof inboundBody>['messages'][number];
  * keeps the conversations, messages and consents, runs the ordering bot and sends replies with the workspace's own access
  * token (from core's vault). Core's worker calls `flush` regularly so a temporarily failed send is retried.
  */
-export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; sender?: WhatsAppSender; graphVersion?: string; logger?: boolean }) {
+export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; sender?: WhatsAppSender; catalogApi?: CatalogApi; graphVersion?: string; logger?: boolean }) {
   const { core, stores } = o;
   const sender = o.sender ?? new MetaGraphSender(o.graphVersion ?? process.env.META_GRAPH_VERSION ?? 'v21.0');
 
@@ -122,6 +126,15 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
       if (!last) await setConsent('opted_in', 'inbound_message');
       if (last === 'opted_out') return 'ignored_opted_out';   // opted out: stay silent until START
 
+      // a cart sent from the WhatsApp catalog: placed like "confirm" (the customer's own prices, GST, stock, credit)
+      if (m.type === 'order' && m.order) {
+        const lines = m.order.items.filter((x) => UUID_RE.test(x.retailerId) && x.quantity > 0).map((x) => ({ productId: x.retailerId, qty: x.quantity }));
+        const ignored = m.order.items.length - lines.length;
+        if (!lines.length) { await queue(db, convId, 'We could not read the items in your cart. Please try again or send "menu".'); return 'order_unreadable'; }
+        const r = await placeOrder({ core, tenantId, currency: await currency(), customerId: customer.id, messageId: m.id, lines });
+        await queue(db, convId, ignored ? `${r.reply}\n(${ignored} item${ignored > 1 ? 's' : ''} in your cart could not be found and ${ignored > 1 ? 'were' : 'was'} left out.)` : r.reply);
+        return r.orderId ? 'order_created' : 'order_refused';
+      }
       if (m.type !== 'text' || !text) {
         await queue(db, convId, 'I can only read text messages for now. Send "menu" to see what you can do.');
         return 'unsupported_type';
@@ -211,8 +224,19 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
     return { store, conv, open: !!conv.window_expires_at && new Date(conv.window_expires_at).getTime() > Date.now() };
   };
 
+  // the workspace's products in its WhatsApp catalog
+  const catalog = catalogModule({ core, stores, api: o.catalogApi ?? new MetaCatalogApi(o.graphVersion ?? process.env.META_GRAPH_VERSION ?? 'v21.0') });
+  // a product changed in the CRM: mark it, and send it to the catalog after this event is recorded (a missed one is caught by "Sync now")
+  const productChanged: RecordsEventHandler = async ({ rec }, e) => {
+    const productId = String((e.payload as { productId?: string } | null)?.productId ?? '');
+    if (!UUID_RE.test(productId)) return;
+    if (!(await rec.get('catalog_settings', 'default'))?.catalog_id) return;
+    setImmediate(() => { void catalog.onProductEvent(e.tenantId, productId); });
+  };
+
   return createAppServer({
     manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: UI_DIR,
+    recordEvents: { 'product.created': productChanged, 'product.updated': productChanged, 'product.deleted': productChanged },
     api: {
       // this workspace's part of Meta's webhook, already checked by core (signature, number -> workspace, app on)
       inbound: async (req) => {
@@ -252,6 +276,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
       }
     },
     routes: (app) => {
+      catalog.routes(app);
       // the team's inbox
       app.get('/conversations', async (req) => {
         requirePerm(req.ctx, 'comms.read');

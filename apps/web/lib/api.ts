@@ -62,6 +62,19 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return data as T;
 }
 
+/** Sends a file as the raw request body (e.g. a product photo); same login and errors as api(). */
+export async function apiUpload<T = any>(path: string, file: Blob): Promise<T> {
+  const go = () => {
+    const s = getSession();
+    return fetch(`/api${path}`, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream', ...(s ? { authorization: `Bearer ${s.accessToken}` } : {}) }, body: file });
+  };
+  let r = await go();
+  if (r.status === 401 && (await refresh())) r = await go();
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError(r.status, data?.error?.code ?? 'error', data?.error?.message ?? (r.status === 413 ? 'The photo is too large (at most 5 MB).' : `Upload failed (${r.status})`));
+  return data as T;
+}
+
 export const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
 /** crypto.randomUUID only exists on HTTPS/localhost; this works on plain HTTP too (used for Idempotency-Keys). */

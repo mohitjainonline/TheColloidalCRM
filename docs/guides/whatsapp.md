@@ -46,6 +46,17 @@ They write to your number:
 - `status` – their last orders
 - `STOP` – no more messages from you; `START` – back on
 
+## 3b. Your products in the WhatsApp catalog
+
+Customers can browse your products with photos inside WhatsApp, put them in a cart and send it. The cart becomes an order in One straight away, priced with **their** prices, GST, stock and credit (the catalog shows your list price with GST).
+
+1. **Photos:** Products → open a product → **Photos** → add one or more (JPEG or PNG, at least 500 × 500 pixels, up to 10; the first is the main one). Products without a photo are not put in the catalog.
+2. **A catalog in Meta (once):** in Meta Commerce Manager create a catalog (products) and connect it to your WhatsApp account (WhatsApp Manager → Catalog). In Business Settings give the system user of your WhatsApp token access to that catalog.
+3. **In One:** WhatsApp catalog → paste the catalog id → **Save** → **Sync now**.
+4. After that, every change to a product (name, price, photos, on / off, deleted) is sent to the catalog by itself. The page shows what is in the catalog and anything Meta refused (for example a photo it could not use).
+
+Paying: when a customer writes their UPI transaction ID (UTR, 12 digits) in the chat, it is added to their open UPI payment request, and you get a notification to check it (Payments). With several open requests, they are asked for the invoice number ("412345678901 INV-00007"). The invoice is paid only after you approve it.
+
 ## 4. Answer from WhatsApp chats
 
 Open **WhatsApp chats**, pick a conversation and type a reply. WhatsApp allows free replies only within **24 hours** of the customer's last message; after that the box is closed (template messages are not built yet).

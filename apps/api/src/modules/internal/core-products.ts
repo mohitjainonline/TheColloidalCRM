@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { withTenant, type DataPool } from '@crm/db';
 import { AppError } from '@crm/shared';
 import { createProduct, createProductSchema, getProduct, listProducts, patchProductSchema, updateProduct } from '../catalog/service.js';
+import { withPhotos, type PhotoDeps } from '../catalog/photos.js';
 import { quoteLine } from '../pricing/service.js';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { appBySlug } from '../marketplace/registry.js';
@@ -32,7 +33,8 @@ const listQ = z.object({
 });
 const quoteBody = z.object({ customerId: uuid, lines: z.array(z.object({ productId: uuid, qty: z.coerce.number().positive().max(999_999_999) })).min(1).max(200) }).strict();
 
-export async function coreProductRoutes(app: FastifyInstance, d: { data: DataPool; gate: EntitlementGate; caller: (req: FastifyRequest) => Promise<AppCaller> }): Promise<void> {
+export async function coreProductRoutes(app: FastifyInstance, d: { data: DataPool; gate: EntitlementGate; caller: (req: FastifyRequest) => Promise<AppCaller>; photos?: Pick<PhotoDeps, 'key' | 'publicUrl'> }): Promise<void> {
+  const out = <T extends object>(tid: string, r: T) => withPhotos(d.photos, tid, r as T & { photo_files?: { id: string; mime: string }[] });
   const allowed = async (req: FastifyRequest, scope: string, write: boolean): Promise<AppCaller> => {
     const caller = await d.caller(req);
     if (!(appBySlug(caller.slug)?.permissions ?? []).includes(scope)) throw new AppError(403, 'forbidden_scope', `${caller.slug} may not do this (needs ${scope})`);
@@ -44,7 +46,7 @@ export async function coreProductRoutes(app: FastifyInstance, d: { data: DataPoo
 
   app.get('/internal/core/products', async (req) => {
     const c = await allowed(req, PRODUCTS_READ, false);
-    return { data: await withTenant(d.data, c.tenantId, (db) => listProducts(db, listQ.parse(req.query))) };
+    return { data: (await withTenant(d.data, c.tenantId, (db) => listProducts(db, listQ.parse(req.query)))).map((r) => out(c.tenantId, r)) };
   });
 
   // P18: product names as a customer writes them ("blue widget large", a SKU): best matches first, with how sure we are (0..1)
@@ -60,20 +62,20 @@ export async function coreProductRoutes(app: FastifyInstance, d: { data: DataPoo
   app.get('/internal/core/products/:id', async (req) => {
     const c = await allowed(req, PRODUCTS_READ, false);
     const { id } = z.object({ id: uuid }).parse(req.params);
-    return withTenant(d.data, c.tenantId, (db) => getProduct(db, id));
+    return out(c.tenantId, await withTenant(d.data, c.tenantId, (db) => getProduct(db, id)));
   });
 
   app.post('/internal/core/products', async (req, reply) => {
     const c = await allowed(req, PRODUCTS_WRITE, true);
     const b = createProductSchema.parse(req.body);
-    return reply.status(201).send(await withTenant(d.data, c.tenantId, (db) => createProduct(db, c.tenantId, b, { userId: c.userId ?? null, app: c.slug })));
+    return reply.status(201).send(out(c.tenantId, await withTenant(d.data, c.tenantId, (db) => createProduct(db, c.tenantId, b, { userId: c.userId ?? null, app: c.slug }))));
   });
 
   app.patch('/internal/core/products/:id', async (req) => {
     const c = await allowed(req, PRODUCTS_WRITE, true);
     const { id } = z.object({ id: uuid }).parse(req.params);
     const b = patchProductSchema.parse(req.body);
-    return withTenant(d.data, c.tenantId, (db) => updateProduct(db, c.tenantId, id, b, { userId: c.userId ?? null, app: c.slug }));
+    return out(c.tenantId, await withTenant(d.data, c.tenantId, (db) => updateProduct(db, c.tenantId, id, b, { userId: c.userId ?? null, app: c.slug })));
   });
 
   // one call for a whole order: each line priced by the engine for that customer (or rejected with the reason)

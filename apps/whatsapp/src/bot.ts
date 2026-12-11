@@ -31,6 +31,26 @@ const MENU = (name: string) =>
 
 const validQty = (s: string | undefined) => (s && /^\d{1,6}(\.\d{1,3})?$/.test(s) && Number(s) > 0 ? s : null);
 
+/**
+ * Places an order in the Inventory app for this customer (from the chat cart, or a cart sent from the WhatsApp catalog):
+ * the Inventory app prices it with the customer's own prices, GST, stock and credit; one order per WhatsApp message id.
+ */
+export async function placeOrder(a: { core: CoreClient; tenantId: string; currency: string; customerId: string; messageId: string; lines: { productId: string; qty: number }[] }): Promise<{ reply: string; orderId?: string }> {
+  try {
+    const { order } = await a.core.call<{ order: { id: string; order_no: string; status: string; total: string } }>('inventory', '/create_order', { tenantId: a.tenantId, method: 'POST', body: {
+      customerId: a.customerId, lines: a.lines, source: 'whatsapp', externalRef: a.messageId } });
+    const waiting = order.status === 'pending_approval' ? '\nIt is waiting for approval from our team.' : '';
+    return { reply: `Order ${order.order_no} received ✅\nTotal: ${money(a.currency, order.total)}${waiting}\nSend "status" to track it.`, orderId: order.id };
+  } catch (e) {
+    if (e instanceof HttpError) {
+      // stock and validation problems are explained; anything else (e.g. credit) stays generic: no internal numbers leak
+      if (e.code === 'insufficient_stock' || e.status === 400) return { reply: `We couldn't place the order: ${e.message}. Please adjust your cart.` };
+      return { reply: "We couldn't place this order right now. Our team will contact you shortly." };
+    }
+    throw e;
+  }
+}
+
 export async function runBot(i: BotInput): Promise<BotOutput> {
   const { core, tenantId, customer, currency: cur } = i;
   const text = i.text.trim().slice(0, 300);
@@ -95,17 +115,26 @@ export async function runBot(i: BotInput): Promise<BotOutput> {
   // ---- place the order in the Inventory app (server pricing, stock, credit; one order per WhatsApp message id)
   if (cmd === 'confirm' || cmd === 'order') {
     if (!state.cart.length) return reply('Your cart is empty. Try "price <item>" first.');
+    const r = await placeOrder({ core, tenantId, currency: cur, customerId: customer.id, messageId: i.messageId, lines: state.cart.map((x) => ({ productId: x.productId, qty: Number(x.qty) })) });
+    if (r.orderId) state.cart = [];
+    return { replies: [r.reply], state, ...(r.orderId ? { orderId: r.orderId } : {}) };
+  }
+
+  // ---- a UPI transaction id (UTR) after paying: handed to the Online payments app for the merchant to check. It is NOT a
+  // confirmation: the invoice is paid only when the merchant approves it after seeing the money in the bank.
+  const utr = /^(?:utr|ref|upi\s*ref|upi|txn|transaction(?:\s*id)?)?\s*[:#-]?\s*(\d{12})(?:\s+(?:for\s+)?(inv-?\d+))?\s*$/i.exec(text);
+  if (utr) {
     try {
-      const { order } = await core.call<{ order: { id: string; order_no: string; status: string; total: string } }>('inventory', '/create_order', { tenantId, method: 'POST', body: {
-        customerId: customer.id, lines: state.cart.map((x) => ({ productId: x.productId, qty: Number(x.qty) })), source: 'whatsapp', externalRef: i.messageId } });
-      state.cart = [];
-      const waiting = order.status === 'pending_approval' ? '\nIt is waiting for approval from our team.' : '';
-      return { replies: [`Order ${order.order_no} received ✅\nTotal: ${money(cur, order.total)}${waiting}\nSend "status" to track it.`], state, orderId: order.id };
+      const r = await core.call<{ status: string; invoiceNo?: string; amount?: string; open?: string[] }>('payments', '/chat_utr', { tenantId, method: 'POST',
+        body: { customerId: customer.id, utr: utr[1], ...(utr[2] ? { invoiceNo: utr[2].toUpperCase().replace(/^INV-?/, 'INV-') } : {}) } });
+      if (r.status === 'utr_submitted') return reply(`Thank you! We received your UPI transaction ID for ${r.invoiceNo} (${money(cur, r.amount ?? '0')}). We will confirm the payment after checking our bank account.`);
+      if (r.status === 'choose_invoice') return reply(`Thank you! You have more than one payment request open (${(r.open ?? []).join(', ')}). Please send the ID with the invoice number, e.g. "${utr[1]} ${(r.open ?? ['INV-00001'])[0]}".`);
+      if (r.status === 'already_paid') return reply('This payment is already confirmed. Thank you!');
+      return reply('Thank you! We have noted your transaction ID; our team will check it and confirm.');
     } catch (e) {
       if (e instanceof HttpError) {
-        // stock and validation problems are explained; anything else (e.g. credit) stays generic: no internal numbers leak
-        if (e.code === 'insufficient_stock' || e.status === 400) return reply(`We couldn't place the order: ${e.message}. Please adjust your cart.`);
-        return reply("We couldn't place this order right now. Our team will contact you shortly.");
+        if (e.code === 'utr_already_used') return reply('This transaction ID was already used for another payment. Please check it in your UPI app.');
+        return reply('Thank you! We have noted your transaction ID; our team will check it and confirm.');
       }
       throw e;
     }

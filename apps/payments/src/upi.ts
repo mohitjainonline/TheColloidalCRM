@@ -194,6 +194,29 @@ export function upiModule(d: UpiDeps) {
         expiresAt: iso(t.expires_at), upiUri: uri, qrSvg: uri ? qrSvg(uri) : null
       };
     },
+    /**
+     * A UTR the customer wrote in the WhatsApp chat (the WhatsApp app asks; the customer is the one the chat belongs to).
+     * Goes to their one open request, or the one of the invoice they named; with several open requests and no invoice
+     * named, the bot asks which. Like the payment page: the merchant still checks and approves.
+     */
+    chat_utr: async (req: FastifyRequest) => {
+      if (req.ctx.caller === 'user') throw new HttpError(403, 'forbidden', 'Only the WhatsApp app asks for this.');
+      const b = z.object({ customerId: uuid, utr: z.string().trim(), invoiceNo: z.string().trim().max(40).optional() }).strict().parse(req.body);
+      if (!UTR.test(b.utr)) throw new HttpError(400, 'bad_utr', 'The UPI transaction ID (UTR) has 12 digits.');
+      const store = await stores.forTenant(req.ctx.tenantId);
+      const open = await store.records(async ({ rec }) => {
+        const rows = await rec.find('transactions', { customer_id: b.customerId, status: { in: ['pending', 'rejected', 'utr_submitted', 'paid'] } }, { orderBy: [['created_at', 'desc']], limit: 50 });
+        return Promise.all(rows.map((r) => fresh(rec, r)));
+      });
+      if (open.some((r) => r.upi_txn_id === b.utr && r.status === 'paid')) return { status: 'already_paid' };
+      const candidates = open.filter((r) => (r.status === 'pending' || r.status === 'rejected') && (!b.invoiceNo || r.invoice_no === b.invoiceNo));
+      if (!candidates.length) return { status: 'no_request' };
+      const invoices = [...new Set(candidates.map((r) => r.invoice_no as string))];
+      if (invoices.length > 1) return { status: 'choose_invoice', open: invoices.slice(0, 5) };
+      const t = candidates[0]!;   // the newest open request of that invoice
+      const r = await ops.submit_utr({ ...req, body: { transactionId: t.id, utr: b.utr }, ctx: { ...req.ctx, caller: 'core' } } as unknown as FastifyRequest);
+      return { status: (r as { status: string }).status, invoiceNo: t.invoice_no, amount: t.amount };
+    },
     /** The customer says they paid: the UTR waits for the merchant's check. Nothing is booked here. */
     submit_utr: async (req: FastifyRequest) => {
       if (req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform asks for this.');

@@ -26,6 +26,8 @@ export interface InternalDeps extends AppTarget {
   bus: EventBus; signingKey?: KeyObject; devApps: readonly string[];
   /** public UPI payment pages: the key that signs their links, and the address they are served at */
   payLinks?: { key: Buffer; publicUrl: string };
+  /** product photo addresses for apps (the WhatsApp catalog) */
+  photos?: { key: Buffer; publicUrl: string };
   /** business data (customers): each workspace's own database or the platform database; users live in the control pool */
   data: DataPool; control: Pool;
 }
@@ -50,7 +52,7 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
   // P11: customers (master data in core) for apps
   await coreCustomerRoutes(app, { data: d.data, control: d.control, gate: d.gate, caller: callerFor });
   // P12: products and prices (master data in core) for apps
-  await coreProductRoutes(app, { data: d.data, gate: d.gate, caller: callerFor });
+  await coreProductRoutes(app, { data: d.data, gate: d.gate, caller: callerFor, photos: d.photos });
   // P13a: business profile and order settings (for invoices and order rules in the Inventory app)
   await coreWorkspaceRoutes(app, { adminPool: d.adminPool, caller: callerFor });
   // P16: connected accounts (payment gateway keys) for the app allowed to use them
