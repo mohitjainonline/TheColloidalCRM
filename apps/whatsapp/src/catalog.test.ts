@@ -99,7 +99,8 @@ for (const eng of engines) {
     assert.equal(ev.json().status, 'processed');
     for (let i = 0; i < 50 && batches.at(-1)!.requests[0]!.data.title !== 'Basmati Rice Premium'; i++) await new Promise((res) => setTimeout(res, 20));
     assert.deepEqual(batches.at(-1)!.requests.map((x) => [x.method, x.data.id, x.data.title]), [['UPDATE', rice.id, 'Basmati Rice Premium']]);
-    st = (await user('GET', '/catalog')).json();
+    // the result is written right after Meta answers: wait for it (not only for the request)
+    for (let i = 0; i < 50 && (st = (await user('GET', '/catalog')).json()).synced !== 1; i++) await new Promise((res) => setTimeout(res, 20));
     assert.equal(st.synced, 1);
 
     // a cart from the catalog: an order in the Inventory app, once per message; unknown items left out
