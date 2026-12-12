@@ -184,6 +184,7 @@ export function templatesModule(d: TemplateDeps) {
       for (const e of events) {
         const t = await rec.get('templates', e.templateId, { forUpdate: true });
         if (!t) { unknown = true; continue; }
+        if (t.waba_id !== e.wabaId) continue;   // only the account the template belongs to may change it
         if (e.field === 'status' && e.event) {
           const status = e.event === 'REINSTATED' || e.event === 'UNARCHIVED' ? 'APPROVED' : e.event;
           await rec.update('templates', { id: e.templateId }, { status, reason: status === 'REJECTED' ? (e.reason || 'NONE') : ['PAUSED', 'DISABLED', 'FLAGGED', 'LOCKED'].includes(status) ? (e.reason ?? null) : null,
