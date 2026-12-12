@@ -12,3 +12,4 @@ dist
 
 # static website build output
 apps/site/out
+.claude/worktrees/
