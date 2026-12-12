@@ -62,7 +62,23 @@ Paying: when a customer writes their UPI transaction ID (UTR, 12 digits) in the 
 
 ## 4. Answer from WhatsApp chats
 
-Open **WhatsApp chats**, pick a conversation and type a reply. WhatsApp allows free replies only within **24 hours** of the customer's last message; after that the box is closed (template messages are not built yet).
+Open **WhatsApp chats**, pick a conversation and type a reply. WhatsApp allows free replies only within **24 hours** of the customer's last message; after that, send an approved template (**📝 Send a template**, see below).
+
+## 4b. Templates: messages you can send any time
+
+WhatsApp lets a business start a conversation, or write after 24 hours, only with a **template**: a message Meta has approved. One makes them in **your own** WhatsApp account and sends them for you.
+
+1. Open **WhatsApp templates**. The templates already in your WhatsApp account show up by themselves.
+2. **Ready-made templates (English + Hindi):** order confirmed, order dispatched, invoice with a UPI payment link, payment reminder, payment received, back in stock, new product. Tick what you want, choose English and/or Hindi, press **Submit to Meta for approval**. Approval usually takes a few minutes, at most a day; the page shows the status, and the 🔔 tells you when Meta approves or rejects one.
+3. **Your own template:** **+ New template**. Give a name (small letters and `_`), the language and the category:
+   - **Utility**: about something the customer already has with you: an order, a bill, a payment, a delivery. No offers.
+   - **Marketing**: offers, new products, back in stock, wishes.
+   Write the message; put `{{1}}`, `{{2}}` … where the customer's name, order number, amount and so on go, give an example for each (Meta reviews with them) and choose what One fills in when you send. The form tells you straight away what Meta would refuse, and shows a preview.
+4. **Rejected?** The page says why and what to change. Press **Edit**, fix it, and it goes for review again.
+5. **Send:** in a chat press **📝 Send a template**, or press **Send** next to an approved template and pick the customer. One fills in the customer, the order, the invoice amount and (with the Online payments app) a UPI payment link for that invoice. Check the preview and send. It shows in the chat.
+
+Good to know: customers who wrote `STOP` never get templates. **Marketing** templates go only to customers who have written to you on WhatsApp before, as WhatsApp's rules ask; use a Utility template for the others. Templates with a picture at the top are not available yet.
+
 
 ## Good to know
 
@@ -75,4 +91,5 @@ Open **WhatsApp chats**, pick a conversation and type a reply. WhatsApp allows f
 
 - **No chats appear**: check that the number is connected (App Store → WhatsApp Business → Finish setup). If it is and messages still do not arrive, write to us.
 - **A customer gets "not registered"**: their number on the customer does not match the number they write from (country code!).
-- **Replies show "Not sent: more than 24 hours…"**: the customer has to write first; templates are not available yet.
+- **Replies show "Not sent: more than 24 hours…"**: send an approved template instead (**📝 Send a template**).
+- **A template stays "Waiting for Meta's review"** for more than a day: press **Refresh from Meta** on the templates page. If Meta rejected it, the reason is shown.

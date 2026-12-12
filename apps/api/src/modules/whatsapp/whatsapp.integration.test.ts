@@ -29,8 +29,26 @@ class FakeSender {
     this.sent.push({ to: a.to, body: a.body, token: a.accessToken, phoneNumberId: a.phoneNumberId });
     return { messageId: `wamid.out.${randomUUID()}` };
   }
+  templates: { to: string; token: string; template: { name: string; language: string; components: any[] } }[] = [];
+  async sendTemplate(a: { accessToken: string; phoneNumberId: string; to: string; template: { name: string; language: string; components: any[] } }) {
+    this.templates.push({ to: a.to, token: a.accessToken, template: a.template });
+    return { messageId: `wamid.tpl.${randomUUID()}` };
+  }
 }
 const sender = new FakeSender();
+/** Meta's Template API, per WhatsApp Business Account (P40) */
+const metaTemplates: Record<string, { id: string; name: string; language: string; category: string; status: string; components: unknown[] }[]> = {};
+const templateCalls: { op: string; token: string; wabaId?: string; name?: string; components?: any[] }[] = [];
+let tplId = Number(`8${String(Date.now()).slice(-8)}`);
+const templateApi = {
+  list: async (a: { accessToken: string; wabaId: string }) => { templateCalls.push({ op: 'list', token: a.accessToken, wabaId: a.wabaId }); return metaTemplates[a.wabaId] ?? []; },
+  create: async (a: { accessToken: string; wabaId: string; name: string; language: string; category: string; components: any[] }) => {
+    templateCalls.push({ op: 'create', token: a.accessToken, wabaId: a.wabaId, name: a.name, components: a.components });
+    const t = { id: String(tplId++), name: a.name, language: a.language, category: a.category, status: 'PENDING', components: a.components };
+    (metaTemplates[a.wabaId] ??= []).push(t); return { id: t.id, status: 'PENDING', category: a.category };
+  },
+  edit: async () => {}, remove: async () => {}
+};
 let app: FastifyInstance;
 let admin: Pool;
 let config: ReturnType<typeof loadConfig>;
@@ -39,7 +57,7 @@ let h: CoreWithInventory;   // orders and stock live in the Inventory app
 before(async () => {
   if (!enabled) return;
   ({ TransientSendError, PermanentSendError } = await import(fileURLToPath(new URL('../../../../whatsapp/dist/meta.js', import.meta.url))));
-  h = await coreWithInventory({ whatsapp: { sender } });
+  h = await coreWithInventory({ whatsapp: { sender, templateApi } });
   app = h.core; admin = h.admin; config = h.config;
 });
 after(async () => { if (h) await h.close(); });
@@ -107,8 +125,17 @@ test('adapter: signature verification and tolerant parsing', { skip }, () => {
   assert.equal(verifyMetaSignature(raw, undefined, APP_SECRET), false);
   assert.equal(verifyMetaSignature(raw, 'sha256=short', APP_SECRET), false);
   assert.equal(verifyMetaSignature(raw + ' ', sign(raw), APP_SECRET), false);
-  assert.deepEqual(parseMetaWebhook({ object: 'page' }), { messages: [], statuses: [] });
-  assert.deepEqual(parseMetaWebhook(null), { messages: [], statuses: [] });
+  assert.deepEqual(parseMetaWebhook({ object: 'page' }), { messages: [], statuses: [], templates: [] });
+  assert.deepEqual(parseMetaWebhook(null), { messages: [], statuses: [], templates: [] });
+  // template changes (P40): routed by the WhatsApp Business Account (entry.id); Meta's shapes for status, quality, category
+  assert.deepEqual(parseMetaWebhook({ object: 'whatsapp_business_account', entry: [{ id: '102290129340398', changes: [
+    { field: 'message_template_status_update', value: { event: 'REJECTED', message_template_id: 806312974732579, message_template_name: 'order_confirmed', message_template_language: 'en-US', reason: 'INVALID_FORMAT', rejection_info: { reason: 'x', recommendation: 'Remove the variable at the end' } } },
+    { field: 'message_template_quality_update', value: { previous_quality_score: 'GREEN', new_quality_score: 'YELLOW', message_template_id: 806312974732579, message_template_name: 'order_confirmed', message_template_language: 'en_US' } },
+    { field: 'template_category_update', value: { message_template_id: 806312974732579, message_template_name: 'order_confirmed', message_template_language: 'en_US', previous_category: 'UTILITY', new_category: 'MARKETING' } },
+    { field: 'message_template_status_update', value: { event: 'APPROVED', message_template_id: 'not-a-number' } }] }] }).templates, [
+    { wabaId: '102290129340398', field: 'status', templateId: '806312974732579', name: 'order_confirmed', language: 'en_US', event: 'REJECTED', reason: 'INVALID_FORMAT', detail: 'Remove the variable at the end' },
+    { wabaId: '102290129340398', field: 'quality', templateId: '806312974732579', name: 'order_confirmed', language: 'en_US', quality: 'YELLOW' },
+    { wabaId: '102290129340398', field: 'category', templateId: '806312974732579', name: 'order_confirmed', language: 'en_US', category: 'MARKETING' }]);
   const p = parseMetaWebhook(payload('123', '9199', 'hi', 'wamid.1'));
   assert.deepEqual([p.messages[0]!.id, p.messages[0]!.from, p.messages[0]!.text, p.messages[0]!.profileName], ['wamid.1', '9199', 'hi', 'Test User']);
 });
@@ -437,4 +464,63 @@ test('CATALOG ORDER + UTR IN CHAT: a cart from the WhatsApp catalog becomes an o
   const t = (await call('GET', `/v1/apps/payments/upi/transactions/${req.id}`, s.t.accessToken)).json();
   assert.deepEqual([t.status, t.upi_txn_id], ['utr_submitted', '412345678901']);
   assert.notEqual((await h.invCall('GET', `/invoices/${inv.id}`, s.t.tenantId)).json().status, 'paid');   // only the merchant's approval pays it
+});
+
+test('TEMPLATES (P40): the subscriber\'s own account and token; starters in one click; Meta\'s signed webhook reaches the right workspace by WhatsApp account; a template with a real UPI payment link goes outside the 24-hour window', { skip }, async () => {
+  const s = await setup('watpl', { basePrice: 100, taxRate: 5 }, { gstin: null });
+  const other = await setup('watpl2');
+  const waba = s.conn.waba_id as string, waba2 = other.conn.waba_id as string;
+  // the list comes from the subscriber's own WhatsApp account (never another workspace's)
+  let r = await call('GET', '/v1/apps/whatsapp/templates', s.t.accessToken);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual([r.json().connected, r.json().data], [true, []]);
+  assert.equal(templateCalls.at(-1)!.wabaId, waba);
+  // starters, English + Hindi, in one click
+  r = await call('POST', '/v1/apps/whatsapp/templates/starters', s.t.accessToken, { keys: ['invoice_payment_link'], languages: ['en', 'hi'] });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual(r.json().results.map((x: { status: string }) => x.status), ['PENDING', 'PENDING']);
+  const made = templateCalls.filter((c) => c.op === 'create' && c.wabaId === waba);
+  assert.equal(made.length, 2);
+  assert.match(made[0]!.components![0].example.body_text[0][4], /\/pay\/[A-Za-z0-9_-]{64}$/);   // the example is the subscriber's real payment page address
+  const en = metaTemplates[waba]!.find((t) => t.language === 'en')!;
+  // Meta approves: its signed webhook names the WhatsApp account; core forwards it to that workspace only
+  en.status = 'APPROVED';
+  const tplHook = (w: string, id: string, event: string) => hook({ object: 'whatsapp_business_account', entry: [{ id: w, time: 1, changes: [{ field: 'message_template_status_update',
+    value: { event, message_template_id: Number(id), message_template_name: 'invoice_payment_link', message_template_language: 'en', reason: 'NONE' } }] }] });
+  assert.equal((await tplHook(waba2, en.id, 'DISABLED')).statusCode, 200);   // another account: not this workspace's template
+  assert.equal((await tplHook(waba, en.id, 'APPROVED')).statusCode, 200);
+  const list = (await call('GET', '/v1/apps/whatsapp/templates', s.t.accessToken)).json().data as { id: string; status: string; language: string }[];
+  assert.equal(list.find((t) => t.id === en.id)!.status, 'APPROVED');
+  assert.deepEqual((await call('GET', '/v1/apps/whatsapp/templates', other.t.accessToken)).json().data, []);
+  // an invoice and the merchant's UPI ID; the customer has never written (no 24-hour window): the template still goes
+  const order = (await h.invCall('POST', '/orders', s.t.tenantId, { customerId: s.cust.id, lines: [{ productId: s.prod.id, qty: 2 }] })).json();
+  assert.ok(order.id, JSON.stringify(order).slice(0, 300));
+  await admin.query('UPDATE tenants SET gstin=$2 WHERE id=$1', [s.t.tenantId, '27ABCDE1234F1Z5']);
+  const inv = (await h.invCall('POST', `/orders/${order.id}/invoice`, s.t.tenantId, {})).json();
+  assert.ok(inv.id, JSON.stringify(inv).slice(0, 300));
+  await call('POST', '/v1/marketplace/apps/payments/subscribe', s.t.accessToken, { withDependencies: true });
+  assert.equal((await call('PUT', '/v1/apps/payments/upi/settings', s.t.accessToken, { merchantName: 'Tpl Shop', upiId: 'tplshop@okicici', businessName: 'Tpl Shop' })).statusCode, 200);
+  r = await call('POST', `/v1/apps/whatsapp/templates/${en.id}/prepare`, s.t.accessToken, { customerId: s.cust.id, invoiceId: inv.id });
+  assert.equal(r.statusCode, 200, r.body);
+  const link = r.json().slots.find((x: { field: string }) => x.field === 'pay.link').value as string;
+  assert.match(link, /\/pay\/[A-Za-z0-9_-]{64}$/);
+  r = await call('POST', `/v1/apps/whatsapp/templates/${en.id}/send`, s.t.accessToken, { customerId: s.cust.id, invoiceId: inv.id });
+  assert.equal(r.statusCode, 202, r.body);
+  assert.equal(r.json().status, 'sent');
+  const sentTpl = sender.templates.at(-1)!;
+  assert.deepEqual([sentTpl.to, sentTpl.template.name, sentTpl.template.language], [s.from, 'invoice_payment_link', 'en']);
+  assert.equal(sentTpl.template.components[0].parameters[4].text, link);
+  // the payment page works: the UPI request the payments app made for this invoice (one, reused by prepare and send)
+  const page = await app.inject({ method: 'GET', url: `/v1/pay/${link.split('/pay/')[1]}` });
+  assert.equal(page.statusCode, 200, page.body);
+  assert.equal(page.json().invoiceNo, inv.invoice_no);
+  const txns = (await call('GET', '/v1/apps/payments/upi/transactions', s.t.accessToken)).json().data;
+  assert.equal(txns.filter((x: { invoice_id: string; status: string }) => x.invoice_id === inv.id && x.status === 'pending').length, 1);
+  // the chat shows what was sent
+  const conv = (await call('GET', `/v1/apps/whatsapp/conversations/${r.json().conversationId}/messages`, s.t.accessToken)).json().data;
+  assert.deepEqual([conv.at(-1).type, conv.at(-1).status], ['template', 'sent']);
+  // a salesperson may not make templates, and sends only to own customers
+  const sp = await userWithRole(s.t.tenantId, 'salesperson', `tplsp-${run}`);
+  assert.equal((await call('POST', '/v1/apps/whatsapp/templates/starters', sp.token, { keys: ['order_confirmed'] })).statusCode, 403);
+  assert.equal((await call('POST', `/v1/apps/whatsapp/templates/${en.id}/send`, sp.token, { customerId: s.cust.id })).statusCode, 404);
 });

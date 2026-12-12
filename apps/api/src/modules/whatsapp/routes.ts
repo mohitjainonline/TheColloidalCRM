@@ -8,7 +8,7 @@ import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
 import { callAppOp, type AppOpDeps } from '../apps-clients/app-op.js';
 import { deliver } from '../inbound/buffer.js';
-import { parseMetaWebhook, verifyMetaSignature, type InboundMessage, type StatusUpdate } from './meta.js';
+import { parseMetaWebhook, verifyMetaSignature, type InboundMessage, type StatusUpdate, type TemplateEvent } from './meta.js';
 import { MetaError, newPin, type MetaGraph } from './embedded-signup.js';
 
 /**
@@ -35,6 +35,12 @@ async function routeAccount(adminPool: Pool, phoneNumberId: string) {
       WHERE wa.phone_number_id=$1 AND c.status='connected'`, [phoneNumberId])).rows[0];
 }
 
+/** Which workspaces have a connected number in this WhatsApp Business Account (template changes are per account)? */
+async function routeWaba(adminPool: Pool, wabaId: string): Promise<string[]> {
+  return (await adminPool.query<{ tenant_id: string }>(
+    `SELECT DISTINCT wa.tenant_id FROM wa_accounts wa JOIN connections c ON c.id = wa.connection_id WHERE wa.waba_id=$1 AND c.status='connected'`, [wabaId])).rows.map((r) => r.tenant_id);
+}
+
 export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Promise<void> {
   // ====================================================================== Meta webhook (public, signature protected)
   await app.register(async (scope) => {
@@ -56,12 +62,12 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
       if (!verifyMetaSignature(raw, req.headers['x-hub-signature-256'], d.appSecret)) throw new AppError(401, 'invalid_signature', 'Signature verification failed');
       let body: unknown;
       try { body = JSON.parse(raw); } catch { throw new AppError(400, 'bad_payload', 'Invalid JSON'); }
-      const { messages, statuses } = parseMetaWebhook(body);
+      const { messages, statuses, templates } = parseMetaWebhook(body);
 
       // group by workspace, keeping the order of the messages
       const results: string[] = new Array(messages.length).fill('');
-      const per = new Map<string, { messages: (InboundMessage & { waAccountId: string; at: number })[]; statuses: StatusUpdate[] }>();
-      const bucket = (tid: string) => { let b = per.get(tid); if (!b) per.set(tid, b = { messages: [], statuses: [] }); return b; };
+      const per = new Map<string, { messages: (InboundMessage & { waAccountId: string; at: number })[]; statuses: StatusUpdate[]; templates: TemplateEvent[] }>();
+      const bucket = (tid: string) => { let b = per.get(tid); if (!b) per.set(tid, b = { messages: [], statuses: [], templates: [] }); return b; };
       const usable = new Map<string, boolean>();
       const appOn = async (tid: string) => { if (!usable.has(tid)) usable.set(tid, await d.gate.has(tid, 'whatsapp')); return usable.get(tid)!; };
       for (const [at, m] of messages.entries()) {
@@ -74,11 +80,15 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
         const acc = await routeAccount(d.adminPool, s.phoneNumberId);
         if (acc && (await appOn(acc.tenant_id))) bucket(acc.tenant_id).statuses.push(s);
       }
+      for (const t of templates) {
+        for (const tid of await routeWaba(d.adminPool, t.wabaId)) if (await appOn(tid)) bucket(tid).templates.push(t);
+      }
       for (const [tid, b] of per) {
         // one workspace failing (its database down, the app restarting) must not hold up the others or lose its messages:
         // core keeps them (encrypted) and hands them over in order when the app can take them (P28)
         const r = await deliver<{ results: string[] }>(d, tid, 'whatsapp', 'inbound', {
-          messages: b.messages.map(({ at: _at, phoneNumberId: _p, ...m }) => m), statuses: b.statuses.map(({ phoneNumberId: _p, ...s }) => s) });
+          messages: b.messages.map(({ at: _at, phoneNumberId: _p, ...m }) => m), statuses: b.statuses.map(({ phoneNumberId: _p, ...s }) => s),
+          ...(b.templates.length ? { templates: b.templates } : {}) });
         b.messages.forEach((m, n) => { results[m.at] = r.buffered ? 'buffered' : r.out.results[n] ?? 'handled'; });
       }
       return reply.status(200).send({ received: true, results });

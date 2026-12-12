@@ -55,19 +55,19 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     ui: { bundle: '/ui/app.js', nav: [{ label: 'Orders', path: '/orders', icon: '🧾' }, { label: 'Invoices & payments', path: '/invoices', icon: '💰' }, { label: 'Stock', path: '/stock', icon: '📦' }] } },
   // its own container (apps/payments, P16); the Razorpay keys stay in core's vault and are read through the internal API
   { slug: 'payments', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'core:pay_links', 'core:notify', 'inventory:read', 'inventory:record_payment', 'whatsapp:send'],
-    provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }, { name: 'checkout', scope: 'payments:checkout', write: false }, { name: 'submit_utr', scope: 'payments:submit_utr', write: true }, { name: 'chat_utr', scope: 'payments:chat_utr', write: true }],
+    provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }, { name: 'checkout', scope: 'payments:checkout', write: false }, { name: 'submit_utr', scope: 'payments:submit_utr', write: true }, { name: 'chat_utr', scope: 'payments:chat_utr', write: true }, { name: 'pay_link', scope: 'payments:pay_link', write: true }],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'Payments', path: '/', icon: '💳' }, { label: 'UPI settings', path: '/upi/settings', icon: '⚙️' }] },
     name: 'Online payments', icon: '💳', tagline: 'Send payment links. Get paid faster.', setup: 'connect', connectKind: 'payment', dependsOn: ['inventory'], priceMonthlyInr: 199, trialDays: 14,
     description: 'Collect invoice payments by UPI straight into your own UPI ID (free; you confirm each payment by its UTR), or through your own Razorpay account (recorded automatically).',
     adds: ['UPI request on invoices: pay page, QR, WhatsApp message', 'UTR check with approve / reject and history', 'Payments dashboard', 'Razorpay payment links (optional)'] },
   // its own container (apps/whatsapp, P17); core keeps Meta's one webhook address and the number registry
   { slug: 'whatsapp', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
-    permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr'],
+    permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr', 'payments:pay_link'],
     provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }], emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'],
-    ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp templates', path: '/templates', icon: '📝' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },
     name: 'WhatsApp Business', icon: '💬', tagline: 'Take orders and chat on WhatsApp.', setup: 'connect', connectKind: 'whatsapp', dependsOn: ['inventory'], priceMonthlyInr: 499, trialDays: 14,
     description: 'Customers message your business number; known customers can place orders by chat. Uses your own WhatsApp Business number.',
-    adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here'] },
+    adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here', 'Message templates (English + Hindi ready-made): approved by Meta, sent any time'] },
   // its own container (apps/ai, P18); the AI connections (keys) stay in core's vault
   { slug: 'ai', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
     name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,

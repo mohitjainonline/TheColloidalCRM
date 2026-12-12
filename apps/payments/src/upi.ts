@@ -157,6 +157,52 @@ export function upiModule(d: UpiDeps) {
   const messageFor = (s: Row, t: Row, customerName: string, url: string) =>
     `Hello ${customerName},\nYour payment of ₹${t.amount} is pending.\nInvoice: ${t.invoice_no}\nPlease complete your payment here:\n${url}\nThank you,\n${payeeOf(s, t).merchant_name}`;
 
+  /** Makes (or reuses) the UPI request for an invoice: the same open request again for the same amount and UPI ID. */
+  const issue = async (ctx: TenantContext, b: { invoiceId: string; amount?: number; accountId?: string }) => {
+      const tid = ctx.tenantId;
+      const inv = await d.invoice(tid, b.invoiceId);
+      if (!inv || !(await visible(ctx, inv.customerId))) throw new HttpError(404, 'not_found', 'Invoice not found');
+      if (inv.status !== 'issued' && inv.status !== 'partially_paid') throw new HttpError(409, 'invoice_not_payable', `Invoice ${inv.invoiceNo} is ${inv.status}`);
+      if (inv.currency !== 'INR') throw new HttpError(422, 'currency_not_supported', 'UPI takes payments in rupees only.');
+      const due = parseScaled(inv.due, 2);
+      const amount = b.amount === undefined ? due : parseScaled(b.amount.toFixed(2), 2);
+      if (amount > due) throw new HttpError(400, 'bad_request', 'Amount is more than the invoice balance');
+      if (amount < 100n) throw new HttpError(400, 'bad_request', 'The smallest UPI request is ₹1.00');
+      const cust = await core.customers.get(tid, inv.customerId);
+      const store = await stores.forTenant(tid);
+      const t0 = now();
+      const { s, t, created, accounts } = await store.records(async ({ rec }) => {
+        const s = await settingsOf(rec);
+        const accounts = await accountsOf(rec);
+        if (!s || !s.is_active || !accounts.length) throw new HttpError(422, 'upi_not_configured', 'Add your UPI ID first: Online payments → UPI settings.');
+        // the UPI ID asked for, else the default
+        const acc = b.accountId ? accounts.find((a) => a.id === b.accountId) : accounts[0];
+        if (!acc) throw new HttpError(404, 'not_found', 'UPI ID not found');
+        await rec.lock(`upi-inv:${inv.invoiceId}`);
+        // the same open request again (same amount, same UPI ID): reuse it; another amount or UPI ID replaces the waiting one
+        const open = await rec.find('transactions', { invoice_id: inv.invoiceId, status: 'pending' });
+        for (const o of open) {
+          const cur = await fresh(rec, o);
+          if (cur.status !== 'pending') continue;
+          const sameId = (cur.upi_account_id ?? accounts[0]!.id) === acc.id;
+          if (sameId && parseScaled(String(cur.amount), 2) === amount) return { s, t: cur, created: false, accounts };
+          await rec.update('transactions', { id: cur.id as string }, { status: 'expired', updated_at: t0 });
+          await log(rec, { id: cur.id as string, status: 'pending' }, 'replaced', 'expired', ctx.userId ?? 'system', sameId ? 'a new request with another amount was made' : `a new request to ${acc.upi_id} was made`);
+        }
+        let reference = newReference();
+        while (await rec.count('transactions', { reference })) reference = newReference();
+        const row = { id: uuidv7(), tenant_id: tid, invoice_id: inv.invoiceId, invoice_no: inv.invoiceNo, customer_id: inv.customerId, customer_name: cust.business_name,
+          reference, amount: formatScaled(amount, 2), currency: 'INR', method: 'upi_direct', upi_txn_id: null, status: 'pending', payment_id: null,
+          initiated_at: t0, utr_submitted_at: null, verified_at: null, verified_by: null, expires_at: new Date(t0.getTime() + (s.link_days as number) * 86_400_000),
+          upi_account_id: acc.id as string, payee_upi_id: acc.upi_id as string, payee_name: acc.merchant_name as string,
+          created_by: ctx.userId ?? null, created_at: t0, updated_at: t0 };
+        await rec.insert('transactions', row);
+        await log(rec, { id: row.id, status: null }, 'created', 'pending', ctx.userId ?? 'system', `₹${row.amount} for ${inv.invoiceNo} to ${acc.upi_id}`);
+        return { s, t: row as Row, created: true, accounts };
+      });
+      return { s, t, created, accounts, cust, inv };
+  };
+
   // ------------------------------------------------------------------ operations for core (public payment page)
   const ops = {
     /** The payment page: only what the customer needs for THIS request, nothing else of the merchant. */
@@ -216,6 +262,19 @@ export function upiModule(d: UpiDeps) {
       const t = candidates[0]!;   // the newest open request of that invoice
       const r = await ops.submit_utr({ ...req, body: { transactionId: t.id, utr: b.utr }, ctx: { ...req.ctx, caller: 'core' } } as unknown as FastifyRequest);
       return { status: (r as { status: string }).status, invoiceNo: t.invoice_no, amount: t.amount };
+    },
+    /**
+     * The payment page of an invoice for a WhatsApp template (the WhatsApp app asks, for a person who may record payments):
+     * makes or reuses the UPI request for the amount due. `sample` gives only an example address (for Meta's template review).
+     */
+    pay_link: async (req: FastifyRequest) => {
+      if (req.ctx.caller === 'user') throw new HttpError(403, 'forbidden', 'Only the WhatsApp app asks for this.');
+      const b = z.union([z.object({ invoiceId: uuid }).strict(), z.object({ sample: z.literal(true) }).strict()]).parse(req.body);
+      if ('sample' in b) return { url: (await core.payLinks.sign(req.ctx.tenantId, uuidv7())).url, sample: true };
+      // the WhatsApp app already checked the person (payment.record + may see this customer); app calls carry no permissions
+      const { s, t } = await issue({ ...req.ctx, perms: ['*'] }, b);
+      const share = await shareable(req.ctx.tenantId, s, t);
+      return { url: share.url, amount: t.amount, invoiceNo: t.invoice_no, reference: t.reference };
     },
     /** The customer says they paid: the UTR waits for the merchant's check. Nothing is booked here. */
     submit_utr: async (req: FastifyRequest) => {
@@ -342,48 +401,8 @@ export function upiModule(d: UpiDeps) {
     app.post('/upi/generate', async (req, reply) => {
       requirePerm(req.ctx, 'payment.record');
       const b = z.object({ invoiceId: uuid, amount: z.coerce.number().positive().max(999_999_999).optional(), accountId: uuid.optional() }).strict().parse(req.body);
-      const tid = req.ctx.tenantId;
-      const inv = await d.invoice(tid, b.invoiceId);
-      if (!inv || !(await visible(req.ctx, inv.customerId))) throw new HttpError(404, 'not_found', 'Invoice not found');
-      if (inv.status !== 'issued' && inv.status !== 'partially_paid') throw new HttpError(409, 'invoice_not_payable', `Invoice ${inv.invoiceNo} is ${inv.status}`);
-      if (inv.currency !== 'INR') throw new HttpError(422, 'currency_not_supported', 'UPI takes payments in rupees only.');
-      const due = parseScaled(inv.due, 2);
-      const amount = b.amount === undefined ? due : parseScaled(b.amount.toFixed(2), 2);
-      if (amount > due) throw new HttpError(400, 'bad_request', 'Amount is more than the invoice balance');
-      if (amount < 100n) throw new HttpError(400, 'bad_request', 'The smallest UPI request is ₹1.00');
-      const cust = await core.customers.get(tid, inv.customerId);
-      const store = await req.store();
-      const t0 = now();
-      const { s, t, created, accounts } = await store.records(async ({ rec }) => {
-        const s = await settingsOf(rec);
-        const accounts = await accountsOf(rec);
-        if (!s || !s.is_active || !accounts.length) throw new HttpError(422, 'upi_not_configured', 'Add your UPI ID first: Online payments → UPI settings.');
-        // the UPI ID asked for, else the default
-        const acc = b.accountId ? accounts.find((a) => a.id === b.accountId) : accounts[0];
-        if (!acc) throw new HttpError(404, 'not_found', 'UPI ID not found');
-        await rec.lock(`upi-inv:${inv.invoiceId}`);
-        // the same open request again (same amount, same UPI ID): reuse it; another amount or UPI ID replaces the waiting one
-        const open = await rec.find('transactions', { invoice_id: inv.invoiceId, status: 'pending' });
-        for (const o of open) {
-          const cur = await fresh(rec, o);
-          if (cur.status !== 'pending') continue;
-          const sameId = (cur.upi_account_id ?? accounts[0]!.id) === acc.id;
-          if (sameId && parseScaled(String(cur.amount), 2) === amount) return { s, t: cur, created: false, accounts };
-          await rec.update('transactions', { id: cur.id as string }, { status: 'expired', updated_at: t0 });
-          await log(rec, { id: cur.id as string, status: 'pending' }, 'replaced', 'expired', req.ctx.userId ?? 'system', sameId ? 'a new request with another amount was made' : `a new request to ${acc.upi_id} was made`);
-        }
-        let reference = newReference();
-        while (await rec.count('transactions', { reference })) reference = newReference();
-        const row = { id: uuidv7(), tenant_id: tid, invoice_id: inv.invoiceId, invoice_no: inv.invoiceNo, customer_id: inv.customerId, customer_name: cust.business_name,
-          reference, amount: formatScaled(amount, 2), currency: 'INR', method: 'upi_direct', upi_txn_id: null, status: 'pending', payment_id: null,
-          initiated_at: t0, utr_submitted_at: null, verified_at: null, verified_by: null, expires_at: new Date(t0.getTime() + (s.link_days as number) * 86_400_000),
-          upi_account_id: acc.id as string, payee_upi_id: acc.upi_id as string, payee_name: acc.merchant_name as string,
-          created_by: req.ctx.userId ?? null, created_at: t0, updated_at: t0 };
-        await rec.insert('transactions', row);
-        await log(rec, { id: row.id, status: null }, 'created', 'pending', req.ctx.userId ?? 'system', `₹${row.amount} for ${inv.invoiceNo} to ${acc.upi_id}`);
-        return { s, t: row as Row, created: true, accounts };
-      });
-      const share = await shareable(tid, s, t);
+      const { s, t, created, accounts, cust } = await issue(req.ctx, b);
+      const share = await shareable(req.ctx.tenantId, s, t);
       return reply.code(created ? 201 : 200).send({ transaction: pub(t), ...share, accounts: accounts.map(accountOut),
         whatsapp: { text: messageFor(s, t, cust.business_name, share.url), customerNumber: cust.whatsapp_number ?? null } });
     });

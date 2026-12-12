@@ -50,5 +50,24 @@ export const schema = defineSchema('wa_', [
       product_id: 'text', status: 'text',                 // synced | skipped | removed | error | pending
       synced_hash: { type: 'text', nullable: true }, error: { type: 'text', nullable: true }, synced_at: 'timestamp'
     } }
-  } }
+  } },
+  // message templates (P40, 2026-12-12): the subscriber's templates as Meta last reported them, what One fills in for each
+  // variable, and template messages in the chat (what was sent: name, language, the filled-in values)
+  { version: 4, tables: {
+    templates: { key: 'id', columns: {
+      id: 'text',                                          // Meta's template id
+      waba_id: 'text', name: 'text', language: 'text', category: 'text', status: 'text',
+      quality: { type: 'text', nullable: true },           // GREEN | YELLOW | RED | UNKNOWN
+      reason: { type: 'text', nullable: true },            // rejected_reason (REJECTED), or why paused / disabled
+      detail: { type: 'text', nullable: true },            // Meta's recommendation (INVALID_FORMAT) or pause title
+      components: 'json',
+      updated_at: 'timestamp', synced_at: 'timestamp'
+    }, index: [['waba_id', 'name']] },
+    template_fields: { key: 'id', columns: {
+      id: 'text',                                          // waba:name:language
+      fields: 'json',                                      // { "body.1": "customer.name", … }
+      updated_at: 'timestamp'
+    } }
+  },
+  addColumns: { messages: { template: { type: 'json', nullable: true } } } }
 ]);
