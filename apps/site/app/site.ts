@@ -1,6 +1,10 @@
 /**
- * Everything the public website says about the company, in one place (contact details given by the owner, 2026-12-03).
- * Meta (WhatsApp), Razorpay and the DPDP Act all expect real contact details.
+ * Everything the public website says about the company and the product, in one place (contact details given by the owner,
+ * 2026-12-03). Meta (WhatsApp), Razorpay and the DPDP Act all expect real contact details.
+ *
+ * Keep it TRUE: only what is live on one.thecolloidal.com is described as available. Built-but-not-live work goes in
+ * COMING_SOON. When a feature goes live (or a price changes) update APPS / COMING_SOON here; every page, the sitemap and
+ * the structured data (JSON-LD) are made from these lists. See docs/site-seo.md.
  */
 export const SITE = {
   product: 'One',
@@ -12,19 +16,103 @@ export const SITE = {
   grievanceOfficer: 'Mohit Jain',
   grievanceEmail: 'mohit.jainonline@gmail.com',
   jurisdictionCity: 'Delhi',                     // courts for disputes (Terms)
+  url: 'https://www.thecolloidal.com',             // this website (canonical address; thecolloidal.com redirects here)
   appUrl: 'https://one.thecolloidal.com',          // the CRM app (One): where people sign up and log in
   hosting: 'Hetzner Online GmbH (data centre in Helsinki, Finland)',
   updated: '3 December 2026'
 };
 
-export const APPS = [
-  { icon: '👥', name: 'Customers', text: 'Every business you sell to: groups, contacts, addresses, credit limits and notes.' },
-  { icon: '🏷️', name: 'Products', text: 'Your catalogue with GST rates, price lists and special prices for each customer or group.' },
-  { icon: '🧾', name: 'Orders', text: 'Orders priced automatically for each customer, with approvals over the credit limit and a full status history.' },
-  { icon: '💰', name: 'Invoices & ledger', text: 'GST invoices as PDF, payments recorded against invoices, and what every customer owes.' },
-  { icon: '📦', name: 'Inventory', text: 'Stock for every product; orders reserve stock and you are warned before you oversell.' },
-  { icon: '💬', name: 'WhatsApp Business', text: 'Customers message your own WhatsApp number and can place orders by chat. You reply from the CRM.' },
-  { icon: '💳', name: 'Online payments', text: 'Free UPI collection to your own UPI ID (QR, pay page, WhatsApp), or Razorpay payment links recorded automatically.' },
-  { icon: '✨', name: 'AI assistant', text: 'Bring your own AI key. Ask "Sharma ka balance?" or turn a customer message into an order draft.' },
-  { icon: '🔌', name: 'Connect other tools', text: 'Send orders, invoices and payments to Zapier, Make, n8n or your own systems.' }
+/** Shown on every page that has no description of its own, and used for search results and link previews. */
+export const DEFAULT_DESCRIPTION =
+  'CRM, billing and inventory for Indian distributors and wholesalers: customer prices, GST invoices, free UPI collection and WhatsApp orders. Start free.';
+
+export const GST_NOTE = 'Prices are per month, plus 18% GST. The App Store shows the current price before you pay.';
+
+export interface SiteApp {
+  slug: string; icon: string; name: string;
+  /** one line, as in the App Store (registry.ts tagline) */
+  tagline: string;
+  /** a short paragraph for cards */
+  text: string;
+  /** price per month in ₹ excluding GST, and trial days: COPIED from apps/api/src/modules/marketplace/registry.ts */
+  price: number; trialDays: number;
+  /** what the app does today (live) */
+  features: string[];
+  /** live features that still wait for something outside One (e.g. Meta's approval) */
+  rollingOut?: string[];
+  /** apps it needs (added together in the App Store) */
+  needs?: string[];
+  guide?: string;
+  /** search title + description for the app's own page */
+  seoTitle: string; seoDescription: string;
+}
+
+/**
+ * The apps in One's App Store (registry.ts, 2026-12-12). Each is a monthly subscription with a free trial.
+ * The prices are the ones the App Store shows today; the owner may still change them (registry.ts calls them placeholders).
+ */
+export const APPS: SiteApp[] = [
+  { slug: 'customers', icon: '👥', name: 'Customers', tagline: 'Everyone you sell to, in one place.', price: 199, trialDays: 14,
+    text: 'Every business you sell to: groups, contacts, addresses, credit limits, payment terms and notes.',
+    features: ['Customer list with groups (for example Retail, Wholesale)', 'Contacts and addresses for each customer', 'Credit limit and payment terms per customer', 'Notes and consent records', 'Import from a CSV file'],
+    seoTitle: 'Customer management for distributors and wholesalers',
+    seoDescription: 'Keep every business you sell to in one place: groups, contacts, addresses, credit limits and payment terms. Part of One, the CRM for Indian B2B businesses.' },
+  { slug: 'products', icon: '🏷️', name: 'Products', tagline: 'Your catalogue and your prices.', price: 199, trialDays: 14,
+    text: 'Your catalogue with GST rates, price lists and special prices for each customer or group. Product photos stay in your own Google Drive.',
+    features: ['Products with GST rate and price', 'Price lists for customer groups', 'A special price for one customer', 'Every order picks the right price automatically', 'Product photos kept in your own Google Drive (One keeps no copy)'],
+    seoTitle: 'Product catalogue and customer-wise price lists',
+    seoDescription: 'Products with GST rates, price lists per customer group and special prices per customer, so every order is priced right. Photos stay in your own Google Drive.' },
+  { slug: 'inventory', icon: '📦', name: 'Inventory', tagline: 'Orders, stock, GST invoices and payments.', price: 299, trialDays: 14, needs: ['Customers', 'Products'],
+    text: 'Orders priced for each customer, GST invoices as PDF, payments, what every customer owes, and optional stock tracking.',
+    features: ['Orders with each customer\'s own prices and GST worked out for you', 'Approval when an order goes over the customer\'s credit limit', 'GST invoices as PDF (CGST and SGST, or IGST)', 'Record payments against invoices; customer ledger and outstanding', 'Optional stock: orders reserve stock so you never oversell'],
+    seoTitle: 'Billing and inventory software with GST invoices',
+    seoDescription: 'Take orders with the right prices, make GST invoices (PDF), record payments, see outstanding balances and track stock. Billing and inventory for Indian wholesalers.' },
+  { slug: 'online-payments', icon: '💳', name: 'Online payments', tagline: 'Send payment links. Get paid faster.', price: 199, trialDays: 14, needs: ['Inventory'], guide: 'online-payments',
+    text: 'Free UPI collection straight to your own UPI ID (QR, pay page, WhatsApp), or Razorpay payment links recorded automatically.',
+    features: ['Free UPI to your own UPI ID: no fee, money comes straight to you', 'Up to 10 UPI IDs; choose which one each request is paid into', 'Pay page with QR code and a "Pay using UPI" button (GPay, PhonePe, Paytm)', 'Send the link or QR on WhatsApp', 'Customer sends the UTR; you check it and approve, then the invoice is paid', 'Optional: Razorpay payment links, recorded automatically'],
+    seoTitle: 'UPI payment collection for invoices: free, to your own UPI ID',
+    seoDescription: 'Collect invoice payments by UPI straight into your own UPI ID with a QR and pay page, no fee. Check the UTR and mark the invoice paid. Razorpay links optional.' },
+  { slug: 'whatsapp', icon: '💬', name: 'WhatsApp Business', tagline: 'Take orders and chat on WhatsApp.', price: 499, trialDays: 14, needs: ['Inventory'], guide: 'whatsapp',
+    text: 'Customers message your own WhatsApp Business number and place orders by chat; your team replies from One.',
+    features: ['Your own WhatsApp Business number on Meta\'s official WhatsApp Business Platform', 'Known customers see their own prices and order by chat', 'Your team replies from the WhatsApp chats page, with live updates and notifications', 'A payment\'s UTR sent in chat goes straight to the UPI check'],
+    rollingOut: ['One-click "Connect with Facebook" for every business: built, waiting for Meta\'s approval of our app.', 'WhatsApp catalog: your products with photos (from your own Google Drive) in WhatsApp; a cart sent from the catalog becomes an order. Waiting for Meta\'s approval of our app before every business can use it.'],
+    seoTitle: 'WhatsApp order management on your own business number',
+    seoDescription: 'Let customers order on WhatsApp from your own business number, with their own prices, stock and credit limits checked. Official WhatsApp Business Platform, chats in One.' },
+  { slug: 'ai-assistant', icon: '✨', name: 'AI assistant', tagline: 'Ask in plain words. Turn messages into orders.', price: 299, trialDays: 14, guide: 'ai-assistant',
+    text: 'Use your own AI account. Ask "Sharma ka balance?" or turn a customer message into an order draft you approve.',
+    features: ['Use your own OpenAI, Claude (Anthropic), Gemini or Azure OpenAI key; the AI company bills you, we add nothing', 'Ask questions in plain words: balances, order status, overdue invoices', 'Paste a customer message and get an order draft to check and confirm', 'Nothing happens until you confirm; the AI never sees your records for questions'],
+    seoTitle: 'AI assistant for orders and balances, with your own AI key',
+    seoDescription: 'Ask "Sharma ka balance?" in plain words or turn a WhatsApp message into an order draft. Uses your own AI account; nothing happens until you confirm.' },
+  { slug: 'connect-other-tools', icon: '🔌', name: 'Connect other tools', tagline: 'Send events to Zapier, Make, n8n or your own server.', price: 199, trialDays: 14, guide: 'connect-other-tools',
+    text: 'Send orders, invoices, payments, customers and products to Zapier, Make, n8n or your own systems.',
+    features: ['Signed webhooks to any web address', 'Events: orders, invoices, payments, customers, products', 'Works with Zapier, Make and n8n (and from there Google Sheets, Zoho, Tally, Slack and more)', 'Delivery log with retries'],
+    seoTitle: 'Webhooks to Zapier, Make and n8n',
+    seoDescription: 'Send orders, invoices, payments, customers and products from One to Zapier, Make, n8n or your own server as signed webhooks.' }
+];
+
+/** Where the data is kept: not an app, a choice for every app (docs/guides/your-database.md, google-sheets.md). */
+export const DATA_CHOICES = [
+  { icon: '🔒', name: 'Kept for you', text: 'By default each app keeps its data in a private database on our server, separate from every other business.' },
+  { icon: '🗄️', name: 'Your own database', text: 'Or an app keeps its data in your own PostgreSQL or MySQL 8 database. You choose per app.' },
+  { icon: '📊', name: 'Google Sheet', text: 'Small shops can keep an app\'s data in a Google Sheet in their own Google Drive.' },
+  { icon: '🔁', name: 'Move any time', text: 'Move an app\'s data to another database later; every row is checked before the switch.' }
+];
+
+/** Built (or being built) but NOT live yet: never described as available. Remove from here when it goes live. */
+export const COMING_SOON = [
+  { icon: '👨‍👩‍👧', name: 'Team and roles', text: 'Add staff with their own role; staff without email log in with an employee code and PIN.' },
+  { icon: '📝', name: 'WhatsApp message templates', text: 'Create WhatsApp templates in One, send them to Meta for approval, and send them to customers. Starter templates in English and Hindi.' },
+  { icon: '🔗', name: 'Connect AI with one button', text: 'Connect your AI with OpenRouter in one click (Claude, Gemini, OpenAI): nothing to copy or type.' },
+  { icon: '☁️', name: 'Hosted database add-on', text: 'A PostgreSQL database we run for you, with backups and export.' }
+];
+
+export const FAQ: [string, string][] = [
+  ['What is One?', 'One is a CRM for Indian distributors, wholesalers and manufacturers: customers and their prices, orders, GST invoices, payments, stock and WhatsApp ordering, in one place. You start with a free, empty workspace and add only the apps you need.'],
+  ['What does it cost?', 'The workspace is free. Each app is a monthly subscription (₹199 to ₹499 a month plus GST) and starts with a 14-day free trial. No card is needed to start.'],
+  ['Where is my data kept?', 'By default in a private database on our server (Hetzner, Helsinki), separate from every other business. You can instead keep an app\'s data in your own PostgreSQL or MySQL database, or in a Google Sheet in your own Drive. Product photos stay in your own Google Drive. You can export or move your data at any time.'],
+  ['Is it the official WhatsApp API?', 'Yes. One uses Meta\'s WhatsApp Business Platform (Cloud API) with your own WhatsApp Business number. Meta bills you directly for WhatsApp conversations.'],
+  ['Does UPI collection cost anything?', 'No fee from us or a payment gateway: customers pay straight into your own UPI ID. You confirm each payment by its UTR. If you want payments confirmed automatically, connect your own Razorpay account (Razorpay charges its own fee).'],
+  ['Do I need my own AI key?', 'Yes, the AI assistant uses your own AI account (OpenAI, Claude, Gemini or Azure). The AI company bills you directly and we add nothing.'],
+  ['Kya ye Hindi / Hinglish samajhta hai?', 'Haan. AI assistant se aap "Sharma ka balance?" jaise sawaal pooch sakte hain, aur customer ka WhatsApp message ("2 blue widget aur 5 steel bolt") seedha order draft ban jaata hai.'],
+  ['Can I cancel?', 'Yes, any time from the App Store. A paid app keeps working until the end of the month you paid for, and your data is never deleted when you cancel.']
 ];

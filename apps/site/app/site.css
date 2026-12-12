@@ -57,3 +57,18 @@ body { margin: 0; }
 .site .guide table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; }
 .site .guide th, .site .guide td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
 .site .guide blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid var(--line); color: var(--muted); }
+
+/* apps, prices, FAQ, coming soon (P41) */
+.site .card .price { margin-top: 10px; color: var(--ink); font-weight: 600; font-size: .9rem; }
+.site .card .needs { margin-top: 2px; font-size: .85rem; }
+.site .card.soon { background: #fbfcfe; border-style: dashed; }
+.site .tag { display: inline-block; font-size: .72rem; font-weight: 600; color: #8a5a00; background: #fff4d6; border-radius: 999px; padding: 1px 8px; vertical-align: middle; margin-left: 4px; }
+.site .faq > div { margin-bottom: 18px; max-width: 780px; }
+.site .faq h3 { margin: 0 0 4px; font-size: 1.05rem; }
+.site .faq p { margin: 0; color: var(--muted); }
+.site ul.ticks, .site ul.soonlist { padding-left: 0; list-style: none; margin: 0 0 16px; max-width: 780px; }
+.site ul.ticks li, .site ul.soonlist li { padding-left: 28px; position: relative; margin-bottom: 8px; }
+.site ul.ticks li::before { content: '✓'; position: absolute; left: 4px; color: #1a8a4a; font-weight: 700; }
+.site ul.soonlist li::before { content: '⏳'; position: absolute; left: 0; }
+.site .crumbs { font-size: .9rem; color: var(--muted); margin: 0 0 12px; }
+.site .crumbs a { color: var(--muted); }

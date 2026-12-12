@@ -1,6 +1,7 @@
 import { SITE } from '../site';
+import { page } from '../seo';
 
-export const metadata = { title: `Refunds and Cancellation · ${SITE.product}` };
+export const metadata = page('Refunds and Cancellation', 'How to cancel a One app, what happens to your data, and when refunds are given.', '/refunds');
 
 /** Draft for review before launch; Razorpay asks for this page during account activation. */
 export default function Refunds() {

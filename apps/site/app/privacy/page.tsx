@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { SITE } from '../site';
+import { page } from '../seo';
 
-export const metadata = { title: `Privacy Policy · ${SITE.product}` };
+export const metadata = page('Privacy Policy', 'How One by The Colloidal collects, uses and protects personal data, where it is stored, and your rights under India\'s DPDP Act.', '/privacy');
 
 /** Draft for review by a lawyer before launch (DPDP Act 2023). Company details come from site.ts. */
 export default function Privacy() {

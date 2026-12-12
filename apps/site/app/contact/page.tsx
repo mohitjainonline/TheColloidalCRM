@@ -1,6 +1,7 @@
 import { SITE } from '../site';
+import { page } from '../seo';
 
-export const metadata = { title: `Contact · ${SITE.product}` };
+export const metadata = page('Contact', 'Contact The Colloidal, the company behind One: email, phone and address in New Delhi. Help with setup, billing, WhatsApp and payments.', '/contact');
 
 export default function Contact() {
   return (

@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { SITE } from '../site';
+import { page } from '../seo';
 
-export const metadata = { title: `Terms of Service · ${SITE.product}` };
+export const metadata = page('Terms of Service', 'The terms for using One by The Colloidal: accounts, apps and billing, your data, acceptable use and liability.', '/terms');
 
 /** Draft for review by a lawyer before launch. Company details come from site.ts. */
 export default function Terms() {
