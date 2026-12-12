@@ -42,7 +42,8 @@ export default function Apps() {
     const sheet = q.get('sheet');
     if (!sheet) return;
     const why: Record<string, string> = { access_denied: 'You did not allow access in Google.', oauth_state_invalid: 'That link expired. Press "Connect Google Sheet" again.',
-      google_no_refresh_token: 'Google did not give long-term access. Remove One in your Google account permissions, then connect again.', google_scope_missing: 'Please allow One to create its spreadsheet in your Google Drive.' };
+      google_no_refresh_token: 'Google did not give long-term access. Remove One in your Google account permissions, then connect again.', google_scope_missing: 'Please allow One to create its spreadsheet in your Google Drive.',
+      google_sheets_api_disabled: 'Google Sheets is not switched on for One yet (the One team must enable the Google Sheets API). Please try again later.' };
     if (sheet === 'connected') toast('Google Sheet connected. The app now keeps its data in the spreadsheet in your Drive.');
     else toast(why[q.get('reason') ?? ''] ?? 'Google Sheet could not be connected. Try again.', true);
     window.history.replaceState(null, '', '/app/apps');

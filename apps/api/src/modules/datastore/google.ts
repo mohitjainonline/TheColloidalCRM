@@ -81,8 +81,13 @@ export class GoogleSheets {
       }] }),
       signal: AbortSignal.timeout(15_000)
     }).catch(() => { throw new AppError(502, 'google_unavailable', 'Google did not answer. Try again in a minute.'); });
-    const j = await res.json().catch(() => ({})) as { spreadsheetId?: string; spreadsheetUrl?: string };
-    if (!res.ok || !j.spreadsheetId) throw new AppError(502, 'google_sheet_failed', 'Google did not create the spreadsheet. Try again.');
+    const j = await res.json().catch(() => ({})) as { spreadsheetId?: string; spreadsheetUrl?: string; error?: { errors?: { reason?: string }[]; status?: string; details?: { reason?: string }[] } };
+    if (!res.ok || !j.spreadsheetId) {
+      // Google's reason code only (never its text): tells us what to fix
+      const reason = j.error?.details?.find((x) => x.reason)?.reason ?? j.error?.errors?.[0]?.reason ?? j.error?.status ?? String(res.status);
+      if (reason === 'accessNotConfigured' || reason === 'SERVICE_DISABLED') throw new AppError(503, 'google_sheets_api_disabled', 'Google Sheets API is not enabled for this app in Google Cloud. Enable it, then connect again.');
+      throw new AppError(502, 'google_sheet_failed', `Google did not create the spreadsheet (${reason}). Try again.`);
+    }
     return { spreadsheetId: j.spreadsheetId, spreadsheetUrl: j.spreadsheetUrl ?? `https://docs.google.com/spreadsheets/d/${j.spreadsheetId}` };
   }
 

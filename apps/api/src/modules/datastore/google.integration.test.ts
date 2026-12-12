@@ -20,6 +20,7 @@ const REDIRECT = 'https://one.example.com/api/v1/data-stores/google/callback';
 // ---------------------------------------------------------------- fake Google
 const calls: { url: string; body: string }[] = [];
 let tokenMode: 'ok' | 'invalid_grant' | 'no_refresh' = 'ok';
+let sheetsMode: 'ok' | 'disabled' | 'other' = 'ok';
 let n = 0;
 const fakeGoogle = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input); const body = String(init?.body ?? '');
@@ -31,6 +32,8 @@ const fakeGoogle = (async (input: string | URL | Request, init?: RequestInit) =>
     if (f.get('grant_type') === 'authorization_code') return json(200, { access_token: `at-code-${++n}`, expires_in: 3599, scope: GOOGLE_SCOPE, token_type: 'Bearer', ...(tokenMode === 'no_refresh' ? {} : { refresh_token: `rt-${f.get('code')}` }) });
     return json(200, { access_token: `at-refresh-${++n}`, expires_in: 3599, scope: GOOGLE_SCOPE, token_type: 'Bearer' });
   }
+  if (url === 'https://sheets.googleapis.com/v4/spreadsheets' && sheetsMode === 'disabled') return json(403, { error: { code: 403, status: 'PERMISSION_DENIED', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED' }] } });
+  if (url === 'https://sheets.googleapis.com/v4/spreadsheets' && sheetsMode === 'other') return json(500, { error: { code: 500, status: 'INTERNAL' } });
   if (url === 'https://sheets.googleapis.com/v4/spreadsheets') return json(200, { spreadsheetId: `sheet-${n}`, spreadsheetUrl: `https://docs.google.com/spreadsheets/d/sheet-${n}/edit` });
   if (url.startsWith('https://oauth2.googleapis.com/revoke')) return new Response('', { status: 200 });
   return json(404, { error: 'unexpected call ' + url });
@@ -150,6 +153,15 @@ test('GOOGLE SHEET rules: only apps that support Sheets, only admins, one store 
   tokenMode = 'no_refresh';
   try { assert.equal((await connect(u2)).back.headers.location, 'https://one.example.com/app/apps?sheet=error&reason=google_no_refresh_token'); }
   finally { tokenMode = 'ok'; }
+
+  // Sheets API not enabled in the Google Cloud project -> a clear reason, not a generic failure; nothing saved
+  sheetsMode = 'disabled';
+  try { assert.equal((await connect(u2)).back.headers.location, 'https://one.example.com/app/apps?sheet=error&reason=google_sheets_api_disabled'); }
+  finally { sheetsMode = 'ok'; }
+  sheetsMode = 'other';
+  try { assert.equal((await connect(u2)).back.headers.location, 'https://one.example.com/app/apps?sheet=error&reason=google_sheet_failed'); }
+  finally { sheetsMode = 'ok'; }
+  assert.equal((await admin.query(`SELECT 1 FROM data_stores WHERE tenant_id=$1`, [u2.tenantId])).rowCount, 0);
 
   assert.equal((await call('GET', '/v1/data-stores', t.accessToken, undefined, off)).json().googleSheetsAvailable, false);
   assert.equal((await call('POST', '/v1/data-stores/apps/hello/google', t.accessToken, {}, off)).json().error.code, 'google_not_configured');

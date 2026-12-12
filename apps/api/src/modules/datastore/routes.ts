@@ -328,7 +328,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
       });
       return back('connected', { app: r.appSlug });
     } catch (e) {
-      req.log.warn({ code: (e as AppError).code }, 'google sheet connect failed');
+      req.log.warn({ code: (e as AppError).code, detail: (e as AppError).message }, 'google sheet connect failed');
       return back('error', { reason: e instanceof AppError ? e.code : 'google_error' });
     }
   });
