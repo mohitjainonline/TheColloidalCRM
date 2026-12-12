@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, can, errText } from '../../../lib/api';
 import { Field, PageHead, useToast, useWorkspace } from '../../ui';
 import { DatabasePanel } from '../integrations/panels';
+import { RolesPanel, TeamPanel } from './team';
 
 function Business() {
   const toast = useToast(); const { refresh } = useWorkspace();
@@ -37,15 +38,19 @@ function Business() {
 }
 
 const noop = () => {}; // stable reference: the panel reloads whenever this changes
+type Tab = 'business' | 'data' | 'team' | 'roles';
 export default function Settings() {
-  const [tab, setTab] = useState<'business' | 'data'>('business');
-  useEffect(() => { if (window.location.hash === '#data') setTab('data'); }, []);
+  const [tab, setTab] = useState<Tab>('business');
+  useEffect(() => { const h = window.location.hash.slice(1); if (h === 'data' || ((h === 'team' || h === 'roles') && can('team.manage'))) setTab(h as Tab); }, []);
   return (<>
     <PageHead title="Settings" />
     <div className="row" style={{ marginBottom: 16 }}>
       <button className={tab === 'business' ? 'primary small' : 'ghost small'} onClick={() => setTab('business')}>Business details</button>
       {can('integration.manage') && <button className={tab === 'data' ? 'primary small' : 'ghost small'} onClick={() => setTab('data')}>Where my data is kept</button>}
+      {/* Team & roles (N1): only here in Settings, only for people who manage the team; nothing new in the menu */}
+      {can('team.manage') && <button className={tab === 'team' ? 'primary small' : 'ghost small'} onClick={() => setTab('team')}>Team</button>}
+      {can('team.manage') && <button className={tab === 'roles' ? 'primary small' : 'ghost small'} onClick={() => setTab('roles')}>Roles</button>}
     </div>
-    {tab === 'business' ? <Business /> : <DatabasePanel onChange={noop} />}
+    {tab === 'business' ? <Business /> : tab === 'data' ? <DatabasePanel onChange={noop} /> : tab === 'team' ? <TeamPanel /> : <RolesPanel />}
   </>);
 }

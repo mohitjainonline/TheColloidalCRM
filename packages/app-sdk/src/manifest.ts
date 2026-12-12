@@ -17,6 +17,9 @@ export const manifestSchema = z.object({
   tablePrefix: z.string().regex(/^[a-z][a-z0-9]{1,5}_$/, '2-6 lowercase letters/digits then "_", like "ord_"'),
   engines: z.array(z.enum(['postgres', 'mysql', 'sheets'])).min(1),
   permissions: z.array(scope).default([]),
+  /** N1: permissions for PEOPLE that this app checks with requirePerm (e.g. "inventory.opening_stock"); shown in Settings → Roles
+   *  under the app's name. `roles`: system roles that get it by default. Keys start with "<slug>.". */
+  userPermissions: z.array(z.object({ key: z.string().regex(/^[a-z][a-z0-9-]*\.[a-z][a-z_]{1,40}$/), label: z.string().min(2).max(80), roles: z.array(z.string()).default([]) })).default([]),
   /** Internal operations other apps may call (POST /internal/apps/<slug>/<name>); write = refused while read-only. */
   provides: z.array(z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,40}$/), scope, write: z.boolean().default(false) })).default([]),
   events: z.object({ emits: z.array(eventName).default([]), consumes: z.array(eventName).default([]) }).default({}),
@@ -28,6 +31,7 @@ export const manifestSchema = z.object({
   needsConnection: z.enum(['ai', 'whatsapp', 'razorpay']).optional()
 }).superRefine((m, ctx) => {
   if (m.dependsOn.includes(m.slug)) ctx.addIssue({ code: 'custom', path: ['dependsOn'], message: 'an app cannot depend on itself' });
+  for (const p of m.userPermissions) if (!p.key.startsWith(`${m.slug}.`)) ctx.addIssue({ code: 'custom', path: ['userPermissions'], message: `permission "${p.key}" must start with "${m.slug}."` });
   for (const p of m.provides) if (!p.scope.startsWith(`${m.slug}:`)) ctx.addIssue({ code: 'custom', path: ['provides'], message: `scope "${p.scope}" must start with "${m.slug}:"` });
 });
 

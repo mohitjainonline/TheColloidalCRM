@@ -9,7 +9,6 @@ import '../crm.css';
 export default function Login() {
   const [mode, setMode] = useState<'login' | 'signup'>('signup');
   const [f, setF] = useState({ email: '', password: '', fullName: '', businessName: '' });
-  const [tenants, setTenants] = useState<{ id: string; name?: string }[] | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [fbc, setFbc] = useState<FbConfig>({ available: false });
@@ -21,10 +20,11 @@ export default function Login() {
   useEffect(() => { api('/v1/auth/facebook').then(setFbc).catch(() => {}); api('/v1/auth/google').then((c) => setGClient(c.available ? c.clientId : null)).catch(() => {}); }, []);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
 
-  async function withSocial(provider: 'facebook' | 'google', token: string, extra: { tenantId?: string; businessName?: string; fullName?: string } = {}) {
+  // signing in: one box for an email or an employee code (N1). Without '@' it is a code, and the second box is the PIN.
+  const isCode = mode === 'login' && f.email.trim().length > 0 && !f.email.includes('@');
+  async function withSocial(provider: 'facebook' | 'google', token: string, extra: { businessName?: string; fullName?: string } = {}) {
     const r = await api(`/v1/auth/${provider}`, { body: { ...(provider === 'google' ? { credential: token } : { accessToken: token }), ...extra } });
     if (r.needsSignup) { setSocial({ provider, token }); setMode('signup'); setF((x) => ({ ...x, fullName: r.name ?? x.fullName, email: r.email })); return; }
-    if (r.needsTenant) { setSocial({ provider, token }); setTenants(r.tenants); return; }
     setSession(r); window.location.href = '/app';
   }
   async function facebook() {
@@ -37,14 +37,13 @@ export default function Login() {
       .catch((x) => setErr(errText(x)));
   }, [gClient, social]);
 
-  async function submit(e: FormEvent, tenantId?: string) {
+  async function submit(e: FormEvent) {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
-      if (social) { await withSocial(social.provider, social.token, tenantId ? { tenantId } : { businessName: f.businessName, fullName: f.fullName }); return; }
+      if (social) { await withSocial(social.provider, social.token, { businessName: f.businessName, fullName: f.fullName }); return; }
       const r = mode === 'signup'
         ? await api('/v1/auth/signup', { body: { email: f.email, password: f.password, fullName: f.fullName, businessName: f.businessName } })
-        : await api('/v1/auth/login', { body: { email: f.email, password: f.password, ...(tenantId ? { tenantId } : {}) } });
-      if (r.needsTenant) { setTenants(r.tenants); return; }
+        : await api('/v1/auth/login', { body: { identifier: f.email.trim(), ...(isCode ? { pin: f.password } : { password: f.password }) } });
       setSession(r); window.location.href = '/app';
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   }
@@ -66,18 +65,21 @@ export default function Login() {
           {fbToken
             ? <p className="muted">{mode === 'signup' ? <>Signing up with {social?.provider === 'google' ? 'Google' : 'Facebook'} as <b>{f.email}</b>. Add your business name to finish.</> : `Signed in with ${social?.provider === 'google' ? 'Google' : 'Facebook'}.`}</p>
             : <>
-              <Field label="Email"><input type="email" required autoComplete="email" value={f.email} onChange={set('email')} /></Field>
-              <Field label="Password" hint={mode === 'signup' ? 'At least 10 characters.' : undefined}><input type="password" required minLength={mode === 'signup' ? 10 : 1} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={f.password} onChange={set('password')} /></Field>
+              {mode === 'signup'
+                ? <Field label="Email"><input type="email" required autoComplete="email" value={f.email} onChange={set('email')} /></Field>
+                : <Field label="Email or employee code" hint="Team members who sign in with a code (like SHA-07) type the code here."><input required autoComplete="username" autoCapitalize="none" value={f.email} onChange={set('email')} /></Field>}
+              {isCode
+                ? <Field label="PIN" hint="4 to 6 digits. Forgot it? Ask your owner to reset it."><input type="password" required inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="current-password" value={f.password} onChange={set('password')} /></Field>
+                : <Field label="Password" hint={mode === 'signup' ? 'At least 10 characters.' : undefined}><input type="password" required minLength={mode === 'signup' ? 10 : 1} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={f.password} onChange={set('password')} /></Field>}
             </>}
           {err && <div className="err">{err}</div>}
-          {tenants && <div style={{ marginBottom: 12 }}><p className="muted">You belong to more than one business. Choose one:</p><div className="row">{tenants.map((t) => <button key={t.id} type="button" className="ghost" onClick={(e) => submit(e, t.id)}>{t.name ?? t.id}</button>)}</div></div>}
           {!(fbToken && mode === 'login') && <button className="primary" style={{ width: '100%' }} disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in'}</button>}
           {(fbc.available || gClient) && !social && <>
             <p className="muted" style={{ textAlign: 'center', margin: '14px 0' }}>or</p>
             {gClient && <div ref={gBox} style={{ display: 'flex', justifyContent: 'center', marginBottom: 10, minHeight: 44 }} />}
             {fbc.available && <button type="button" className="ghost" style={{ width: '100%' }} disabled={busy} onClick={facebook}>Continue with Facebook</button>}
           </>}
-          {social && <p style={{ textAlign: 'center', marginTop: 12 }}><a href="#" onClick={(e) => { e.preventDefault(); setSocial(null); setTenants(null); setErr(''); }}>Use email and password instead</a></p>}
+          {social && <p style={{ textAlign: 'center', marginTop: 12 }}><a href="#" onClick={(e) => { e.preventDefault(); setSocial(null); setErr(''); }}>Use email and password instead</a></p>}
           <p style={{ textAlign: 'center', marginTop: 18 }}>
             {mode === 'signup' ? <>Already have an account? <a href="#" onClick={(e) => { e.preventDefault(); setMode('login'); setErr(''); }}>Sign in</a></> : <>New here? <a href="#" onClick={(e) => { e.preventDefault(); setMode('signup'); setErr(''); }}>Create an account</a></>}
           </p>

@@ -42,6 +42,8 @@ import { payLinkKey, payLinkPublicRoutes } from './modules/payments-public/pay-l
 import { mediaKey, productPhotoRoutes } from './modules/catalog/photos.js';
 import { DrivePhotos } from './modules/catalog/drive.js';
 import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
+import { TeamService } from './modules/team/service.js';
+import { teamRoutes } from './modules/team/routes.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
 export interface AuthClaims {
@@ -122,11 +124,12 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
     config.JWT_SECRET,
     parseDefaultApps(config.DEFAULT_APPS)
   );
+  const googleLogin = new GoogleLogin({ clientId: config.GOOGLE_CLIENT_ID }, googleFetch);
   await identityRoutes(app, identity, config.AUTH_RATE_LIMIT_MAX,
     new FacebookLogin(config.META_LOGIN_APP_ID
       ? { appId: config.META_LOGIN_APP_ID, appSecret: config.META_LOGIN_APP_SECRET, graphVersion: config.META_GRAPH_VERSION, ownApp: true }   // a separate login app
       : { appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_LOGIN_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION }, metaFetch),
-    new GoogleLogin({ clientId: config.GOOGLE_CLIENT_ID }, googleFetch));
+    googleLogin);
 
   // ---- v1 API (tenant data: always via withTenant / RLS pool)
   const vault = new SecretVault(config.MASTER_KEY);
@@ -141,6 +144,9 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const billingOn = !!(rzp && bcfg.keyId && bcfg.webhookSecret);
   const gate = new EntitlementGate(adminPool, { billingOn });
   gate.register(app);
+  // Team & roles (N1): core, optional; invite / PIN links point at the web app
+  await teamRoutes(app, new TeamService({ admin: adminPool, identity, otp: otpSender ?? new ConsoleOtpSender(), publicUrl: config.PUBLIC_APP_URL, google: googleLogin,
+    installed: async (tid) => [...(await gate.visible(tid))] }), config.AUTH_RATE_LIMIT_MAX);
   const devApps = parseDevApps(config.DEV_APPS);
   const marketplace = new Marketplace({ adminPool, pool, vault, gate, hooks: dataStoreHooks, devApps,
     billing: { on: billingOn, cancelProvider: (id, atCycleEnd) => rzp ? rzp.cancelSubscription(id, atCycleEnd) : Promise.resolve() } });

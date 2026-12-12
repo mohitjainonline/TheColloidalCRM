@@ -125,6 +125,7 @@ export interface AppManifest {
   tablePrefix: string;                // 'ord_' — every table, incl. bookkeeping tables, carries it
   engines: ('postgres' | 'mysql' | 'sheets')[];   // stores this app supports
   permissions: string[];              // internal APIs it may call: 'customers:read', 'inventory:reserve'
+  userPermissions?: { key: string; label: string; roles?: string[] }[];  // N1: permissions for PEOPLE, e.g. 'inventory.opening_stock'
   provides: { name: string; scope: string }[];    // internal APIs it serves, e.g. { name: 'reserve', scope: 'inventory:reserve' }
   events: { emits: string[]; consumes: string[] };
   routes: { public: string; webhooks?: string };  // '/v1/apps/orders', '/hooks/orders'
@@ -133,6 +134,22 @@ export interface AppManifest {
   needsConnection?: 'ai' | 'whatsapp' | 'razorpay';  // must connect an account before it does anything
 }
 ```
+
+**People's permissions (N1, 2026-12-12).** `permissions` above are scopes for app-to-app calls. Permissions for people
+are core's `PERMISSIONS` (packages/shared) plus each app's `userPermissions` (keys start with `<slug>.`). A role holds
+a list of them; the access token carries the person's list (`perms`), the gateway passes it to the app (`ctx.perms`) and
+the app checks with `requirePerm(ctx, key)`. System roles get an app permission when the manifest names the role in
+`roles` (added at sign-in / refresh, `appRolePermissions`); custom roles tick it in Settings → Roles, which lists
+the permissions of the workspace's installed apps under each app's name. Core keeps a copy of each app's list in
+`marketplace/registry.ts` (like `provides`). Example: Inventory's `inventory.opening_stock` (admin, inventory_manager).
+
+**Team & roles (N1).** Core, optional (Settings → Team / Roles, permission `team.manage`). One email or employee code =
+one user = one business for good (`memberships(user_id)` unique, migration 025); removing = membership `deactivated`
+(sign-in refused, sessions revoked, history kept). `users.login_method` 'email' (password / Google / Facebook) or
+'ecode' (`employee_code` like SHA-07 = `tenants.short_code` + `number_sequences` 'staff'; PIN scrypt-hashed, 5 wrong =
+15 min lock + bell notification). Invite / PIN set-up links: `team_invites` (sha256 of the token, 7 days, single use),
+page `/join/<token>`. Login: `POST /v1/auth/login {identifier, password | pin}`. Rules: nobody changes the owner; no one
+gives or makes a role with permissions they do not have; owner / admin / anyone with team.manage signs in by email.
 
 ## 4. Request paths and trust
 
@@ -398,6 +415,7 @@ apps/api/                         core (after P20): login, workspace, billing, m
   src/modules/integrations/       connections vault, integrations catalogue, the public payment-webhook address (-> Online payments)
   src/modules/whatsapp/           Meta's public webhook address + number registry (-> WhatsApp app)
   src/modules/ai/                 AI connections (role, model); the assistant is the AI app's
+  src/modules/team/               Team & roles (N1): members, employee codes + PIN, invite links, custom roles
   src/modules/gateway/            /v1/apps/<slug>/* -> app container (P5)
   src/modules/internal/           app -> core API: keys, stores, customers, products, pricing, workspace, connections, vault, app calls, events
   src/modules/bus/                event bus: fan-out, delivery with retry, bridge from core's outbox (P8)
