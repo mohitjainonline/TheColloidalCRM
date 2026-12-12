@@ -75,14 +75,19 @@ export function catalogModule(d: CatalogDeps) {
   const SETTINGS = 'default';
 
   /** The catalog id, the token and the number to chat on; null when not set up. */
+  /**
+   * The catalog to fill: the one connected with the WhatsApp number (chosen in Facebook's popup, or made by One in the
+   * subscriber's business), unless a catalog id was set by hand (advanced). Plus the token and the number to chat on.
+   */
   const target = async (tenantId: string) => {
     const store = await stores.forTenant(tenantId);
     const s = await store.records(({ rec }) => rec.get('catalog_settings', SETTINGS));
-    if (!s?.catalog_id) return null;
-    const conn = (await core.connections.list(tenantId, 'whatsapp')).find((c) => (s.wa_account_id ? String(c.config.waAccountId) === s.wa_account_id : true));
-    if (!conn?.secrets.accessToken) return null;
+    const conns = await core.connections.list(tenantId, 'whatsapp');
+    const conn = s?.wa_account_id ? conns.find((c) => String(c.config.waAccountId) === s.wa_account_id) : (conns.find((c) => c.config.catalogId) ?? conns[0]);
+    const catalogId = (s?.catalog_id as string | null | undefined) || (conn?.config.catalogId as string | undefined);
+    if (!catalogId || !conn?.secrets.accessToken) return null;
     const digits = String(conn.config.displayPhone ?? '').replace(/\D/g, '');
-    return { store, catalogId: s.catalog_id as string, token: conn.secrets.accessToken, chatNumber: digits };
+    return { store, catalogId, token: conn.secrets.accessToken, chatNumber: digits };
   };
 
   /** Send products to the catalog: all active ones (and remove deleted ones), or only the given ids. */
@@ -147,7 +152,12 @@ export function catalogModule(d: CatalogDeps) {
       const store = await req.store();
       const [s, items] = await store.records(async ({ rec }) => [await rec.get('catalog_settings', SETTINGS), await rec.find('catalog_items', {})] as const);
       const count = (st: string) => items.filter((x) => x.status === st).length;
-      return { catalogId: (s?.catalog_id as string | undefined) ?? null, updatedAt: s?.updated_at ?? null,
+      // what was set up with the WhatsApp number (Facebook's popup / made by One)
+      const conn = (await core.connections.list(req.ctx.tenantId, 'whatsapp')).find((c) => c.config.catalogId) ?? (await core.connections.list(req.ctx.tenantId, 'whatsapp'))[0];
+      const auto = conn ? { connected: true, catalogId: (conn.config.catalogId as string | undefined) ?? null, catalogName: (conn.config.catalogName as string | undefined) ?? null,
+        made: !!conn.config.catalogMade, commerceEnabled: !!conn.config.commerceEnabled, problem: (conn.config.catalogProblem as string | undefined) ?? null } : { connected: false };
+      return { auto, manualCatalogId: (s?.catalog_id as string | undefined) ?? null,
+        catalogId: (s?.catalog_id as string | undefined) ?? (auto as { catalogId?: string | null }).catalogId ?? null, updatedAt: s?.updated_at ?? null,
         synced: count('synced'), skipped: count('skipped'), errors: items.filter((x) => x.status === 'error').map((x) => ({ productId: x.product_id, message: x.error })),
         lastSyncAt: items.reduce<Date | null>((m, x) => (!m || new Date(x.synced_at as Date) > m ? new Date(x.synced_at as Date) : m), null) };
     });
@@ -172,9 +182,7 @@ export function catalogModule(d: CatalogDeps) {
 
   /** A product changed in the CRM: send that one again, if the catalog is set up (quietly skipped otherwise). */
   const onProductEvent = async (tenantId: string, productId: string) => {
-    const store = await stores.forTenant(tenantId);
-    const s = await store.records(({ rec }) => rec.get('catalog_settings', SETTINGS));
-    if (!s?.catalog_id) return;
+    if (!(await target(tenantId))) return;
     await sync(tenantId, [productId]).catch(() => { /* the next full sync or change retries; shown on the Catalog page */ });
   };
 

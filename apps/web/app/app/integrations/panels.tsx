@@ -56,16 +56,22 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
  */
 type EsConfig = FbConfig;
 const fromFacebook = (o: string) => /^https:\/\/([a-z0-9-]+\.)?facebook\.com$/.test(o);
-function connectWithFacebook(c: EsConfig): Promise<{ code: string; wabaId: string; phoneNumberId: string }> {
+function connectWithFacebook(c: EsConfig): Promise<{ code: string; wabaId: string; phoneNumberId: string; businessId?: string; catalogIds?: string[] }> {
   return loadFacebook(c).then((FB) => new Promise((resolve, reject) => {
-    let ids: { wabaId: string; phoneNumberId: string } | null = null; let code: string | null = null; let settled = false;
+    let ids: { wabaId: string; phoneNumberId: string; businessId?: string; catalogIds?: string[] } | null = null; let code: string | null = null; let settled = false;
     const done = (e?: Error) => { if (settled) return; if (e) { settled = true; window.removeEventListener('message', onMsg); reject(e); return; }
       if (ids && code) { settled = true; window.removeEventListener('message', onMsg); resolve({ code, ...ids }); } };
     const onMsg = (ev: MessageEvent) => {
       if (!fromFacebook(ev.origin)) return;
       let d: any; try { d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch { return; }
       if (d?.type !== 'WA_EMBEDDED_SIGNUP') return;
-      if (String(d.event).startsWith('FINISH') && d.data?.phone_number_id && d.data?.waba_id) { ids = { wabaId: String(d.data.waba_id), phoneNumberId: String(d.data.phone_number_id) }; done(); }
+      if (String(d.event).startsWith('FINISH') && d.data?.phone_number_id && d.data?.waba_id) {
+        // the subscriber's business portfolio and the catalog(s) chosen in the popup (when the configuration asks for catalogs)
+        const digits = (v: unknown) => (/^\d{5,25}$/.test(String(v ?? '')) ? String(v) : undefined);
+        const catalogIds = Array.isArray(d.data.catalog_ids) ? d.data.catalog_ids.map(digits).filter(Boolean).slice(0, 10) as string[] : [];
+        ids = { wabaId: String(d.data.waba_id), phoneNumberId: String(d.data.phone_number_id), ...(digits(d.data.business_id) ? { businessId: digits(d.data.business_id) } : {}), ...(catalogIds.length ? { catalogIds } : {}) };
+        done();
+      }
       else if (d.event === 'CANCEL') done(new Error('The Facebook window was closed before the number was connected.'));
       else if (d.event === 'ERROR') done(new Error('Facebook reported a problem while connecting. Please try again.'));
     };

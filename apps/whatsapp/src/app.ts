@@ -230,7 +230,6 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
   const productChanged: RecordsEventHandler = async ({ rec }, e) => {
     const productId = String((e.payload as { productId?: string } | null)?.productId ?? '');
     if (!UUID_RE.test(productId)) return;
-    if (!(await rec.get('catalog_settings', 'default'))?.catalog_id) return;
     setImmediate(() => { void catalog.onProductEvent(e.tenantId, productId); });
   };
 
@@ -251,6 +250,13 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         // fast path: send the replies now; a failure is retried by the regular flush, never reported to Meta
         if (b.messages.length) await flush(tid).catch((e) => req.log.error({ err: e }, 'whatsapp send failed'));
         return { results };
+      },
+      // core, right after the subscriber connected with Facebook (catalog chosen or made): first sync of their products
+      catalog_sync: async (req) => {
+        if (req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform asks for this.');
+        const tid = req.ctx.tenantId;
+        setImmediate(() => { void catalog.sync(tid).catch(() => { /* shown on the catalog page */ }); });
+        return { started: true };
       },
       // another app sends a text to a customer (e.g. Online payments: a UPI payment request). Same rules as the team's reply:
       // only inside the 24-hour window of that customer's latest conversation, never to a customer who wrote STOP

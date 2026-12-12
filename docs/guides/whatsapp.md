@@ -54,8 +54,8 @@ Customers can browse your products with photos inside WhatsApp, put them in a ca
    - One creates one folder in your Drive, "One – Product photos – your business", and can open only what it puts there (nothing else in your Drive).
    - One keeps no copy of your photos. Do not delete or move them in Drive: they would disappear from your products and catalog. Removing a photo in One moves it to your Drive trash.
    - Disconnect any time (Photos → Disconnect): the photos stay in your Drive; One stops showing them.
-2. **A catalog in Meta (once):** in Meta Commerce Manager create a catalog (products) and connect it to your WhatsApp account (WhatsApp Manager → Catalog). In Business Settings give the system user of your WhatsApp token access to that catalog.
-3. **In One:** WhatsApp catalog → paste the catalog id → **Save** → **Sync now**.
+2. **Your catalog is set up for you.** When you connect your WhatsApp number with **Connect with Facebook**, allow the catalog in Facebook's window (choose one you have, or skip). One then uses that catalog, or creates one for you in your own Meta business ("One – your business"), switches on the catalog icon and the cart in your WhatsApp chats, and sends your products to it. Nothing to copy or set up in Meta.
+3. **WhatsApp catalog** page in One shows the catalog, how many products are in it and anything Meta refused. If customers do not see the catalog in WhatsApp, check in WhatsApp Manager → Catalog that it is connected to your number (Meta does not offer this step to apps yet).
 4. After that, every change to a product (name, price, photos, on / off, deleted) is sent to the catalog by itself. The page shows what is in the catalog and anything Meta refused (for example a photo it could not use).
 
 Paying: when a customer writes their UPI transaction ID (UTR, 12 digits) in the chat, it is added to their open UPI payment request, and you get a notification to check it (Payments). With several open requests, they are asked for the invoice number ("412345678901 INV-00007"). The invoice is paid only after you approve it.

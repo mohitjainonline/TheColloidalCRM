@@ -86,13 +86,30 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
   });
 
   /** Stores a connected number: the token (and PIN) in the vault, the number -> workspace registry. A number belongs to one workspace only. */
-  const saveAccount = async (tid: string, uid: string, a: { phoneNumberId: string; wabaId: string; displayPhone?: string | null; secret: Record<string, string>; via: 'manual' | 'embedded_signup'; subscribed: boolean }) => {
+  /** The subscriber's catalog after the popup: chosen one if reachable, else a new one in their business; commerce on for the number. */
+  const setUpCatalog = async (tid: string, token: string, b: { phoneNumberId: string; businessId?: string; catalogIds?: string[] }):
+    Promise<{ catalogId: string | null; name: string | null; made: boolean; commerce: boolean; problem: string | null }> => {
+    const m = d.meta!;
+    let found: { id: string; name: string } | null = null;
+    for (const id of b.catalogIds ?? []) { found = await m.catalog(token, id); if (found) break; }
+    let made = false; let problem: string | null = null;
+    if (!found && b.businessId) {
+      const ws = (await d.adminPool.query<{ name: string }>('SELECT COALESCE(display_name, legal_name) AS name FROM tenants WHERE id=$1', [tid])).rows[0]?.name ?? 'Shop';
+      try { const id = await m.createCatalog(token, b.businessId, `One – ${ws}`); found = { id, name: `One – ${ws}` }; made = true; }
+      catch { problem = 'catalog_not_created'; }
+    } else if (!found) problem = (b.catalogIds ?? []).length ? 'catalog_not_reachable' : 'no_catalog';
+    let commerce = false;
+    if (found) { try { await m.enableCommerce(token, b.phoneNumberId); commerce = true; } catch { /* shown on the catalog page */ } }
+    return { catalogId: found?.id ?? null, name: found?.name ?? null, made, commerce, problem };
+  };
+
+  const saveAccount = async (tid: string, uid: string, a: { phoneNumberId: string; wabaId: string; displayPhone?: string | null; secret: Record<string, string>; via: 'manual' | 'embedded_signup'; subscribed: boolean; extra?: Record<string, unknown> }) => {
     const connId = randomUUID();
     return withTenant(d.pool, tid, async (c) => {
       const { data, keyVersion } = d.vault.encrypt(JSON.stringify(a.secret), `${tid}:${connId}`);
       await c.query(`INSERT INTO connections (id, tenant_id, kind, provider, status, secret_enc, key_version, config, external_account_id, created_by)
                      VALUES ($1,$2,'whatsapp','meta_whatsapp','connected',$3,$4,$5,$6,$7)`,
-        [connId, tid, data, keyVersion, JSON.stringify({ wabaId: a.wabaId, via: a.via }), a.wabaId, uid]);
+        [connId, tid, data, keyVersion, JSON.stringify({ wabaId: a.wabaId, via: a.via, ...(a.extra ?? {}) }), a.wabaId, uid]);
       // phone_number_id is globally unique: a number can belong to one tenant only (a duplicate => 409, nothing else leaks)
       const r = (await c.query(`INSERT INTO wa_accounts (tenant_id, connection_id, waba_id, phone_number_id, display_phone, webhook_subscribed) VALUES ($1,$2,$3,$4,$5,$6)
                                 RETURNING id, waba_id, phone_number_id, display_phone, webhook_subscribed`,
@@ -113,7 +130,9 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
   // The ids come from the browser, so they are checked with the business's own token before anything is saved.
   app.post('/v1/whatsapp/embedded-signup', { preHandler: requirePerm('integration.manage') }, async (req, reply) => {
     if (!d.meta?.available) throw new AppError(404, 'not_available', 'Connecting with Facebook is not set up on this server yet. Use the manual form.');
-    const b = z.object({ code: z.string().min(10).max(2000), wabaId: z.string().regex(/^\d{5,20}$/), phoneNumberId: z.string().regex(/^\d{5,20}$/) }).strict().parse(req.body);
+    const b = z.object({ code: z.string().min(10).max(2000), wabaId: z.string().regex(/^\d{5,20}$/), phoneNumberId: z.string().regex(/^\d{5,20}$/),
+      // also from the popup (when the configuration asks for catalogs): the subscriber's business portfolio and the catalog(s) they chose
+      businessId: z.string().regex(/^\d{5,25}$/).optional(), catalogIds: z.array(z.string().regex(/^\d{5,25}$/)).max(10).optional() }).strict().parse(req.body);
     if (await numberTaken(b.phoneNumberId)) throw new AppError(409, 'number_taken', 'This WhatsApp number is already connected to a workspace.');
     const token = await d.meta.exchangeCode(b.code);
     const num = (await d.meta.phoneNumbers(token, b.wabaId).catch(() => [])).find((p) => p.id === b.phoneNumberId);
@@ -125,9 +144,15 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
     let registered = true;
     try { await d.meta.register(token, b.phoneNumberId, pin); }
     catch (e) { if (!(e instanceof MetaError)) throw e; registered = false; }   // e.g. already registered with its own PIN: messages still work
+    // the catalog, done for the subscriber: the one chosen in the popup, else a new one in their business; then the catalog
+    // icon and cart are switched on for this number. Best effort: the number works without it, and the catalog page shows what is missing.
+    const catalog = await setUpCatalog(req.user.tid, token, b);
     const row = await saveAccount(req.user.tid, req.user.sub, { phoneNumberId: b.phoneNumberId, wabaId: b.wabaId, displayPhone: num.display_phone_number ?? null,
-      secret: registered ? { accessToken: token, pin } : { accessToken: token }, via: 'embedded_signup', subscribed: true });
-    return reply.status(201).send({ ...row, verifiedName: num.verified_name ?? null, registered,
+      secret: registered ? { accessToken: token, pin } : { accessToken: token }, via: 'embedded_signup', subscribed: true,
+      extra: { ...(b.businessId ? { businessId: b.businessId } : {}), ...(catalog.catalogId ? { catalogId: catalog.catalogId, catalogName: catalog.name, catalogMade: catalog.made, commerceEnabled: catalog.commerce } : {}), ...(catalog.problem ? { catalogProblem: catalog.problem } : {}) } });
+    // first sync of the products into it (the WhatsApp app does it; a failure is shown on its catalog page)
+    if (catalog.catalogId) void callAppOp(d, 'whatsapp', 'catalog_sync', req.user.tid, {}).catch(() => {});
+    return reply.status(201).send({ ...row, verifiedName: num.verified_name ?? null, registered, catalog,
       ...(registered ? {} : { note: 'Connected. Meta did not turn the number on for the Cloud API from here; if messages do not arrive, open WhatsApp Manager and finish the number\'s setup there.' }) });
   });
 

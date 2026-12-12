@@ -51,6 +51,22 @@ export class MetaGraph {
   async subscribe(token: string, wabaId: string): Promise<void> { await this.call('POST', `${wabaId}/subscribed_apps`, { token }); }
   async unsubscribe(token: string, wabaId: string): Promise<void> { await this.call('DELETE', `${wabaId}/subscribed_apps`, { token }); }
 
+  // ---- the subscriber's product catalog (done for them, 2026-12-12): Meta's Catalog API and WhatsApp commerce settings
+  /** A catalog this token may use (chosen in the popup): its id and name, or null when not reachable. */
+  async catalog(token: string, catalogId: string): Promise<{ id: string; name: string } | null> {
+    return this.call<{ id: string; name?: string }>('GET', catalogId, { token, query: { fields: 'id,name' } }).then((r) => ({ id: r.id, name: r.name ?? '' }), () => null);
+  }
+  /** A new catalog in the subscriber's own business portfolio (POST /{business_id}/owned_product_catalogs). */
+  async createCatalog(token: string, businessId: string, name: string): Promise<string> {
+    const r = await this.call<{ id?: string }>('POST', `${businessId}/owned_product_catalogs`, { token, body: { name: name.slice(0, 100), vertical: 'commerce' } });
+    if (!r.id) throw new MetaError(500, 0);
+    return r.id;
+  }
+  /** The catalog icon and the cart in WhatsApp chats with this number (per phone number). */
+  async enableCommerce(token: string, phoneNumberId: string): Promise<void> {
+    await this.call('POST', `${phoneNumberId}/whatsapp_commerce_settings`, { token, query: { is_catalog_visible: 'true', is_cart_enabled: 'true' } });
+  }
+
   /** Turns the number on for the Cloud API, with a two-step verification PIN we keep (needed to register it again later). */
   async register(token: string, phoneNumberId: string, pin: string): Promise<void> {
     await this.call('POST', `${phoneNumberId}/register`, { token, body: { messaging_product: 'whatsapp', pin } });

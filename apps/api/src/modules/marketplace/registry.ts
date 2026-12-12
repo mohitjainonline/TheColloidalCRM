@@ -59,7 +59,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // its own container (apps/whatsapp, P17); core keeps Meta's one webhook address and the number registry
   { slug: 'whatsapp', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
     permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr'],
-    provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }], emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'],
+    provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }], emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },
     name: 'WhatsApp Business', icon: '💬', tagline: 'Take orders and chat on WhatsApp.', setup: 'connect', connectKind: 'whatsapp', dependsOn: ['inventory'], priceMonthlyInr: 499, trialDays: 14,
     description: 'Customers message your business number; known customers can place orders by chat. Uses your own WhatsApp Business number.',

@@ -21,6 +21,9 @@ class FakeMeta {
   numbers = new Map<string, Map<string, string[]>>();        // token -> wabaId -> phone number ids
   calls: { method: string; path: string; token: string | null; body: unknown }[] = [];
   registerFails = false;
+  catalogs = new Map<string, Set<string>>();                 // token -> catalog ids it may open
+  businesses = new Map<string, string>();                    // token -> business id it may create catalogs in
+  made: { business: string; name: string; id: string }[] = [];
   grant(wabaId: string, phoneNumberId: string) {
     const code = `code-${randomUUID()}`; const token = `EAAG-biz-${randomUUID()}`;
     this.codes.set(code, token); this.numbers.set(token, new Map([[wabaId, [phoneNumberId]]]));
@@ -54,6 +57,17 @@ class FakeMeta {
       if (this.registerFails) return json(400, { error: { code: 133005, message: 'Two step verification PIN Mismatch' } });
       return [...wabas.values()].flat().includes(m[1]!) ? json(200, { success: true }) : json(403, { error: { code: 200 } });
     }
+    // the subscriber's catalog: open one, create one in their business, switch on catalog + cart for a number
+    if ((m = path.match(/^(\d+)\/owned_product_catalogs$/)) && method === 'POST') {
+      if (this.businesses.get(token!) !== m[1]) return json(403, { error: { code: 200, message: 'no permission' } });
+      const id = digits(15); const name = JSON.parse(String(init!.body)).name as string;
+      this.made.push({ business: m[1]!, name, id }); this.catalogs.get(token!)?.add(id) ?? this.catalogs.set(token!, new Set([id]));
+      return json(200, { id });
+    }
+    if ((m = path.match(/^(\d+)\/whatsapp_commerce_settings$/)) && method === 'POST')
+      return [...wabas.values()].flat().includes(m[1]!) && u.searchParams.get('is_catalog_visible') === 'true' && u.searchParams.get('is_cart_enabled') === 'true' ? json(200, { success: true }) : json(403, { error: { code: 200 } });
+    if ((m = path.match(/^(\d+)$/)) && method === 'GET' && u.searchParams.get('fields') === 'id,name')
+      return this.catalogs.get(token!)?.has(m[1]!) ? json(200, { id: m[1], name: 'Shop Catalog' }) : json(403, { error: { code: 200 } });
     return json(404, { error: { code: 803 } });
   }) as typeof fetch;
   of(path: RegExp) { return this.calls.filter((c) => path.test(c.path)); }
@@ -69,7 +83,7 @@ const sender = new FakeSender();
 let h: CoreWithInventory; let app: FastifyInstance;
 before(async () => {
   if (!enabled) return;
-  h = await coreWithInventory({ metaFetch: meta.fetch, whatsapp: { sender }, config: { META_APP_ID: APP_ID, META_ES_CONFIG_ID: CONFIG_ID } });
+  h = await coreWithInventory({ metaFetch: meta.fetch, whatsapp: { sender, catalogApi: { itemsBatch: async () => ({ handle: 'h', problems: [] }) } }, config: { META_APP_ID: APP_ID, META_ES_CONFIG_ID: CONFIG_ID } });
   app = h.core;
 });
 after(async () => { if (h) await h.close(); });
@@ -203,4 +217,38 @@ test('ES: the WhatsApp app is handed the token but never the PIN', { skip }, asy
   const conns = await h.waConnections(t.tenantId);
   const mine = conns.find((c) => (c.config as { phoneNumberId?: string }).phoneNumberId === phone)!;
   assert.deepEqual(mine.secrets, { accessToken: g.token });
+});
+
+test('CATALOG done for the subscriber: the catalog chosen in the popup, else a new one in their business; catalog + cart switched on; a catalog we cannot open is reported, the number still connects', { skip }, async () => {
+  // 1. chosen in the popup
+  const t1 = await newTenant('escat1');
+  const w1 = digits(15), p1 = digits(15), cat = digits(15);
+  const g1 = meta.grant(w1, p1); meta.catalogs.set(g1.token, new Set([cat]));
+  const r1 = await call('POST', '/v1/whatsapp/embedded-signup', t1.accessToken, { code: g1.code, wabaId: w1, phoneNumberId: p1, businessId: '1489436300000001', catalogIds: [cat] });
+  assert.equal(r1.statusCode, 201, r1.body);
+  assert.deepEqual(r1.json().catalog, { catalogId: cat, name: 'Shop Catalog', made: false, commerce: true, problem: null });
+  assert.equal(meta.of(new RegExp(`^${p1}/whatsapp_commerce_settings$`)).length, 1);
+  const page1 = (await call('GET', '/v1/apps/whatsapp/catalog', t1.accessToken)).json();
+  assert.deepEqual([page1.auto.catalogId, page1.auto.made, page1.auto.commerceEnabled, page1.catalogId], [cat, false, true, cat]);
+
+  // 2. none chosen: One makes one in the subscriber's own business, named after the workspace
+  const t2 = await newTenant('escat2');
+  const w2 = digits(15), p2 = digits(15), biz = digits(16);
+  const g2 = meta.grant(w2, p2); meta.businesses.set(g2.token, biz);
+  const r2 = await call('POST', '/v1/whatsapp/embedded-signup', t2.accessToken, { code: g2.code, wabaId: w2, phoneNumberId: p2, businessId: biz });
+  assert.equal(r2.statusCode, 201, r2.body);
+  const made = meta.made.at(-1)!;
+  assert.deepEqual([made.business, made.name], [biz, `One – escat2 Co ${run}`]);
+  assert.deepEqual([r2.json().catalog.catalogId, r2.json().catalog.made, r2.json().catalog.commerce], [made.id, true, true]);
+
+  // 3. a catalog id we cannot open and no business to create in: reported; the number is connected anyway
+  const t3 = await newTenant('escat3');
+  const w3 = digits(15), p3 = digits(15);
+  const g3 = meta.grant(w3, p3);
+  const r3 = await call('POST', '/v1/whatsapp/embedded-signup', t3.accessToken, { code: g3.code, wabaId: w3, phoneNumberId: p3, catalogIds: [digits(15)] });
+  assert.equal(r3.statusCode, 201, r3.body);
+  assert.deepEqual([r3.json().catalog.catalogId, r3.json().catalog.problem], [null, 'catalog_not_reachable']);
+  assert.equal((await call('GET', '/v1/apps/whatsapp/catalog', t3.accessToken)).json().auto.problem, 'catalog_not_reachable');
+  // a bad id from the browser is refused up front
+  assert.equal((await call('POST', '/v1/whatsapp/embedded-signup', t3.accessToken, { code: 'code-xyz-1234567', wabaId: w3, phoneNumberId: p3, catalogIds: ['abc'] })).statusCode, 400);
 });

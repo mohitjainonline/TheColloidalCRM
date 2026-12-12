@@ -39,7 +39,7 @@ export interface CoreWithInventory {
 /** What the Online payments app may be given in tests: a fake Razorpay API and extra gateway adapters. */
 export interface PaymentsTestOptions { razorpay?: unknown; adapters?: Record<string, unknown> }
 /** What the WhatsApp app may be given in tests: a fake sender instead of Meta's Graph API. */
-export interface WhatsAppTestOptions { sender?: unknown }
+export interface WhatsAppTestOptions { sender?: unknown; catalogApi?: unknown }
 /** What the AI app may be given in tests: a fake HTTP client for the AI providers, and no real waiting. */
 export interface AiTestOptions { aiFetch?: typeof fetch; aiSleep?: (ms: number) => Promise<void> }
 /** What the Webhooks app may be given in tests: a fake HTTP sender and a fake DNS. */

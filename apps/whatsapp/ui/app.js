@@ -129,15 +129,9 @@ crm.onPath((p) => { if (p === '/catalog' || page === 'catalog') return render(p)
 async function renderCatalog() {
   if (!can('product.read')) { root.replaceChildren(h('p', {}, 'You do not have access to products.')); return; }
   const r = await crm.api('/catalog');
-  const c = r.status === 200 ? r.data : { catalogId: null, synced: 0, skipped: 0, errors: [] };
-  const idIn = h('input', { value: c.catalogId || '', placeholder: 'e.g. 1234567890123456', inputmode: 'numeric', style: 'flex:1;min-width:0' });
+  const c = r.status === 200 ? r.data : { auto: { connected: false }, catalogId: null, synced: 0, skipped: 0, errors: [] };
+  const a = c.auto || { connected: false };
   const note = h('div', { class: 'muted', style: 'margin-top:8px' });
-  const save = h('button', { type: 'button', onclick: async () => {
-    const v = idIn.value.trim();
-    const x = await crm.api('/catalog', { method: 'PUT', body: { catalogId: v || null } });
-    if (x.status !== 200) return crm.toast(x.data?.error?.message || 'Could not save', true);
-    crm.toast(v ? 'Catalog saved. Now press “Sync now”.' : 'Catalog removed'); renderCatalog();
-  } }, 'Save');
   const sync = h('button', { type: 'button', class: 'primary', onclick: async () => {
     sync.disabled = true; note.textContent = 'Sending your products to WhatsApp…';
     const x = await crm.api('/catalog/sync', { method: 'POST' });
@@ -147,25 +141,41 @@ async function renderCatalog() {
     note.textContent = `Sent ${d.sent}, unchanged ${d.unchanged}${d.removed ? `, removed ${d.removed}` : ''}${d.skipped.length ? `, skipped ${d.skipped.length} without a photo` : ''}${d.problems.length ? `, ${d.problems.length} refused by Meta` : ''}.`;
     crm.toast('Catalog updated'); setTimeout(renderCatalog, 1500);
   } }, 'Sync now');
-  if (!can('integration.manage')) { idIn.setAttribute('disabled', ''); save.setAttribute('disabled', ''); }
   if (!can('product.write')) sync.setAttribute('disabled', '');
+  const PROBLEM = {
+    no_catalog: 'No catalog was shared when your WhatsApp number was connected. Connect with Facebook again (App Store → WhatsApp Business → setup) and allow the catalog.',
+    catalog_not_reachable: 'One cannot open the catalog chosen in Facebook. Connect with Facebook again and allow the catalog.',
+    catalog_not_created: 'One could not create a catalog in your Meta business. Connect with Facebook again and allow catalogs.'
+  };
+  // what One set up for this workspace when the number was connected
+  const status = !a.connected ? h('div', { class: 'notice' }, h('b', {}, 'Connect your WhatsApp number first. '), 'App Store → WhatsApp Business → setup → Connect with Facebook. One sets up your catalog there for you.')
+    : a.catalogId ? h('div', {},
+        h('b', {}, `Catalog: ${a.catalogName || a.catalogId}`), ' ', h('span', { class: 'muted' }, a.made ? '(made by One in your Meta business)' : '(chosen when you connected with Facebook)'),
+        h('p', { class: 'muted', style: 'margin:6px 0' }, a.commerceEnabled ? 'Shown in your WhatsApp chats, with the cart on.' : 'One could not switch on the catalog icon and cart for your number yet; they are switched on again at the next connect.'),
+        h('p', { class: 'muted', style: 'margin:6px 0' }, 'If customers do not see the catalog in WhatsApp, open WhatsApp Manager → Catalog and check that this catalog is connected to your number.'))
+    : h('div', { class: 'notice' }, h('b', {}, 'No catalog yet. '), PROBLEM[a.problem] || PROBLEM.no_catalog);
+  const counts = c.catalogId ? h('div', {},
+    h('p', { class: 'muted', style: 'margin:6px 0' }, `In the catalog: ${c.synced} · without a photo (not sent): ${c.skipped}${c.lastSyncAt ? ` · last sync ${new Date(c.lastSyncAt).toLocaleString('en-IN')}` : ''}`),
+    (c.errors || []).length ? h('div', { class: 'notice' }, h('b', {}, `${c.errors.length} product(s) refused by Meta: `), c.errors.slice(0, 5).map((e) => e.message).join(' · ')) : null,
+    h('p', { class: 'muted', style: 'margin:6px 0' }, 'Changes to a product (name, price, photos, on/off) are sent by themselves. Products need a photo (Products → open a product → Photos).'),
+    h('div', { class: 'row' }, sync), note) : null;
+
+  // advanced: a catalog id typed by hand (overrides the one set up with the number)
+  const idIn = h('input', { value: c.manualCatalogId || '', placeholder: 'catalog id', inputmode: 'numeric', style: 'flex:1;min-width:0' });
+  const save = h('button', { type: 'button', onclick: async () => {
+    const v = idIn.value.trim();
+    const x = await crm.api('/catalog', { method: 'PUT', body: { catalogId: v || null } });
+    if (x.status !== 200) return crm.toast(x.data?.error?.message || 'Could not save', true);
+    crm.toast(v ? 'Saved' : 'Using the catalog set up with your number'); renderCatalog();
+  } }, 'Save');
+  if (!can('integration.manage')) { idIn.setAttribute('disabled', ''); save.setAttribute('disabled', ''); }
   root.replaceChildren(
     h('h2', {}, 'WhatsApp catalog'),
     h('p', { class: 'sub' }, 'Your products, with photos, in your WhatsApp catalog. Customers browse them in WhatsApp and send a cart; it becomes an order here with their own prices, GST, stock and credit.'),
-    h('div', { class: 'card' },
-      h('b', {}, 'Set up (once)'),
-      h('ol', { style: 'margin:6px 0 0 18px;padding:0' },
-        h('li', {}, 'In Meta Commerce Manager create a catalog (type: products) and connect it to your WhatsApp account (WhatsApp Manager → Catalog).'),
-        h('li', {}, 'In Business Settings give the system user of your WhatsApp token access to the catalog (manage catalog).'),
-        h('li', {}, 'Copy the catalog id (Commerce Manager → Settings) here and save.'),
-        h('li', {}, 'Add photos to your products (Products → open a product → Photos), then press “Sync now”.')),
-      h('div', { class: 'row' }, idIn, save)),
-    h('div', { class: 'card', style: 'margin-top:12px' },
-      h('b', {}, c.catalogId ? `Catalog ${c.catalogId}` : 'No catalog saved yet'),
-      h('p', { class: 'muted', style: 'margin:6px 0' }, `In the catalog: ${c.synced} · without a photo (not sent): ${c.skipped}${c.lastSyncAt ? ` · last sync ${new Date(c.lastSyncAt).toLocaleString('en-IN')}` : ''}`),
-      (c.errors || []).length ? h('div', { class: 'notice' }, h('b', {}, `${c.errors.length} product(s) refused by Meta: `), c.errors.slice(0, 5).map((e) => e.message).join(' · ')) : null,
-      h('p', { class: 'muted', style: 'margin:6px 0' }, 'Changes to a product (name, price, photos, on/off) are sent by themselves.'),
-      h('div', { class: 'row' }, c.catalogId ? sync : null), note));
+    h('div', { class: 'card' }, status, counts),
+    h('details', { class: 'card', style: 'margin-top:12px' }, h('summary', {}, 'Advanced: use another catalog'),
+      h('p', { class: 'muted' }, 'Only if you want a different catalog than the one set up with your WhatsApp number. Leave empty to use that one.'),
+      h('div', { class: 'row' }, idIn, save)));
 }
 
 render();

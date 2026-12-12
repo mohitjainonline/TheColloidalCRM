@@ -15,7 +15,7 @@ export const manifest = defineManifest({
   // customers, products and prices are core's; the access token comes from core's vault; orders are the Inventory app's
   permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr'],
   // core receives Meta's webhook (one address for the platform) and forwards each workspace's part; its worker asks for retries
-  provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }],
+  provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }],
   // product changes go to the WhatsApp catalog (when one is set up)
   events: { emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'] },
   ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },
