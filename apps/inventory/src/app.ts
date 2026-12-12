@@ -251,6 +251,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
       app.post('/stock/adjust', async (req) => {
         requirePerm(req.ctx, 'inventory.write');
         const b = z.object({ productId: uuid, qty: z.coerce.number().refine((v) => v !== 0, 'qty cannot be 0'), type: z.enum(['adjustment', 'opening']).default('adjustment'), reason: z.string().trim().min(3).max(500) }).strict().parse(req.body);
+        if (b.type === 'opening') requirePerm(req.ctx, 'inventory.opening_stock');   // the app's own permission (manifest userPermissions)
         await core.products.get(req.ctx.tenantId, b.productId).catch(() => { throw notFound('Product'); });
         return (await req.store()).records(({ rec: db }) => adjustStock(db, req.ctx.userId ?? null, b.productId, String(b.qty), b.type, b.reason));
       });

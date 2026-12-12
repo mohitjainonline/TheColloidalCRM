@@ -14,7 +14,12 @@ const signupBody = z.object({
   fullName: z.string().trim().min(1).max(120),
   businessName: z.string().trim().min(2).max(120)
 });
-const loginBody = z.object({ email, password: z.string().min(1).max(128), tenantId: z.string().uuid().optional() });
+// one box (N1): "identifier" is an email or an employee code; `email` is still accepted from older clients. A code goes with a PIN.
+const loginBody = z.object({
+  identifier: z.string().trim().min(2).max(254).optional(), email: z.string().trim().min(2).max(254).optional(),
+  password: z.string().min(1).max(128).optional(), pin: z.string().min(1).max(12).optional(),
+  tenantId: z.string().uuid().optional()          // ignored: one email / code = one business
+}).refine((b) => b.identifier || b.email, 'Enter your email or employee code').refine((b) => b.password || b.pin, 'Enter your password or PIN');
 const tokenBody = z.object({ refreshToken: z.string().min(40).max(200) });
 const codeBody = z.object({ code: z.string().regex(/^\d{6}$/) });
 
@@ -22,7 +27,7 @@ const ctxOf = (req: FastifyRequest): RequestCtx => ({ ip: req.ip, userAgent: req
 
 const facebookBody = z.object({
   accessToken: z.string().min(20).max(1000),
-  tenantId: z.string().uuid().optional(),
+  tenantId: z.string().uuid().optional(),   // ignored (one business per person)
   businessName: z.string().trim().min(2).max(120).optional(),
   fullName: z.string().trim().min(1).max(120).optional()
 }).strict();
@@ -42,7 +47,10 @@ export async function identityRoutes(app: FastifyInstance, svc: IdentityService,
     return reply.status(201).send(await svc.signup(body, ctxOf(req)));
   });
 
-  app.post('/v1/auth/login', strict, async (req) => svc.login(loginBody.parse(req.body), ctxOf(req)));
+  app.post('/v1/auth/login', strict, async (req) => {
+    const b = loginBody.parse(req.body);
+    return svc.login({ identifier: (b.identifier ?? b.email)!, password: b.password, pin: b.pin }, ctxOf(req));
+  });
 
   // Sign in / sign up with Facebook: what the browser needs to open Facebook's window (public values only)
   app.get('/v1/auth/facebook', async () => fb?.publicConfig() ?? { available: false });
@@ -50,7 +58,7 @@ export async function identityRoutes(app: FastifyInstance, svc: IdentityService,
   app.post('/v1/auth/facebook', strict, async (req, reply) => {
     const b = facebookBody.parse(req.body);
     if (!fb?.available) throw new AppError(404, 'not_available', 'Signing in with Facebook is not available.');
-    const r = await svc.social('facebook', await fb.profile(b.accessToken), b, ctxOf(req));
+    const r = await svc.social('facebook', await fb.profile(b.accessToken), { businessName: b.businessName, fullName: b.fullName }, ctxOf(req));
     return reply.status('accessToken' in r && b.businessName ? 201 : 200).send(r);
   });
 
@@ -59,8 +67,7 @@ export async function identityRoutes(app: FastifyInstance, svc: IdentityService,
   app.post('/v1/auth/google', strict, async (req, reply) => {
     const b = googleBody.parse(req.body);
     if (!google?.available) throw new AppError(404, 'not_available', 'Signing in with Google is not available.');
-    const { credential, ...rest } = b;
-    const r = await svc.social('google', await google.profile(credential), rest, ctxOf(req));
+    const r = await svc.social('google', await google.profile(b.credential), { businessName: b.businessName, fullName: b.fullName }, ctxOf(req));
     return reply.status('accessToken' in r && b.businessName ? 201 : 200).send(r);
   });
 

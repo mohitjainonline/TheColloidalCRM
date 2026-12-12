@@ -1,0 +1,51 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { requirePerm } from '../identity/guards.js';
+import type { TeamService } from './service.js';
+
+const uuid = z.string().uuid();
+const name = z.string().trim().min(1).max(120);
+const method = z.enum(['email', 'ecode']);
+const pin = z.string().regex(/^\d{4,6}$/, 'PIN must be 4 to 6 digits');
+const perms = z.array(z.string().regex(/^[a-z][a-z0-9-]*\.[a-z_]{2,40}$/)).max(200);
+const actor = (req: FastifyRequest) => ({ tid: req.user.tid, sub: req.user.sub, perms: req.user.perms });
+
+/** Settings → Team and Roles (N1). Everything needs team.manage (owner '*', admin); the invite / PIN links are public. */
+export async function teamRoutes(app: FastifyInstance, svc: TeamService, authRateLimitMax = 10): Promise<void> {
+  const can = { preHandler: requirePerm('team.manage') };
+  const strict = { config: { rateLimit: { max: authRateLimitMax, timeWindow: '1 minute' } } };
+
+  app.get('/v1/team', can, async (req) => svc.list(actor(req)));
+  app.post('/v1/team', can, async (req, reply) => {
+    const b = z.object({ name, roleId: uuid, method, email: z.string().trim().max(254).optional(), pin: pin.optional() }).strict().parse(req.body);
+    return reply.status(201).send(await svc.add(actor(req), b));
+  });
+  app.patch('/v1/team/:id', can, async (req) => {
+    const { id } = z.object({ id: uuid }).parse(req.params);
+    const b = z.object({ roleId: uuid.optional(), method: method.optional(), email: z.string().trim().max(254).optional(), name: name.optional() }).strict().parse(req.body);
+    return svc.update(actor(req), id, b);
+  });
+  app.post('/v1/team/:id/deactivate', can, async (req) => svc.setActive(actor(req), z.object({ id: uuid }).parse(req.params).id, false));
+  app.post('/v1/team/:id/activate', can, async (req) => svc.setActive(actor(req), z.object({ id: uuid }).parse(req.params).id, true));
+  app.post('/v1/team/:id/pin', can, async (req) => {
+    const { id } = z.object({ id: uuid }).parse(req.params);
+    return svc.resetPin(actor(req), id, z.object({ pin: pin.optional() }).strict().parse(req.body ?? {}).pin);
+  });
+  app.post('/v1/team/:id/link', can, async (req) => svc.newLink(actor(req), z.object({ id: uuid }).parse(req.params).id));
+  app.get('/v1/team/activity', can, async (req) => ({ data: await svc.activity(actor(req)) }));
+
+  app.get('/v1/roles', can, async (req) => svc.roles(actor(req)));
+  app.post('/v1/roles', can, async (req, reply) =>
+    reply.status(201).send(await svc.createRole(actor(req), z.object({ name: z.string().trim().min(2).max(60), permissions: perms }).strict().parse(req.body))));
+  app.patch('/v1/roles/:id', can, async (req) => svc.updateRole(actor(req), z.object({ id: uuid }).parse(req.params).id,
+    z.object({ name: z.string().trim().min(2).max(60).optional(), permissions: perms.optional() }).strict().parse(req.body)));
+  app.delete('/v1/roles/:id', can, async (req, reply) => { await svc.deleteRole(actor(req), z.object({ id: uuid }).parse(req.params).id); return reply.status(204).send(); });
+
+  // the member's side: open the link, then set a password / use Google, or choose the PIN
+  const token = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/) });
+  app.get('/v1/team/join/:token', strict, async (req) => svc.inviteInfo(token.parse(req.params).token));
+  app.post('/v1/team/join/:token', strict, async (req) => {
+    const b = z.object({ password: z.string().min(10, 'Password must be at least 10 characters').max(128).optional(), pin: pin.optional(), googleCredential: z.string().min(20).max(4000).optional() }).strict().parse(req.body);
+    return svc.acceptInvite(token.parse(req.params).token, b, { ip: req.ip, userAgent: req.headers['user-agent'] });
+  });
+}

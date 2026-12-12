@@ -25,6 +25,8 @@ export const manifest = defineManifest({
     { name: 'get_invoice', scope: 'inventory:read' },
     { name: 'counts', scope: 'inventory:read' }
   ],
+  // N1: a permission for people, checked by this app (opening stock is a one-time, sensitive entry)
+  userPermissions: [{ key: 'inventory.opening_stock', label: 'Enter opening stock', roles: ['admin', 'inventory_manager'] }],
   events: { emits: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received'], consumes: ['product.created'] },
   ui: { bundle: '/ui/app.js', nav: [{ label: 'Orders', path: '/orders', icon: '🧾' }, { label: 'Invoices & payments', path: '/invoices', icon: '💰' }, { label: 'Stock', path: '/stock', icon: '📦' }] },
   guide: { setupSteps: ['Make sure Customers and Products have at least one entry each.', 'Fill in your GSTIN and state in the business profile before issuing invoices.', 'Turn on stock tracking if you want orders to reserve stock.'] }

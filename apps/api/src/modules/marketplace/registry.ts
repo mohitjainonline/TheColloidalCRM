@@ -22,6 +22,9 @@ export interface AppInfo {
   /** Container apps (from their manifest): internal operations they serve, scopes they may call, events they emit / consume. */
   provides?: { name: string; scope: string; write?: boolean }[];
   permissions?: string[];
+  /** N1: the app's own permissions for people (Settings → Roles shows them under the app's name, for installed apps).
+   *  `roles`: system roles that get it by default (custom roles tick it themselves). Same as the app's manifest. */
+  userPermissions?: { key: string; label: string; roles?: string[] }[];
   emits?: string[];
   consumes?: string[];
   /** Container apps: the UI bundle the app serves (GET /v1/apps/<slug><bundle>) and its menu entries, shown in a sandboxed frame. */
@@ -41,6 +44,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // former Orders and Invoices & ledger apps (their subscriptions moved here in migration 015).
   { slug: 'inventory', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read'],
     emits: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received'], consumes: ['product.created'],
+    userPermissions: [{ key: 'inventory.opening_stock', label: 'Enter opening stock', roles: ['admin', 'inventory_manager'] }],
     // same as apps/inventory/src/manifest.ts (operations for WhatsApp, AI, payments and core)
     provides: [{ name: 'create_order', scope: 'inventory:create_order', write: true }, { name: 'change_order_status', scope: 'inventory:update_order', write: true },
       { name: 'record_payment', scope: 'inventory:record_payment', write: true }, { name: 'outstanding', scope: 'inventory:read' }, { name: 'recent_orders', scope: 'inventory:read' },
@@ -115,6 +119,8 @@ const GUIDES: Record<string, string[]> = {
 export const APPS: readonly AppInfo[] = LIST.map((a) => ({ ...a, guide: GUIDES[a.slug] ?? [] }));
 
 export const APP_SLUGS = APPS.map((a) => a.slug);
+/** Apps' own permissions a system role gets by default (added to the token at sign-in / refresh). */
+export const appRolePermissions = (role: string): string[] => APPS.flatMap((a) => (a.userPermissions ?? []).filter((p) => p.roles?.includes(role)).map((p) => p.key));
 export const appBySlug = (slug: string) => APPS.find((a) => a.slug === slug);
 /** Apps that list `slug` among their dependencies. */
 export const dependentsOf = (slug: string) => APPS.filter((a) => a.dependsOn.includes(slug)).map((a) => a.slug);
