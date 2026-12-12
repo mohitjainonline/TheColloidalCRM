@@ -2,17 +2,21 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { withTx, type Pool } from '@crm/db';
 import { AppError, PERMISSIONS, PERMISSION_GROUPS, badRequest, notFound } from '@crm/shared';
-import { hashPassword } from '../identity/password.js';
-import { MSG, newShortCode, type IdentityService, type RequestCtx, type Tokens } from '../identity/service.js';
+import { hashPassword, verifyPassword } from '../identity/password.js';
+import { newShortCode, type IdentityService, type RequestCtx, type Tokens } from '../identity/service.js';
 import type { OtpSender } from '../identity/otp.js';
 import type { GoogleLogin } from '../identity/google-login.js';
 import { APPS } from '../marketplace/registry.js';
 
 /**
- * Team & roles (N1, owner's rules 2026-12-12). Core, optional: a lone owner never sees any of it.
- * - One email (or one employee code) = one user = ONE business, for good; only the role can change.
- * - Removing someone = inactive (membership 'deactivated'): sign-in refused, every session revoked, history kept;
- *   active again with the same role.
+ * Team & roles (N1, owner's rules 2026-12-12, changed the same day). Core, optional: a lone owner never sees any of it.
+ * - One email = one One account, in any number of businesses (owner in some, member in others). Role per business.
+ *   Nothing here shows which other businesses an account belongs to.
+ * - Removing someone = inactive in THIS business (membership 'deactivated'): sign-in here refused, this business's sessions
+ *   revoked, history kept; the account keeps working in its other businesses. Active again with the same role.
+ * - A member works for ONE subscriber (the owner who first added them), in one or more of that subscriber's businesses;
+ *   another subscriber cannot add them (the database refuses it too). The same subscriber adds an existing member to another
+ *   of its businesses directly (no invite: same owner), from the list of its members or by their email / employee code.
  * - Sign-in per person: 'email' (password / Google / Facebook) or 'ecode' (code like SHA-07 + 4-6 digit PIN).
  *   Owner and anyone who can manage the team always use email.
  * - Nobody changes the owner; nobody hands out more than they have themselves (role permissions must be within theirs).
@@ -21,7 +25,10 @@ import { APPS } from '../marketplace/registry.js';
 const INVITE_DAYS = 7;
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const PIN = /^\d{4,6}$/;
-export const EMAIL_IN_USE = 'Ye email pehle se One par istemal ho rahi hai. Is member se doosri email maangein.';
+export const ALREADY_MEMBER = 'Ye email pehle se aapki team me hai.';
+export const SUBSCRIBER_EMAIL = 'Ye email ek subscriber account hai, team member nahi ban sakti. Is vyakti se doosri email maangein.';
+export const OTHER_TEAM = 'Ye email kisi aur business ki team me hai. Is vyakti se doosri email maangein.';
+export const EMAIL_IS_CODE = 'Is email wala account employee code se login karta hai; use email se nahi joda ja sakta. Is member se doosri email maangein.';
 
 export type Method = 'email' | 'ecode';
 export interface Actor { tid: string; sub: string; perms: string[] }
@@ -80,7 +87,7 @@ export class TeamService {
 
   // ---------------------------------------------------------------- links (invite / PIN set-up)
   private async link(c: PoolClient, tid: string, userId: string, purpose: 'accept' | 'set_pin', by: string) {
-    await c.query('UPDATE team_invites SET used_at=now() WHERE user_id=$1 AND used_at IS NULL', [userId]);   // only the newest link works
+    await c.query('UPDATE team_invites SET used_at=now() WHERE user_id=$1 AND tenant_id=$2 AND used_at IS NULL', [userId, tid]);   // only the newest link works
     const token = randomBytes(32).toString('base64url');
     const r = (await c.query<{ expires_at: Date }>(
       `INSERT INTO team_invites (tenant_id, user_id, purpose, token_hash, expires_at, created_by) VALUES ($1,$2,$3,$4, now() + ($5 || ' days')::interval, $6) RETURNING expires_at`,
@@ -109,7 +116,10 @@ export class TeamService {
     await c.query(`INSERT INTO audit_log (tenant_id, actor_user_id, actor_type, action, entity_type, entity_id, after_data) VALUES ($1,$2,'user',$3,$4,$5,$6)`,
       [a.tid, a.sub, action, entity, id, data === undefined ? null : JSON.stringify(data)]);
   }
-  private revokeSessions = (c: PoolClient, userId: string) => c.query('UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [userId]);
+  /** Sessions are per business: inactive here ends only this business's sessions. */
+  private revokeSessions = (c: PoolClient, userId: string, tid?: string) => tid
+    ? c.query(`UPDATE sessions SET revoked_at=now(), revoked_reason='team' WHERE user_id=$1 AND tenant_id=$2 AND revoked_at IS NULL`, [userId, tid])
+    : c.query(`UPDATE sessions SET revoked_at=now(), revoked_reason='team' WHERE user_id=$1 AND revoked_at IS NULL`, [userId]);
 
   // ---------------------------------------------------------------- add
   async add(a: Actor, b: { name: string; roleId: string; method: Method; email?: string; pin?: string }) {
@@ -120,23 +130,72 @@ export class TeamService {
       if (b.method === 'email') {
         const email = (b.email ?? '').trim().toLowerCase();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw badRequest('Enter the member\'s email');
-        if ((await c.query('SELECT 1 FROM users WHERE email=$1', [email])).rowCount) throw new AppError(409, 'email_in_use', EMAIL_IN_USE);
-        userId = (await c.query<{ id: string }>(`INSERT INTO users (email, full_name, login_method) VALUES ($1,$2,'email') RETURNING id`, [email, b.name.trim()])).rows[0]!.id;
+        // an existing One account is invited as it is (it joins this business when it accepts); a new email gets a new account
+        const ex = (await c.query<{ id: string; login_method: string; account_type: string }>('SELECT id, login_method, account_type FROM users WHERE email=$1', [email])).rows[0];
+        if (ex && (await c.query('SELECT 1 FROM memberships WHERE tenant_id=$1 AND user_id=$2', [a.tid, ex.id])).rowCount) throw new AppError(409, 'already_member', ALREADY_MEMBER);
+        if (ex?.account_type === 'subscriber') throw new AppError(409, 'subscriber_email', SUBSCRIBER_EMAIL);   // a subscriber is never a team member
+        if (ex?.login_method === 'ecode') throw new AppError(409, 'email_is_code', EMAIL_IS_CODE);
+        if (ex) {
+          // a member of this same subscriber (from another of its businesses) joins directly; anyone else's member: refused, unnamed
+          if (!(await this.sameSubscriber(c, a.tid, ex.id))) throw new AppError(409, 'other_team', OTHER_TEAM);
+          return this.joinExisting(c, a, ex.id, r);
+        }
+        userId = (await c.query<{ id: string }>(`INSERT INTO users (email, full_name, login_method, account_type) VALUES ($1,$2,'email','member') RETURNING id`, [email, b.name.trim()])).rows[0]!.id;
         await c.query(`INSERT INTO memberships (tenant_id, user_id, role_id, status, invited_by) VALUES ($1,$2,$3,'invited',$4)`, [a.tid, userId, r.id, a.sub]);
         link = await this.link(c, a.tid, userId, 'accept', a.sub); mailTo = email;
       } else {
         if (b.pin !== undefined && !PIN.test(b.pin)) throw badRequest('PIN must be 4 to 6 digits');
         const code = await this.nextCode(c, a.tid);
-        userId = (await c.query<{ id: string }>(`INSERT INTO users (employee_code, full_name, login_method, pin_hash) VALUES ($1,$2,'ecode',$3) RETURNING id`,
+        userId = (await c.query<{ id: string }>(`INSERT INTO users (employee_code, full_name, login_method, pin_hash, account_type) VALUES ($1,$2,'ecode',$3,'member') RETURNING id`,
           [code, b.name.trim(), b.pin ? await hashPassword(b.pin) : null])).rows[0]!.id;
-        await c.query(`INSERT INTO memberships (tenant_id, user_id, role_id, status, invited_by) VALUES ($1,$2,$3,'active',$4)`, [a.tid, userId, r.id, a.sub]);
+        await c.query(`INSERT INTO memberships (tenant_id, user_id, role_id, status, invited_by, joined_at) VALUES ($1,$2,$3,'active',$4,now())`, [a.tid, userId, r.id, a.sub]);
         if (!b.pin) link = await this.link(c, a.tid, userId, 'set_pin', a.sub);   // the staff member sets their own PIN through this link
       }
       await this.audit(c, a, 'team.member_added', 'user', userId, { name: b.name.trim(), role: r.name, method: b.method });
       const m = await this.member(c, a.tid, userId);
       return { member: this.view(m), link, mailTo };
     }).then(async (r) => { if (r.mailTo && r.link) await this.mailInvite(r.mailTo, r.link.url); return { member: r.member, link: r.link }; })
-      .catch((e) => { if ((e as { code?: string }).code === '23505') throw new AppError(409, 'email_in_use', EMAIL_IN_USE); throw e; });
+      .catch((e) => { if ((e as { code?: string }).code === '23505') throw new AppError(409, 'already_member', ALREADY_MEMBER); throw e; });
+  }
+
+  private async sameSubscriber(c: PoolClient, tid: string, userId: string): Promise<boolean> {
+    return !!(await c.query(`SELECT 1 FROM users u JOIN tenants t ON t.id=$1 WHERE u.id=$2 AND u.account_type='member' AND u.subscriber_id = t.owner_user_id`, [tid, userId])).rowCount;
+  }
+  /** An existing member of the same subscriber joins this business: active at once when they have joined anywhere (no invite), else invited. */
+  private async joinExisting(c: PoolClient, a: Actor, userId: string, r: { id: string; name: string; is_system: boolean; permissions: string[] }) {
+    const u = (await c.query<{ login_method: Method; joined: boolean; email: string | null }>(
+      `SELECT login_method, email, EXISTS (SELECT 1 FROM memberships m WHERE m.user_id=$1 AND m.joined_at IS NOT NULL) AS joined FROM users WHERE id=$1`, [userId])).rows[0]!;
+    this.assignable(a, r, u.login_method);
+    if ((await c.query('SELECT 1 FROM memberships WHERE tenant_id=$1 AND user_id=$2', [a.tid, userId])).rowCount) throw new AppError(409, 'already_member', ALREADY_MEMBER);
+    const active = u.joined || u.login_method === 'ecode';
+    await c.query(`INSERT INTO memberships (tenant_id, user_id, role_id, status, invited_by, joined_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [a.tid, userId, r.id, active ? 'active' : 'invited', a.sub, active ? new Date() : null]);
+    const link = active ? null : await this.link(c, a.tid, userId, 'accept', a.sub);
+    await this.audit(c, a, 'team.member_added', 'user', userId, { role: r.name, method: u.login_method, existing: true });
+    return { member: this.view(await this.member(c, a.tid, userId)), link, mailTo: link ? u.email : null };
+  }
+
+  /** The subscriber's own members who are not in this business yet (for "Add an existing member"). The owner only. */
+  async candidates(a: Actor) {
+    const t = (await this.d.admin.query<{ owner_user_id: string | null }>('SELECT owner_user_id FROM tenants WHERE id=$1', [a.tid])).rows[0];
+    if (!t?.owner_user_id || t.owner_user_id !== a.sub) throw new AppError(403, 'owner_only', 'Apne doosre businesses ke members ki list sirf owner dekh sakte hain. Email ya employee code se jodein.');
+    return { data: (await this.d.admin.query(
+      `SELECT u.id, u.full_name AS name, u.email, u.employee_code AS "employeeCode", u.login_method AS "loginMethod"
+         FROM users u WHERE u.account_type='member' AND u.subscriber_id=$1 AND u.status='active'
+          AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.tenant_id=$2)
+        ORDER BY u.full_name NULLS LAST`, [a.sub, a.tid])).rows };
+  }
+  /** Add an existing member of the same subscriber: by id (from the owner's list), email or employee code. */
+  async addExisting(a: Actor, b: { userId?: string; email?: string; employeeCode?: string; roleId: string }) {
+    const r = await withTx(this.d.admin, async (c) => {
+      const role = await this.role(c, a.tid, b.roleId);
+      const u = (await c.query<{ id: string }>(
+        `SELECT id FROM users WHERE ${b.userId ? 'id=$1' : b.email ? 'email=$1' : 'employee_code=$1'}`, [b.userId ?? b.email?.trim().toLowerCase() ?? b.employeeCode?.trim()])).rows[0];
+      if (!u || !(await this.sameSubscriber(c, a.tid, u.id))) throw new AppError(404, 'not_your_member', 'Aapke businesses me aisa koi team member nahi mila.');
+      return this.joinExisting(c, a, u.id, role);
+    });
+    if (r.mailTo && r.link) await this.mailInvite(r.mailTo, r.link.url);
+    return { member: r.member, link: r.link };
   }
 
   /** A fresh invite (email member not yet accepted, or one without a password) or PIN set-up link. */
@@ -146,10 +205,7 @@ export class TeamService {
       this.guard(a, m);
       if (m.status === 'deactivated') throw new AppError(409, 'member_inactive', 'Pehle member ko Active karein.');
       const purpose = m.login_method === 'ecode' ? 'set_pin' : 'accept';
-      if (purpose === 'accept' && m.status !== 'invited') {
-        const hasPw = (await c.query<{ p: boolean }>('SELECT password_hash IS NOT NULL AS p FROM users WHERE id=$1', [userId])).rows[0]!.p;
-        if (hasPw) throw new AppError(409, 'already_joined', 'Ye member pehle se join kar chuke hain.');
-      }
+      if (purpose === 'accept' && m.status !== 'invited') throw new AppError(409, 'already_joined', 'Ye member pehle se join kar chuke hain.');
       const link = await this.link(c, a.tid, userId, purpose, a.sub);
       await this.audit(c, a, 'team.link_sent', 'user', userId, { purpose });
       return { link, mailTo: purpose === 'accept' ? m.email : null };
@@ -172,6 +228,7 @@ export class TeamService {
         await this.audit(c, a, 'team.role_changed', 'user', userId, { from: m.role, to: role.name });
       }
       if (b.name?.trim() && b.name.trim() !== m.name) {
+        if (m.login_method !== 'ecode') throw new AppError(400, 'name_by_member', 'Email wale member apna naam khud rakhte hain.');
         await c.query('UPDATE users SET full_name=$2, updated_at=now() WHERE id=$1', [userId, b.name.trim()]);
         await this.audit(c, a, 'team.name_changed', 'user', userId, { to: b.name.trim() });
       }
@@ -179,6 +236,9 @@ export class TeamService {
       if (b.method && b.method !== m.login_method) {
         if (userId === a.sub) throw new AppError(403, 'own_method', 'Apna login tareeka khud nahi badal sakte.');
         if (b.method === 'ecode') {
+          // a code belongs to one business: an email account that is also somewhere else stays on email (add a code member instead)
+          if ((await c.query('SELECT 1 FROM memberships WHERE user_id=$1 AND tenant_id<>$2', [userId, a.tid])).rowCount)
+            throw new AppError(409, 'account_elsewhere', 'Is email account ka login tareeka yahan se nahi badla ja sakta. Employee code chahiye to is insaan ko "Add member" se code ke saath jodein.');
           const code = m.employee_code ?? await this.nextCode(c, a.tid);
           await c.query(`UPDATE users SET login_method='ecode', employee_code=$2, updated_at=now() WHERE id=$1`, [userId, code]);
           const pinSet = (await c.query<{ p: boolean }>('SELECT pin_hash IS NOT NULL AS p FROM users WHERE id=$1', [userId])).rows[0]!.p;
@@ -188,7 +248,8 @@ export class TeamService {
           if (!email) {
             email = (b.email ?? '').trim().toLowerCase();
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw badRequest('Enter the member\'s email for email sign-in');
-            if ((await c.query('SELECT 1 FROM users WHERE email=$1', [email])).rowCount) throw new AppError(409, 'email_in_use', EMAIL_IN_USE);
+            if ((await c.query('SELECT 1 FROM users WHERE email=$1', [email])).rowCount)
+              throw new AppError(409, 'email_has_account', 'Is email ka One account pehle se hai. Us email ko "Add member" se invite karein (aur ye code wala member inactive kar dein).');
           }
           await c.query(`UPDATE users SET login_method='email', email=$2, updated_at=now() WHERE id=$1`, [userId, email]);
           const hasPw = (await c.query<{ p: boolean }>('SELECT password_hash IS NOT NULL AS p FROM users WHERE id=$1', [userId])).rows[0]!.p;
@@ -198,7 +259,7 @@ export class TeamService {
         await this.audit(c, a, 'team.method_changed', 'user', userId, { from: m.login_method, to: b.method });
       }
       return { member: this.view(await this.member(c, a.tid, userId)), link, mailTo };
-    }).catch((e) => { if ((e as { code?: string }).code === '23505') throw new AppError(409, 'email_in_use', EMAIL_IN_USE); throw e; });
+    }).catch((e) => { if ((e as { code?: string }).code === '23505') throw new AppError(409, 'email_has_account', 'Is email ka One account pehle se hai.'); throw e; });
     if (r.mailTo && r.link) await this.mailInvite(r.mailTo, r.link.url);
     return { member: r.member, link: r.link };
   }
@@ -211,15 +272,14 @@ export class TeamService {
       this.guard(a, m);
       if (active) {
         if (m.status !== 'deactivated') return this.view(m);
-        // back with the same role; one who never accepted the invite goes back to "invited"
-        const joined = (await c.query<{ p: boolean }>(`SELECT (password_hash IS NOT NULL OR pin_hash IS NOT NULL OR EXISTS (SELECT 1 FROM user_identities WHERE user_id=$1)) AS p FROM users WHERE id=$1`, [userId])).rows[0]!.p;
-        await c.query('UPDATE memberships SET status=$3 WHERE tenant_id=$1 AND user_id=$2', [a.tid, userId, joined || m.login_method === 'ecode' ? 'active' : 'invited']);
+        // back with the same role; one who never joined this business goes back to "invited"
+        await c.query(`UPDATE memberships SET status = CASE WHEN joined_at IS NOT NULL THEN 'active' ELSE 'invited' END WHERE tenant_id=$1 AND user_id=$2`, [a.tid, userId]);
         await this.audit(c, a, 'team.member_activated', 'user', userId);
       } else {
         if (m.status === 'deactivated') return this.view(m);
         await c.query(`UPDATE memberships SET status='deactivated' WHERE tenant_id=$1 AND user_id=$2`, [a.tid, userId]);
-        await this.revokeSessions(c, userId);
-        await c.query('UPDATE team_invites SET used_at=now() WHERE user_id=$1 AND used_at IS NULL', [userId]);
+        await this.revokeSessions(c, userId, a.tid);   // only this business; the account keeps its other businesses
+        await c.query('UPDATE team_invites SET used_at=now() WHERE user_id=$1 AND tenant_id=$2 AND used_at IS NULL', [userId, a.tid]);
         await this.audit(c, a, 'team.member_deactivated', 'user', userId);
       }
       return this.view(await this.member(c, a.tid, userId));
@@ -236,7 +296,7 @@ export class TeamService {
       await c.query('UPDATE users SET pin_hash=$2, pin_failed=0, pin_locked_until=NULL, updated_at=now() WHERE id=$1', [userId, pin ? await hashPassword(pin) : null]);
       await this.revokeSessions(c, userId);
       const link = !pin && m.status !== 'deactivated' ? await this.link(c, a.tid, userId, 'set_pin', a.sub) : null;
-      if (pin) await c.query('UPDATE team_invites SET used_at=now() WHERE user_id=$1 AND used_at IS NULL', [userId]);
+      if (pin) await c.query('UPDATE team_invites SET used_at=now() WHERE user_id=$1 AND tenant_id=$2 AND used_at IS NULL', [userId, a.tid]);
       await this.audit(c, a, 'team.pin_reset', 'user', userId, { by: pin ? 'owner' : 'link' });
       return { member: this.view(await this.member(c, a.tid, userId)), link };
     });
@@ -318,8 +378,13 @@ export class TeamService {
 
   // ---------------------------------------------------------------- the member's side (public, by link)
   private async invite(c: PoolClient, token: string, lock = false) {
-    const i = (await c.query<{ id: string; tenant_id: string; user_id: string; purpose: 'accept' | 'set_pin'; email: string | null; employee_code: string | null; name: string | null; business: string; mstatus: string; login_method: Method }>(
-      `SELECT i.id, i.tenant_id, i.user_id, i.purpose, u.email, u.employee_code, u.full_name AS name, COALESCE(t.display_name, t.legal_name) AS business, m.status AS mstatus, u.login_method
+    const i = (await c.query<{ id: string; tenant_id: string; user_id: string; purpose: 'accept' | 'set_pin'; email: string | null; employee_code: string | null; name: string | null; business: string; mstatus: string; login_method: Method;
+        password_hash: string | null; has_account: boolean }>(
+      `SELECT i.id, i.tenant_id, i.user_id, i.purpose, u.email, u.employee_code, u.full_name AS name, COALESCE(t.display_name, t.legal_name) AS business, m.status AS mstatus, u.login_method,
+              u.password_hash,
+              -- already a working account (a password, Google / Facebook, or a business it has joined): it must sign in to accept
+              (u.password_hash IS NOT NULL OR EXISTS (SELECT 1 FROM user_identities x WHERE x.user_id=u.id)
+               OR EXISTS (SELECT 1 FROM memberships o WHERE o.user_id=u.id AND o.joined_at IS NOT NULL)) AS has_account
          FROM team_invites i JOIN users u ON u.id=i.user_id JOIN tenants t ON t.id=i.tenant_id JOIN memberships m ON m.user_id=i.user_id AND m.tenant_id=i.tenant_id
         WHERE i.token_hash=$1 AND i.used_at IS NULL AND i.expires_at > now()${lock ? ' FOR UPDATE OF i' : ''}`, [sha256(token)])).rows[0];
     if (!i || i.mstatus === 'deactivated') throw new AppError(410, 'link_invalid', 'Ye link purana ho gaya hai ya pehle istemal ho chuka hai. Apne owner se naya link maangein.');
@@ -329,14 +394,20 @@ export class TeamService {
     const c = await this.d.admin.connect();
     try {
       const i = await this.invite(c, token);
-      return { business: i.business, name: i.name, purpose: i.purpose, email: i.purpose === 'accept' ? i.email : null, employeeCode: i.purpose === 'set_pin' ? i.employee_code : null, googleAvailable: !!this.d.google?.available };
+      return { business: i.business, name: i.name, purpose: i.purpose, email: i.purpose === 'accept' ? i.email : null, employeeCode: i.purpose === 'set_pin' ? i.employee_code : null,
+        existingAccount: i.purpose === 'accept' && i.has_account, googleAvailable: !!this.d.google?.available };
     } finally { c.release(); }
   }
-  /** Accept: set a password (or use Google with the same address); PIN set-up: choose the PIN. Signs the member in. */
+  /**
+   * Accept: a new account sets a password (or uses Google with the same address); an existing One account signs in with
+   * its own password or its Google account, and this business is added to it. PIN set-up: choose the PIN.
+   * Signs the member in to THIS business. The link alone never opens an existing account (takeover protection).
+   */
   async acceptInvite(token: string, b: { password?: string; pin?: string; googleCredential?: string }, ctx: RequestCtx): Promise<Tokens> {
     const google = b.googleCredential ? await this.d.google?.profile(b.googleCredential) : undefined;
     if (b.googleCredential && !google) throw new AppError(404, 'not_available', 'Signing in with Google is not available.');
     const pwHash = b.password ? await hashPassword(b.password) : null;
+
     const pinHash = b.pin ? (PIN.test(b.pin) ? await hashPassword(b.pin) : null) : null;
     return withTx(this.d.admin, async (c) => {
       const i = await this.invite(c, token, true);
@@ -345,18 +416,26 @@ export class TeamService {
         await c.query('UPDATE users SET pin_hash=$2, pin_failed=0, pin_locked_until=NULL, updated_at=now() WHERE id=$1', [i.user_id, pinHash]);
       } else if (google) {
         if (!google.email || google.email !== i.email) throw new AppError(400, 'google_other_email', `Is invite ke liye ${i.email} wala Google account chunein, ya password set karein.`);
-        if ((await c.query(`SELECT 1 FROM user_identities WHERE provider='google' AND subject=$1`, [google.id])).rowCount) throw new AppError(409, 'account_exists', MSG.emailTaken);
-        await c.query(`INSERT INTO user_identities (provider, subject, user_id, email, last_used_at) VALUES ('google',$1,$2,$3,now()) ON CONFLICT (user_id, provider) DO NOTHING`, [google.id, i.user_id, google.email]);
+        const linked = (await c.query<{ user_id: string; subject: string }>(`SELECT user_id, subject FROM user_identities WHERE provider='google' AND (subject=$1 OR user_id=$2)`, [google.id, i.user_id])).rows;
+        if (linked.some((l) => (l.subject === google.id) !== (l.user_id === i.user_id)))
+          throw new AppError(409, 'account_exists', 'Ye Google account kisi aur One account se juda hai. Password se join karein.');
+        if (!linked.length) await c.query(`INSERT INTO user_identities (provider, subject, user_id, email, last_used_at) VALUES ('google',$1,$2,$3,now())`, [google.id, i.user_id, google.email]);
         await c.query('UPDATE users SET email_verified_at=COALESCE(email_verified_at, now()) WHERE id=$1', [i.user_id]);
       } else {
-        if (!pwHash) throw badRequest('Choose a password (at least 10 characters) or continue with Google');
-        await c.query('UPDATE users SET password_hash=$2, updated_at=now() WHERE id=$1', [i.user_id, pwHash]);   // the link may have come by WhatsApp: the email is not confirmed by it
+        if (!pwHash || !b.password) throw badRequest('Choose a password (at least 10 characters) or continue with Google');
+        if (i.has_account) {
+          // an existing account: its own password (the link alone must not open it)
+          if (!(await verifyPassword(b.password, i.password_hash)))
+            throw new AppError(401, 'wrong_password', i.password_hash ? 'Password galat hai. Apne One account ka password daalein, ya Google se join karein.' : 'Is account me password nahi hai; Google (ya Facebook) se sign in hota hai. Google se join karein.');
+        } else {
+          await c.query('UPDATE users SET password_hash=$2, updated_at=now() WHERE id=$1', [i.user_id, pwHash]);   // the link may have come by WhatsApp: the email is not confirmed by it
+        }
       }
       await c.query('UPDATE team_invites SET used_at=now() WHERE id=$1', [i.id]);
-      await c.query(`UPDATE memberships SET status='active' WHERE tenant_id=$1 AND user_id=$2 AND status='invited'`, [i.tenant_id, i.user_id]);
+      await c.query(`UPDATE memberships SET status='active', joined_at=COALESCE(joined_at, now()) WHERE tenant_id=$1 AND user_id=$2 AND status='invited'`, [i.tenant_id, i.user_id]);
       await c.query(`INSERT INTO audit_log (tenant_id, actor_user_id, actor_type, action, entity_type, entity_id, ip) VALUES ($1,$2,'user',$3,'user',$2,$4)`,
         [i.tenant_id, i.user_id, i.purpose === 'set_pin' ? 'team.pin_set' : 'team.invite_accepted', ctx.ip ?? null]);
-      return this.d.identity.sessionFor(c, i.user_id, ctx, i.purpose === 'set_pin' ? 'auth.login_pin' : 'auth.login');
+      return this.d.identity.sessionFor(c, i.user_id, i.tenant_id, ctx, i.purpose === 'set_pin' ? 'auth.login_pin' : 'auth.login');
     });
   }
 }

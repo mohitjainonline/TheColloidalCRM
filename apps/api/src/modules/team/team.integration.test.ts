@@ -1,4 +1,5 @@
-// Integration tests: Team & roles (N1). One email / code = one user = one business; inactive = no sign-in + sessions revoked;
+// Integration tests: Team & roles (N1). One email = one account: a subscriber (owns businesses) or a member (works in them);
+// inactive per business = no sign-in there + that business's sessions revoked;
 // employee code + PIN with lockout; roles and custom roles; nobody changes the owner; an app's own permission end to end.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -53,47 +54,125 @@ async function emailMember(o: Tok, n: string, role: string) {
   return { id: r.json().member.id as string, tok: acc.json() as Tok };
 }
 
-test('MIGRATION: refuses (changes nothing) when a person belongs to two businesses; the database keeps one business per person', { skip }, async () => {
+test('MIGRATION + DATABASE RULES: stops on owner-and-member or two-subscriber members; the database refuses both from now on', { skip }, async () => {
   const sql = readFileSync(fileURLToPath(new URL('../../../../../db/migrations/025_team_roles.sql', import.meta.url)), 'utf8');
   const check = sql.slice(sql.indexOf('DO $$'), sql.indexOf('END $$;') + 'END $$;'.length);
   const a = await owner('mig1'); const b = await owner('mig2');
   const ownerPool = createPool(process.env.DATABASE_OWNER_URL!, 1);
   const c = await ownerPool.connect();
+  const ownerOf = async (t: string) => (await c.query(`SELECT user_id FROM memberships WHERE tenant_id=$1`, [t])).rows[0].user_id;
+  const asAdmin = (t: string, u: string) => c.query(`INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,(SELECT id FROM roles WHERE tenant_id=$1 AND name='admin'))`, [t, u]);
   try {
+    // old data (written before the rule): an owner who is also a member elsewhere
     await c.query('BEGIN');
-    await c.query('DROP INDEX memberships_one_business');
-    const uid = (await c.query(`SELECT user_id FROM memberships WHERE tenant_id=$1`, [a.tenantId])).rows[0].user_id;
-    await c.query(`INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,(SELECT id FROM roles WHERE tenant_id=$1 AND name='admin'))`, [b.tenantId, uid]);
-    await assert.rejects(c.query(check), /N1 migration stopped: 1 user\(s\) belong to more than one business/);
+    await c.query('ALTER TABLE memberships DISABLE TRIGGER memberships_subscriber_rule');
+    await asAdmin(b.tenantId, await ownerOf(a.tenantId));
+    await assert.rejects(c.query(check), /N1 migration stopped: 1 account\(s\) own a business and are also a team member elsewhere/);
+    await c.query('ROLLBACK');
+    // a member working for two subscribers
+    await c.query('BEGIN');
+    await c.query('ALTER TABLE memberships DISABLE TRIGGER memberships_subscriber_rule');
+    const u = (await c.query(`INSERT INTO users (email, full_name) VALUES ($1,'two') RETURNING id`, [mail('mig-two')])).rows[0].id;
+    await asAdmin(a.tenantId, u); await asAdmin(b.tenantId, u);
+    await assert.rejects(c.query(check), /N1 migration stopped: 1 team member\(s\) work for more than one subscriber/);
+    await c.query('ROLLBACK');
   } finally { await c.query('ROLLBACK').catch(() => {}); c.release(); await ownerPool.end(); }
-  // the rule itself
-  const uid = (await admin.query(`SELECT user_id FROM memberships WHERE tenant_id=$1`, [a.tenantId])).rows[0].user_id;
-  await assert.rejects(admin.query(`INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,(SELECT id FROM roles WHERE tenant_id=$1 AND name='admin'))`, [b.tenantId, uid]), /memberships_one_business/);
-  // every business has a short code (prefix of employee codes)
-  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM tenants WHERE short_code IS NULL`)).rows[0].n, 0);
+  // the rules themselves (trigger): a subscriber is never a member elsewhere; a member stays with its first subscriber
+  await assert.rejects(admin.query(`INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,(SELECT user_id FROM memberships WHERE tenant_id=$2),(SELECT id FROM roles WHERE tenant_id=$1 AND name='admin'))`, [b.tenantId, a.tenantId]), /subscriber account cannot be a team member/);
+  const m = (await admin.query(`INSERT INTO users (email, full_name) VALUES ($1,'m') RETURNING id`, [mail('mig-m')])).rows[0].id;
+  await admin.query(`INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,(SELECT id FROM roles WHERE tenant_id=$1 AND name='support'))`, [a.tenantId, m]);
+  assert.equal((await admin.query(`SELECT subscriber_id = (SELECT owner_user_id FROM tenants WHERE id=$2) AS ok FROM users WHERE id=$1`, [m, a.tenantId])).rows[0].ok, true);
+  await assert.rejects(admin.query(`INSERT INTO memberships (tenant_id, user_id, role_id) VALUES ($1,$2,(SELECT id FROM roles WHERE tenant_id=$1 AND name='support'))`, [b.tenantId, m]), /works for one subscriber only/);
+  assert.equal((await admin.query(`SELECT account_type FROM users WHERE email=$1`, [mail('mig1')])).rows[0].account_type, 'subscriber');
+  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM tenants WHERE short_code IS NULL OR owner_user_id IS NULL`)).rows[0].n, 0);
 });
 
-test('ONE EMAIL = ONE BUSINESS: invite, signup and Google refuse an email that already has an account', { skip }, async () => {
-  const a = await owner('one1'); const b = await owner('one2');
-  const sp = await roleId(b.accessToken, 'salesperson');
-  const r = await call('POST', '/v1/team', b.accessToken, { name: 'Taken', roleId: sp, method: 'email', email: mail('one1') });
-  assert.deepEqual([r.statusCode, r.json().error.code, r.json().error.message], [409, 'email_in_use', 'Ye email pehle se One par istemal ho rahi hai. Is member se doosri email maangein.']);
-  const s = await call('POST', '/v1/auth/signup', undefined, { email: mail('one1'), password: PW, fullName: 'x', businessName: 'Second Business' });
-  assert.deepEqual([s.statusCode, s.json().error.message], [409, 'Is email se aapka account pehle se hai. Apna business banane ke liye nayi email se sign up karein.']);
-  // a member's email cannot start a business either (signup, or Google with a non-Gmail address)
-  const m = await emailMember(b, 'one3', 'salesperson');
-  assert.equal((await call('POST', '/v1/auth/signup', undefined, { email: mail('one3'), password: PW, fullName: 'x', businessName: 'Own Shop' })).statusCode, 409);
-  const g = await call('POST', '/v1/auth/google', undefined, { credential: gToken({ email: mail('one3') }), businessName: 'Own Shop' });
-  assert.deepEqual([g.statusCode, g.json().error.code], [409, 'account_exists']);
-  assert.match(g.json().error.message, /nayi email se sign up/);
-  // no workspace choice: login goes straight into the one business; the team list shows only this business
-  const l = await login(mail('one3'), { password: PW });
-  assert.equal(l.json().tenantId, b.tenantId);
-  assert.equal(l.json().needsTenant, undefined);
-  const list = (await call('GET', '/v1/team', b.accessToken)).json();
-  assert.deepEqual(list.members.map((x: { email: string }) => x.email).sort(), [mail('one2'), mail('one3')].sort());
-  assert.ok(!JSON.stringify(list).includes(a.tenantId));
-  assert.equal(m.tok.tenantId, b.tenantId);
+test('SUBSCRIBER: several businesses (signup again with own password, "Add another business"), choice at sign-in, switcher; never a team member', { skip }, async () => {
+  const a = await owner('sub1');
+  // signing up again: a wrong password is refused (no takeover); the account's own password adds a business to it
+  const wrong = await call('POST', '/v1/auth/signup', undefined, { email: mail('sub1'), password: 'not-the-password-1', fullName: 'x', businessName: 'Sub Two' });
+  assert.deepEqual([wrong.statusCode, wrong.json().error.code], [409, 'email_taken']);
+  const two = await call('POST', '/v1/auth/signup', undefined, { email: mail('sub1'), password: PW, fullName: 'x', businessName: 'Sub Two' });
+  assert.equal(two.statusCode, 201, two.body);
+  assert.notEqual(two.json().tenantId, a.tenantId);
+  // "Add another business" from inside
+  const three = await call('POST', '/v1/auth/businesses', a.accessToken, { businessName: 'Sub Three' });
+  assert.equal(three.statusCode, 201, three.body);
+  const list = (await call('GET', '/v1/auth/businesses', three.json().accessToken)).json();
+  assert.equal(list.accountType, 'subscriber');
+  assert.equal(list.data.length, 3);
+  assert.deepEqual([list.data[0].id, list.data[0].last, list.current], [three.json().tenantId, true, three.json().tenantId]);   // the last chosen comes first
+  // sign-in: a choice, then the chosen business
+  const l = (await login(mail('sub1'), { password: PW })).json();
+  assert.equal(l.needsTenant, true);
+  assert.deepEqual(l.tenants.map((t: { role: string }) => t.role), ['owner', 'owner', 'owner']);
+  const into = await call('POST', '/v1/auth/login', undefined, { identifier: mail('sub1'), password: PW, tenantId: a.tenantId });
+  assert.equal(into.json().tenantId, a.tenantId);
+  // switcher: a fresh token for another of the account's businesses; never for someone else's business
+  const sw = await call('POST', '/v1/auth/switch', into.json().accessToken, { tenantId: two.json().tenantId, refreshToken: into.json().refreshToken });
+  assert.equal(sw.json().tenantId, two.json().tenantId);
+  assert.equal((await call('POST', '/v1/auth/refresh', undefined, { refreshToken: into.json().refreshToken })).statusCode, 401);   // the old session ended
+  const other = await owner('sub-other');
+  assert.equal((await call('POST', '/v1/auth/switch', sw.json().accessToken, { tenantId: other.tenantId })).statusCode, 403);
+  // a subscriber is never invited as a team member
+  const inv = await call('POST', '/v1/team', other.accessToken, { name: 'Sub', roleId: await roleId(other.accessToken, 'salesperson'), method: 'email', email: mail('sub1') });
+  assert.deepEqual([inv.statusCode, inv.json().error.code, inv.json().error.message], [409, 'subscriber_email', 'Ye email ek subscriber account hai, team member nahi ban sakti. Is vyakti se doosri email maangein.']);
+  // one business only: straight in, nothing new
+  const solo = (await login(mail('sub-other'), { password: PW })).json();
+  assert.equal(solo.tenantId, other.tenantId);
+});
+
+test('MEMBER: works in several businesses of ONE subscriber (added directly, no invite); another subscriber is refused without naming anyone; never owns a business', { skip }, async () => {
+  const a = await owner('mem1'); const b = await owner('mem2');
+  const a2 = (await call('POST', '/v1/auth/businesses', a.accessToken, { businessName: 'Mem One Second Shop' })).json() as Tok;
+  const m = await emailMember(a, 'mem-ravi', 'salesperson');
+  // another subscriber: refused, and the message names no business
+  const r = await call('POST', '/v1/team', b.accessToken, { name: 'Ravi', roleId: await roleId(b.accessToken, 'accounts'), method: 'email', email: mail('mem-ravi') });
+  assert.deepEqual([r.statusCode, r.json().error.code, r.json().error.message], [409, 'other_team', 'Ye email kisi aur business ki team me hai. Is vyakti se doosri email maangein.']);
+  assert.equal((await call('POST', '/v1/team/existing', b.accessToken, { email: mail('mem-ravi'), roleId: await roleId(b.accessToken, 'accounts') })).statusCode, 404);
+  // the same subscriber's second business: from the owner's list, joins at once (no invite), its own role there
+  const cands = (await call('GET', '/v1/team/candidates', a2.accessToken)).json().data;
+  assert.deepEqual(cands.map((x: { email: string }) => x.email), [mail('mem-ravi')]);
+  const add = await call('POST', '/v1/team/existing', a2.accessToken, { userId: m.id, roleId: await roleId(a2.accessToken, 'accounts') });
+  assert.equal(add.statusCode, 201, add.body);
+  assert.deepEqual([add.json().member.status, add.json().member.role.name, add.json().link], ['active', 'accounts', null]);
+  // typing the email in "Add member" there does the same (already in → clear message)
+  assert.equal((await call('POST', '/v1/team', a2.accessToken, { name: 'Ravi', roleId: await roleId(a2.accessToken, 'support'), method: 'email', email: mail('mem-ravi') })).json().error.code, 'already_member');
+  // sign-in: a choice of the two businesses, each with its own role; switch between them
+  const l = (await login(mail('mem-ravi'), { password: PW })).json();
+  assert.equal(l.needsTenant, true);
+  assert.deepEqual(l.tenants.map((t: { id: string; role: string }) => `${t.id === a.tenantId ? 'A' : 'A2'}:${t.role}`).sort(), ['A2:accounts', 'A:salesperson']);
+  const inA2 = (await call('POST', '/v1/auth/switch', m.tok.accessToken, { tenantId: a2.tenantId })).json();
+  assert.equal(inA2.tenantId, a2.tenantId);
+  assert.equal((await call('POST', '/v1/auth/switch', m.tok.accessToken, { tenantId: b.tenantId })).statusCode, 403);
+  // a member never starts a business: signup, Google, "Add another business"
+  const s = await call('POST', '/v1/auth/signup', undefined, { email: mail('mem-ravi'), password: PW, fullName: 'x', businessName: 'Own Shop' });
+  assert.deepEqual([s.statusCode, s.json().error.code, s.json().error.message], [409, 'member_email', 'Ye email team member ke roop me registered hai. Apna business banane ke liye nayi email se sign up karein.']);
+  const g = await call('POST', '/v1/auth/google', undefined, { credential: gToken({ email: mail('mem-ravi') }), businessName: 'Own Shop' });
+  assert.deepEqual([g.statusCode, g.json().error.code], [409, 'member_email']);
+  assert.equal((await call('POST', '/v1/auth/businesses', m.tok.accessToken, { businessName: 'Own Shop' })).json().error.code, 'member_no_business');
+  assert.equal((await call('GET', '/v1/auth/businesses', m.tok.accessToken)).json().accountType, 'member');
+  // privacy: a business's team list shows only its own people and roles
+  const listA = JSON.stringify((await call('GET', '/v1/team', a.accessToken)).json());
+  assert.ok(!listA.includes(a2.tenantId) && !listA.includes('Mem One Second Shop'));
+  // only the owner sees the list of their other businesses' members
+  const adm = await emailMember(a2, 'mem-admin', 'admin');
+  assert.equal((await call('GET', '/v1/team/candidates', adm.tok.accessToken)).json().error.code, 'owner_only');
+  // inactive in A2 only: A2's sessions end; the account still enters A (straight in: one active business left)
+  await call('POST', `/v1/team/${m.id}/deactivate`, a2.accessToken, {});
+  assert.equal((await call('POST', '/v1/auth/refresh', undefined, { refreshToken: inA2.refreshToken })).statusCode, 401);
+  assert.equal((await call('POST', '/v1/auth/refresh', undefined, { refreshToken: m.tok.refreshToken })).statusCode, 200);   // A's session lives on
+  assert.equal((await login(mail('mem-ravi'), { password: PW })).json().tenantId, a.tenantId);
+  const intoA2 = await call('POST', '/v1/auth/login', undefined, { identifier: mail('mem-ravi'), password: PW, tenantId: a2.tenantId });
+  assert.deepEqual([intoA2.statusCode, intoA2.json().error.code], [403, 'account_inactive']);
+  // a code member: added to the second business with the same code; the code then asks which business
+  const code = (await call('POST', '/v1/team', a.accessToken, { name: 'Raju', roleId: await roleId(a.accessToken, 'support'), method: 'ecode', pin: '4321' })).json().member.employeeCode;
+  assert.deepEqual([(await login(code, { pin: '4321' })).json().tenantId, (await login(code, { pin: '4321' })).json().needsTenant], [a.tenantId, undefined]);
+  const addCode = await call('POST', '/v1/team/existing', a2.accessToken, { employeeCode: code, roleId: await roleId(a2.accessToken, 'support') });
+  assert.deepEqual([addCode.statusCode, addCode.json().member.employeeCode, addCode.json().member.status], [201, code, 'active']);
+  assert.equal((await login(code, { pin: '4321' })).json().needsTenant, true);
+  assert.equal((await call('POST', '/v1/auth/login', undefined, { identifier: code, pin: '4321', tenantId: a2.tenantId })).json().tenantId, a2.tenantId);
+  assert.equal((await call('POST', '/v1/team/existing', b.accessToken, { employeeCode: code, roleId: await roleId(b.accessToken, 'support') })).statusCode, 404);
 });
 
 test('INVITE: single use, expires, Google with the same address accepts; a fresh link replaces the old one', { skip }, async () => {
