@@ -12,7 +12,8 @@ export const GUIDES = [
   { slug: 'whatsapp', icon: '💬', short: 'Connect your WhatsApp Business number; customers order by chat' },
   { slug: 'online-payments', icon: '💳', short: 'Free UPI to your own UPI ID (QR, pay page, UTR check) or Razorpay payment links' },
   { slug: 'ai-assistant', icon: '✨', short: 'Bring your own AI key: questions, order drafts' },
-  { slug: 'connect-other-tools', icon: '🔌', short: 'Zapier, Make, n8n or your own server: signed webhooks' }
+  { slug: 'connect-other-tools', icon: '🔌', short: 'Zapier, Make, n8n or your own server: signed webhooks' },
+  { slug: 'team', icon: '👥', short: 'Add your staff: email or employee code + PIN, roles, inactive when they leave' }
 ] as const;
 
 const DIR = path.resolve(process.cwd(), '../../docs/guides');
