@@ -13,17 +13,18 @@ export const manifest = defineManifest({
   tablePrefix: 'wa_',
   engines: ['postgres', 'mysql', 'sheets'],
   // customers, products and prices are core's; the access token comes from core's vault; orders are the Inventory app's
-  permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr'],
+  permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr', 'payments:pay_link'],
   // core receives Meta's webhook (one address for the platform) and forwards each workspace's part; its worker asks for retries
   provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }],
   // product changes go to the WhatsApp catalog (when one is set up)
   events: { emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'] },
-  ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },
+  ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp templates', path: '/templates', icon: '📝' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },
   needsConnection: 'whatsapp',
   guide: { setupSteps: [
     'You need a WhatsApp Business number in Meta Business Manager (WhatsApp Manager).',
     'In One: App Store → WhatsApp Business → Finish setup: paste the phone number id, the WhatsApp Business Account id and a permanent (system user) access token.',
     'Save each customer\'s WhatsApp number on the customer (Customers). Only known numbers can order; others get a polite reply and your team is told.',
-    'Customers write "menu" to start. Replies from your team go out from the Chats page within the 24-hour window WhatsApp allows.'
+    'Customers write "menu" to start. Replies from your team go out from the Chats page within the 24-hour window WhatsApp allows.',
+    'WhatsApp templates: send the ready-made English + Hindi templates to Meta in one click; once approved, send them to any customer at any time.'
   ] }
 });

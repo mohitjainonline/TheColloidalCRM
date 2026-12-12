@@ -6,7 +6,9 @@ import { manifest } from './manifest.js';
 import { schema } from './schema.js';
 import { emptyState, placeOrder, runBot, type BotState } from './bot.js';
 import { MetaCatalogApi, catalogModule, type CatalogApi } from './catalog.js';
-import { MetaGraphSender, PermanentSendError, TransientSendError, type WhatsAppSender } from './meta.js';
+import { MetaGraphSender, PermanentSendError, TransientSendError, type TemplateMessage, type WhatsAppSender } from './meta.js';
+import { MetaTemplateApi, type TemplateApi } from './templates.js';
+import { templatesModule } from './template-routes.js';
 
 export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
 
@@ -35,7 +37,11 @@ const inboundBody = z.object({
   messages: z.array(z.object({ id: z.string().min(1).max(200), from: z.string().regex(/^\d{6,20}$/), waAccountId: uuid, profileName: z.string().max(200).optional(), type: z.string().max(40), text: z.string().max(5000).optional(),
     // a cart from the WhatsApp catalog: retailer ids are our product ids
     order: z.object({ catalogId: z.string().max(40), items: z.array(z.object({ retailerId: z.string().max(100), quantity: z.number().int().min(0).max(100000) })).max(100), text: z.string().max(1000).optional() }).optional() })).max(100).default([]),
-  statuses: z.array(z.object({ id: z.string().min(1).max(200), status: z.enum(['sent', 'delivered', 'read', 'failed']), errorTitle: z.string().max(300).optional() })).max(500).default([])
+  statuses: z.array(z.object({ id: z.string().min(1).max(200), status: z.enum(['sent', 'delivered', 'read', 'failed']), errorTitle: z.string().max(300).optional() })).max(500).default([]),
+  // template changes from Meta (status / quality / category), for this workspace's WhatsApp Business Account (P40)
+  templates: z.array(z.object({ wabaId: z.string().max(40), field: z.enum(['status', 'quality', 'category']), templateId: z.string().regex(/^\d{1,30}$/), name: z.string().max(512).optional(),
+    language: z.string().max(20).optional(), event: z.string().max(40).optional(), reason: z.string().max(80).nullable().optional(), detail: z.string().max(500).nullable().optional(),
+    quality: z.string().max(20).optional(), category: z.string().max(40).optional() })).max(200).default([])
 });
 type Inbound = z.infer<typeof inboundBody>['messages'][number];
 
@@ -45,7 +51,7 @@ type Inbound = z.infer<typeof inboundBody>['messages'][number];
  * keeps the conversations, messages and consents, runs the ordering bot and sends replies with the workspace's own access
  * token (from core's vault). Core's worker calls `flush` regularly so a temporarily failed send is retried.
  */
-export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; sender?: WhatsAppSender; catalogApi?: CatalogApi; graphVersion?: string; logger?: boolean }) {
+export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; sender?: WhatsAppSender; catalogApi?: CatalogApi; templateApi?: TemplateApi; graphVersion?: string; logger?: boolean }) {
   const { core, stores } = o;
   const sender = o.sender ?? new MetaGraphSender(o.graphVersion ?? process.env.META_GRAPH_VERSION ?? 'v21.0');
 
@@ -163,8 +169,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
   /**
    * Sends this workspace's queued messages. Rows are claimed with FOR UPDATE SKIP LOCKED, so the fast path (right after a
    * message) and the retry path (core's worker) never send the same message twice. Policy is checked at send time:
-   * number still connected, 24-hour window, customer opt-out. (Messages outside the window need an approved template,
-   * which is not built yet, so they are refused, not faked.)
+   * number still connected, 24-hour window (approved templates excepted, P40), customer opt-out.
    */
   const flush = async (tenantId: string, limit = 50): Promise<number> => {
     const accounts = new Map((await core.connections.list(tenantId, 'whatsapp')).map((c) => [String(c.config.waAccountId), { token: c.secrets.accessToken, phoneNumberId: String(c.config.phoneNumberId) }]));
@@ -174,7 +179,8 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
       const convs = queued.length ? new Map((await db.find('conversations', { id: { in: [...new Set(queued.map((q) => q.conversation_id))] } })).map((c) => [c.id as string, c])) : new Map();
       const rows = queued.flatMap((q) => {
         const c = convs.get(q.conversation_id as string);
-        return c ? [{ id: q.id as string, body: q.body as string, attempts: q.attempts as number, force_send: q.force_send as boolean, contact_address: c.contact_address as string,
+        const template = (typeof q.template === 'string' ? JSON.parse(q.template) : q.template) as (TemplateMessage & { category?: string }) | null;
+        return c ? [{ id: q.id as string, body: q.body as string, attempts: q.attempts as number, force_send: q.force_send as boolean, contact_address: c.contact_address as string, template: q.type === 'template' ? template : null,
           window_expires_at: c.window_expires_at as Date | null, customer_id: c.customer_id as string | null, wa_account_id: c.wa_account_id as string }] : [];
       });
       let sent = 0;
@@ -182,12 +188,17 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const fail = (reason: string) => db.update('messages', { id: m.id }, { status: 'failed', error: reason });
         const acc = accounts.get(m.wa_account_id);
         if (!acc?.token) { await fail('connection_disconnected'); continue; }
-        if (!m.window_expires_at || new Date(m.window_expires_at).getTime() < Date.now()) { await fail('outside_24h_window_template_required'); continue; }
+        // an approved template may go outside the 24-hour window (WhatsApp's rule); anything else may not
+        if (!m.template && (!m.window_expires_at || new Date(m.window_expires_at).getTime() < Date.now())) { await fail('outside_24h_window_template_required'); continue; }
+        if (m.template && !sender.sendTemplate) { await fail('template_send_unavailable'); continue; }
         if (m.customer_id && !m.force_send) {
           if ((await latestConsent(db, m.customer_id)) === 'opted_out') { await fail('customer_opted_out'); continue; }
         }
         try {
-          const r = await sender.sendText({ accessToken: acc.token, phoneNumberId: acc.phoneNumberId, to: m.contact_address.replace(/^\+/, ''), body: m.body });
+          const to = m.contact_address.replace(/^\+/, '');
+          const r = m.template
+            ? await sender.sendTemplate!({ accessToken: acc.token, phoneNumberId: acc.phoneNumberId, to, template: { name: m.template.name, language: m.template.language, components: m.template.components ?? [] } })
+            : await sender.sendText({ accessToken: acc.token, phoneNumberId: acc.phoneNumberId, to, body: m.body });
           await db.update('messages', { id: m.id }, { status: 'sent', provider_message_id: r.messageId, error: null, attempts: { inc: 1 } });
           sent++;
         } catch (e) {
@@ -224,6 +235,11 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
     return { store, conv, open: !!conv.window_expires_at && new Date(conv.window_expires_at).getTime() > Date.now() };
   };
 
+  // the workspace's message templates (P40): made, approved and sent from One, in the subscriber's own WhatsApp account
+  const templates = templatesModule({ core, stores, api: o.templateApi ?? new MetaTemplateApi(o.graphVersion ?? process.env.META_GRAPH_VERSION ?? 'v21.0'),
+    canSee: async (ctx, customerId) => { const v = await visibleCustomers(ctx); return !v || v.has(customerId); },
+    sendNow: (tid) => flush(tid), tick });
+
   // the workspace's products in its WhatsApp catalog
   const catalog = catalogModule({ core, stores, api: o.catalogApi ?? new MetaCatalogApi(o.graphVersion ?? process.env.META_GRAPH_VERSION ?? 'v21.0') });
   // a product changed in the CRM: mark it, and send it to the catalog after this event is recorded (a missed one is caught by "Sync now")
@@ -247,6 +263,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const results: string[] = [];
         for (const m of b.messages) results.push(await ingest(tid, m, currency));
         for (const s of b.statuses) await applyStatus(tid, s);
+        await templates.applyEvents(tid, b.templates);
         // fast path: send the replies now; a failure is retried by the regular flush, never reported to Meta
         if (b.messages.length) await flush(tid).catch((e) => req.log.error({ err: e }, 'whatsapp send failed'));
         return { results };
@@ -266,7 +283,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const conv = (await store.records(({ rec }) => rec.find('conversations', { customer_id: b.customerId }, { orderBy: [['last_message_at', 'desc']], limit: 1 })))[0];
         if (!conv) throw new HttpError(422, 'no_conversation', 'This customer has not written on WhatsApp yet.');
         if (!conv.window_expires_at || new Date(conv.window_expires_at as Date).getTime() < Date.now())
-          throw new HttpError(422, 'outside_24h_window', 'The 24-hour window is closed; an approved template is required (not available yet)');
+          throw new HttpError(422, 'outside_24h_window', 'More than 24 hours since the customer wrote: send an approved template instead (WhatsApp templates).');
         if ((await store.records(({ rec }) => latestConsent(rec, b.customerId))) === 'opted_out') throw new HttpError(422, 'customer_opted_out', 'This customer asked for no messages (STOP).');
         const id = uuidv7();
         await store.records(({ rec }) => rec.insert('messages', { id, conversation_id: conv.id as string, direction: 'out', type: 'text', body: b.text, status: 'queued', provider_message_id: null,
@@ -283,6 +300,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
     },
     routes: (app) => {
       catalog.routes(app);
+      templates.routes(app);
       // the team's inbox
       app.get('/conversations', async (req) => {
         requirePerm(req.ctx, 'comms.read');
@@ -304,7 +322,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         requirePerm(req.ctx, 'comms.send');
         const { text } = z.object({ text: z.string().trim().min(1).max(1000) }).strict().parse(req.body);
         const { store, conv, open } = await conversationFor(req);
-        if (!open) throw new HttpError(422, 'outside_24h_window', 'The 24-hour window is closed; an approved template is required (not available yet)');
+        if (!open) throw new HttpError(422, 'outside_24h_window', 'More than 24 hours since the customer wrote: send an approved template instead (WhatsApp templates).');
         const id = uuidv7();
         await store.records(({ rec }) => rec.insert('messages', { id, conversation_id: conv.id, direction: 'out', type: 'text', body: text, status: 'queued', provider_message_id: null,
           error: null, attempts: 0, force_send: false, sent_by: req.ctx.userId ?? null, created_at: tick() }));
