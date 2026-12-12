@@ -1,0 +1,14 @@
+# Daily error review
+
+`deploy/error-digest.sh` (timer `crm-error-digest`, 03:20 UTC, installed by `deploy/install-error-digest.sh`) writes
+`/data/reports/errors-YYYYMMDD.md` (root-only, 60 days): containers + restarts, disk, backup timers, warnings/errors
+from every crm-* app grouped by message/code/route (query strings and long tokens cut out), Postgres and Caddy errors.
+A scheduled review (09:17 IST, this Claude session) reads it, fixes code issues with tests (commit, no deploy) and reports.
+
+## Known noise (do not re-investigate)
+- `outbox drain failed [28P01]` / `store unreachable` in an app + Postgres `password authentication failed`, a burst
+  for ~40 s right after a workspace is deleted (its database roles are dropped; the SDK forgets the tenant within ~40 s).
+- `Failed to find Server Action` in crm-web: a browser tab opened before a web deploy; goes away on reload.
+- `google sheet connect failed [google_sheet_failed]` / `google_sheets_api_disabled`: until the Google Sheets API is
+  enabled in Google Cloud project thecolloidal (owner's action, 2026-12-12).
+- Caddy `tls` info lines about ACME renewal information: normal.
