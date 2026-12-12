@@ -64,6 +64,7 @@ export interface Deps {
   otpSender?: OtpSender;
   dataStoreHooks?: DataStoreHooks; // tests only
   appFetch?: typeof fetch;      // HTTP client the apps gateway uses to reach app containers (tests only)
+  openRouterFetch?: typeof fetch; // HTTP client for OpenRouter's key exchange (tests inject a fake)
   googleFetch?: typeof fetch;   // HTTP client for Google's OAuth and Sheets APIs (tests inject a fake Google)
   metaFetch?: typeof fetch;     // HTTP client for Meta's Graph API (Embedded Signup; tests inject a fake Meta)
   platformRazorpay?: PlatformRazorpay; // the platform's Razorpay client for SaaS billing (tests inject a fake)
@@ -71,7 +72,7 @@ export interface Deps {
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, openRouterFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -161,7 +162,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await productPhotoRoutes(app, { pool: router, drive, googleStart: (tid, uid) => google.start(tid, uid, 'products', 'drive_photos'), ...photos });
   await pricingRoutes(app, router);
   await goneRoutes(app);   // old order / invoice / payment / stock routes: 410, they live in the Inventory app (13f)
-  await connectionRoutes(app, pool, vault, gate);
+  await connectionRoutes(app, pool, vault, gate, openRouterFetch);
   await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory });
   await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement

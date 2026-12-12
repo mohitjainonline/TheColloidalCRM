@@ -67,7 +67,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // its own container (apps/ai, P18); the AI connections (keys) stay in core's vault
   { slug: 'ai', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
     name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
-    description: 'Bring your own AI (OpenAI, Claude, Gemini or Azure). Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
+    description: 'Your own AI account: one "Connect with OpenRouter" button (Claude, Gemini, OpenAI), or your own OpenAI / Claude / Gemini / Azure key. Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
   // its own container (apps/webhooks, P19): consumes every public event from the bus; secrets sealed by core's vault
   { slug: 'webhooks', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault'],
@@ -105,8 +105,8 @@ const GUIDES: Record<string, string[]> = {
     'In One: App Store → WhatsApp Business → Finish setup: paste the phone number id, the WhatsApp Business Account id and a permanent (system user) access token.',
     'Save each customer\'s WhatsApp number on the customer. Only known numbers can order; others get a polite reply and your team is told.',
     'Customers write "menu" to start. Your team replies from WhatsApp chats within the 24 hours WhatsApp allows after the customer\'s last message.'],
-  ai: ['Get an API key from OpenAI, Anthropic, Google (Gemini) or Azure OpenAI.',
-    'In One: App Store → AI assistant → Finish setup: choose the provider and model, paste the key and press "Test". The provider bills you directly; we add nothing.',
+  ai: ['In One: App Store → AI assistant → Finish setup → "Connect with OpenRouter": sign in at OpenRouter and press Allow. Nothing to copy or type.',
+    'Add a little credit at openrouter.ai → Credits. OpenRouter bills you directly; we add nothing. (Already have an OpenAI, Claude, Gemini or Azure key? Use "Advanced" instead.)',
     'Optional: add a second provider as "fallback"; it is used only when the first one fails.',
     'Open the Assistant page: ask a question or paste a customer message to get an order draft. Nothing happens until you confirm.'],
   webhooks: ['Add the web address of your Zapier, Make or n8n hook, or your own server.', 'Choose the events to send. Every message is signed so the receiver can check it came from us.'],

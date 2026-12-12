@@ -33,6 +33,7 @@ async function post(fetchImpl: FetchLike, url: string, headers: Record<string, s
 
 export function statusToError(status: number): AiError {
   if (status === 401 || status === 403) return new AiError('auth', 'The AI provider rejected the API key (check the key and its permissions)');
+  if (status === 402) return new AiError('rate_limited', 'Your AI account has no credit left (add credit with your AI provider, e.g. openrouter.ai → Credits)');
   if (status === 429) return new AiError('rate_limited', 'The AI provider rate limit or quota was reached', true);
   if (status === 408) return new AiError('timeout', 'The AI provider timed out', true);
   if (status >= 500 || status === 529) return new AiError('provider_error', `The AI provider is unavailable (status ${status})`, true);
@@ -76,6 +77,16 @@ export const azureOpenai: ProviderAdapter = {
   }
 };
 
+// ---------------------------------------------------------------- OpenRouter (OpenAI-compatible Chat Completions)
+// The key comes from OpenRouter's own "Connect" window (OAuth PKCE, done by core): the subscriber types nothing.
+// Billed to the subscriber's OpenRouter account. Model ids look like "openai/gpt-4o-mini"; "openrouter/auto" lets OpenRouter pick.
+export const openrouter: ProviderAdapter = {
+  async call(conn, req, f, t) {
+    const json = await post(f, 'https://openrouter.ai/api/v1/chat/completions', { authorization: `Bearer ${conn.secrets.apiKey}`, 'X-OpenRouter-Title': 'One' }, openAiBody(conn.config.model, req), t);
+    return parseOpenAi(json, conn.config.model);
+  }
+};
+
 // ---------------------------------------------------------------- Anthropic (Messages)
 export const anthropic: ProviderAdapter = {
   async call(conn, req, f, t) {
@@ -107,4 +118,4 @@ export const gemini: ProviderAdapter = {
   }
 };
 
-export const PROVIDERS: Record<AiProviderId, ProviderAdapter> = { openai, anthropic, gemini, azure_openai: azureOpenai };
+export const PROVIDERS: Record<AiProviderId, ProviderAdapter> = { openai, anthropic, gemini, azure_openai: azureOpenai, openrouter };

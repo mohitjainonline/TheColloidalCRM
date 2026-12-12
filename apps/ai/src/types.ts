@@ -1,4 +1,4 @@
-export type AiProviderId = 'openai' | 'anthropic' | 'gemini' | 'azure_openai';
+export type AiProviderId = 'openai' | 'anthropic' | 'gemini' | 'azure_openai' | 'openrouter';
 
 export interface AiMessage { role: 'user' | 'assistant'; content: string }
 export interface AiRequest {

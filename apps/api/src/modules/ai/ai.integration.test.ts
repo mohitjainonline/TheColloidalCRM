@@ -38,12 +38,21 @@ const fakeFetch = (async (input: string, init: RequestInit) => {
   return new Response(JSON.stringify(build(`Summary: looks fine (from ${url.hostname})`)), { status: 200, headers: { 'content-type': 'application/json' } });
 }) as unknown as typeof fetch;
 
+// fake OpenRouter key exchange (POST https://openrouter.ai/api/v1/auth/keys)
+const orCalls: { url: string; body: any }[] = [];
+const OR_KEY = `sk-or-v1-${randomUUID().replace(/-/g, '')}`;
+const openRouterFetch = (async (input: string, init: RequestInit) => {
+  const body = JSON.parse(String(init.body)); orCalls.push({ url: String(input), body });
+  if (body.code !== 'good-code-123') return new Response(JSON.stringify({ error: { message: 'Invalid code or code_verifier' } }), { status: 403 });
+  return new Response(JSON.stringify({ key: OR_KEY }), { status: 200, headers: { 'content-type': 'application/json' } });
+}) as unknown as typeof fetch;
+
 let app: FastifyInstance;
 let admin: Pool;
 let h: CoreWithInventory;   // the summary's balances and orders come from the Inventory app
 before(async () => {
   if (!enabled) return;
-  h = await coreWithInventory({ ai: { aiFetch: fakeFetch, aiSleep: async () => {} } });
+  h = await coreWithInventory({ openRouterFetch, ai: { aiFetch: fakeFetch, aiSleep: async () => {} } });
   app = h.core; admin = h.admin;
 });
 after(async () => { if (h) await h.close(); });
@@ -183,6 +192,38 @@ test('every provider is reachable through the same gateway with its own wire for
     assert.equal(r.json().provider, provider);
     assert.match(r.json().summary, new RegExp(host.replace(/\./g, '\\.')));
   }
+});
+
+test('OPENROUTER: "Connect with OpenRouter" swaps the one-time code for a key on the server; the key is kept encrypted and used for the chosen model', { skip }, async () => {
+  resetFake(); orCalls.length = 0;
+  const { t, cust } = await setup('ai-or');
+  const verifier = 'v'.repeat(43);
+  // a bad PKCE verifier is refused before OpenRouter is asked
+  assert.equal((await call('POST', '/v1/connections/ai/openrouter', t.accessToken, { code: 'good-code-123', codeVerifier: 'short' })).statusCode, 400);
+  assert.equal(orCalls.length, 0);
+  // an expired / used code: a clear message, nothing saved
+  const bad = await call('POST', '/v1/connections/ai/openrouter', t.accessToken, { code: 'old-code-999', codeVerifier: verifier });
+  assert.deepEqual([bad.statusCode, bad.json().error.code], [400, 'openrouter_code_invalid']);
+  assert.equal((await admin.query(`SELECT 1 FROM connections WHERE tenant_id=$1 AND kind='ai'`, [t.tenantId])).rowCount, 0);
+
+  const ok = await call('POST', '/v1/connections/ai/openrouter', t.accessToken, { code: 'good-code-123', codeVerifier: verifier, model: 'anthropic/claude-haiku-5.5' });
+  assert.equal(ok.statusCode, 201, ok.body);
+  assert.deepEqual([ok.json().provider, ok.json().config.model, ok.json().config.role, ok.json().label], ['openrouter', 'anthropic/claude-haiku-5.5', 'primary', 'OpenRouter']);
+  assert.ok(!ok.body.includes(OR_KEY), 'the key came back to the browser');
+  assert.deepEqual(orCalls.at(-1), { url: 'https://openrouter.ai/api/v1/auth/keys', body: { code: 'good-code-123', code_verifier: verifier, code_challenge_method: 'S256' } });
+  const row = (await admin.query(`SELECT secret_enc FROM connections WHERE id=$1`, [ok.json().id])).rows[0];
+  assert.ok(!row.secret_enc.includes(Buffer.from(OR_KEY)), 'key stored in plaintext');
+
+  const r = await summary(t, cust.id);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(calls.at(-1)!.url, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(calls.at(-1)!.headers.authorization, `Bearer ${OR_KEY}`);
+  assert.equal(calls.at(-1)!.body.model, 'anthropic/claude-haiku-5.5');
+  assert.equal(r.json().provider, 'openrouter');
+
+  // a salesperson cannot connect
+  const sp = await userWithRole(t.tenantId, 'salesperson', 'ai-or-sp');
+  assert.equal((await call('POST', '/v1/connections/ai/openrouter', sp.token, { code: 'good-code-123', codeVerifier: verifier })).statusCode, 403);
 });
 
 test('ACCESS: summary needs ai.use and respects record-level customer access; nothing is sent when refused', { skip }, async () => {

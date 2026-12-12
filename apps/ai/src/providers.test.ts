@@ -34,6 +34,18 @@ test('openai: endpoint, bearer auth, system message, max_completion_tokens; pars
   assert.deepEqual(r, { text: 'Hello!', model: 'gpt-x', usage: { inputTokens: 12, outputTokens: 3 } });
 });
 
+test('openrouter: OpenAI-compatible endpoint, bearer auth, app title, the chosen model; parses text and usage', async () => {
+  const { f, seen } = fakeFetch(() => json({ model: 'openai/gpt-4o-mini', choices: [{ message: { content: 'Namaste' }, finish_reason: 'stop' }], usage: { prompt_tokens: 9, completion_tokens: 2 } }));
+  const r = await call(conn('openrouter', { model: 'openrouter/auto' }), f);
+  assert.equal(seen[0]!.url, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(seen[0]!.headers.authorization, `Bearer ${KEY}`);
+  assert.equal(seen[0]!.headers['X-OpenRouter-Title'], 'One');
+  assert.deepEqual([seen[0]!.body.model, seen[0]!.body.messages[0].role], ['openrouter/auto', 'system']);
+  assert.equal(seen[0]!.init.redirect, 'error');
+  assert.deepEqual(r, { text: 'Namaste', model: 'openai/gpt-4o-mini', usage: { inputTokens: 9, outputTokens: 2 } });
+  await assert.rejects(call(conn('openrouter'), fakeFetch(() => json({ error: { message: 'no credits' } }, 402)).f), (e: AiError) => e.code === 'rate_limited' && !e.retryable && /no credit/.test(e.message));
+});
+
 test('openai: content_filter, empty and malformed answers are normalized', async () => {
   await assert.rejects(call(conn('openai'), fakeFetch(() => json({ choices: [{ message: { content: null }, finish_reason: 'content_filter' }] })).f), (e: AiError) => e.code === 'content_blocked' && !e.retryable);
   await assert.rejects(call(conn('openai'), fakeFetch(() => json({ choices: [{ message: { content: '  ' }, finish_reason: 'stop' }] })).f), (e: AiError) => e.code === 'provider_error' && e.retryable);

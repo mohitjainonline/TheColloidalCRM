@@ -33,7 +33,7 @@ export async function catalogRoutes(app: FastifyInstance, d: AppOpDeps & { pool:
     const hooks = (await d.gate.has(req.user.tid, 'webhooks')) ? await callAppOp<{ endpoints: number }>(d, 'webhooks', 'counts', req.user.tid, {}).then((r) => r.endpoints, () => 0) : 0;
     const items: Item[] = [
       { id: 'database', category: 'Data', name: 'Your database (Postgres)', description: 'Keep your business data (customers, orders, stock, invoices, payments) in your own PostgreSQL database.', status: 'available', connected: n0 },
-      { id: 'ai', category: 'AI', name: 'Your AI (OpenAI, Claude, Gemini, Azure)', description: 'Bring your own key. Powers the assistant and order drafting.', status: 'available', connected: n('ai') },
+      { id: 'ai', category: 'AI', name: 'Your AI (OpenRouter, OpenAI, Claude, Gemini, Azure)', description: 'One button with OpenRouter, or your own key. Powers the assistant and order drafting.', status: 'available', connected: n('ai') },
       { id: 'whatsapp', category: 'Messaging', name: 'WhatsApp Business (Meta Cloud API)', description: 'Receive orders and send replies on your own number.', status: 'available', connected: n('whatsapp'), webhookPath: '/api/webhooks/whatsapp' },
       { id: 'razorpay', category: 'Payments', name: 'Razorpay', description: 'Payment links and automatic payment recording.', status: 'available', connected: n('payment', 'razorpay'), webhookPath: '/api/webhooks/payments/{connectionId}' },
       { id: 'webhooks', category: 'Automation', name: 'Webhooks (Zapier, Make, n8n, your own server)', description: 'Send signed events (orders, invoices, payments) to any URL.', status: 'available', connected: hooks },

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, can, errText } from '../../../lib/api';
 import { Modal, PageHead, useToast, useWorkspace, type PluginRow } from '../../ui';
-import { AiPanel, AppDatabasePanel, RazorpayPanel, WebhooksPanel, WhatsAppPanel } from '../integrations/panels';
+import { AiPanel, finishOpenRouter, AppDatabasePanel, RazorpayPanel, WebhooksPanel, WhatsAppPanel } from '../integrations/panels';
 
 /** The public setup guides (P32, www.thecolloidal.com/guides), per app. */
 const GUIDES_URL = 'https://www.thecolloidal.com/guides';
@@ -48,6 +48,14 @@ export default function Apps() {
     else toast(why[q.get('reason') ?? ''] ?? 'Google Sheet could not be connected. Try again.', true);
     window.history.replaceState(null, '', '/app/apps');
     void refresh();
+  }, [toast, refresh]);
+  // back from OpenRouter after "Connect with OpenRouter" (AI assistant): finish on the server, say how it went
+  useEffect(() => {
+    finishOpenRouter().then((r) => {
+      if (!r) return;
+      if (r === 'connected') toast('AI connected with OpenRouter. The assistant is ready.'); else toast(r, true);
+      void refresh();
+    });
   }, [toast, refresh]);
   const nameOf = (slug: string) => plugins.find((x) => x.slug === slug)?.name ?? slug;
   const names = (l: string[]) => l.map(nameOf).join(', ');

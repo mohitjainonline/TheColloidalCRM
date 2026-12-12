@@ -1,15 +1,28 @@
 # AI assistant: setup guide
 
-Ask questions in plain words ("Sharma Traders ka balance kitna hai?"), or paste a customer's message and get an order draft. It uses **your own** AI provider account: you choose the provider, the provider bills you directly, and One adds nothing on top.
+Ask questions in plain words ("Sharma Traders ka balance kitna hai?"), or paste a customer's message and get an order draft. It uses **your own** AI account: the AI company bills you directly, and One adds nothing on top.
 
 ## What you need
 
-- An API key from one of: **OpenAI**, **Anthropic (Claude)**, **Google (Gemini)** or **Azure OpenAI**.
+- An **OpenRouter** account (free to make; you can sign in with Google). OpenRouter gives one account for all the main AI models: Claude, Gemini, OpenAI. You add a little credit there and pay only for what you use.
+- Or, if you already have one: an API key from **OpenAI**, **Anthropic (Claude)**, **Google (Gemini)** or **Azure OpenAI**.
 - For balances, order status and order drafts: the **Inventory** app. Without it, the assistant can still find customers and summarise what core knows.
 
-## 1. Connect your AI provider
+## 1. Connect your AI
+
+**The easy way (nothing to type):**
 
 1. In One, open the **App Store**, add **AI assistant** and press **Finish setup**.
+2. Pick a model (the first one, **Claude Haiku**, is fast and costs the least) and press **Connect with OpenRouter**.
+3. OpenRouter's own page opens. Sign in (or make an account), optionally set a spending limit, and press **Allow**.
+4. You come back to One already connected. Press **Test** if you like.
+5. Add credit at **openrouter.ai → Credits**. Without credit OpenRouter refuses and the assistant says "Your AI account has no credit left".
+
+You can change the model later in the same place. To stop, press **Disconnect** in One and delete the "One" key at **openrouter.ai → Keys**.
+
+**With your own key (Advanced):**
+
+1. Open **Advanced: use a key from OpenAI, Claude, Gemini or Azure** under the button.
 2. Choose the provider and type the **model name** exactly as your provider calls it (for example `gpt-4o-mini`, `claude-sonnet-4-5`, `gemini-2.0-flash`). For Azure, also the endpoint (`https://<resource>.openai.azure.com`), the deployment and the API version.
 3. Paste the **API key** and save. Press **Test**: you should see "OK" with the model name.
 
@@ -39,6 +52,7 @@ Each workspace has limits so a mistake cannot run up your provider bill: by defa
 ## Something is not working
 
 - **"AI is not configured"**: step 1 is not done, or the key was removed.
+- **"Your AI account has no credit left"**: add credit at openrouter.ai → Credits (or with your AI provider).
 - **"The AI provider rejected the API key"**: the key is wrong or expired. Fix it at the provider, connect again, and press **Test**; the connection is used again once the test passes.
 - **"Daily AI … limit reached"**: the workspace's limit; it resets after 24 hours.
 - **The answer "could not be understood"**: try again or rephrase; some small models do not follow instructions well, a larger model helps.

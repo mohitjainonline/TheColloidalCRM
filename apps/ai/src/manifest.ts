@@ -18,8 +18,8 @@ export const manifest = defineManifest({
   events: { emits: [], consumes: [] },
   needsConnection: 'ai',
   guide: { setupSteps: [
-    'Get an API key from OpenAI, Anthropic, Google (Gemini) or Azure OpenAI.',
-    'In One: App Store → AI assistant → Finish setup: choose the provider, the model and paste the key. Press "Test".',
+    'In One: App Store → AI assistant → Finish setup → "Connect with OpenRouter": sign in at OpenRouter and press Allow. Nothing to copy or type.',
+    'Add a little credit at openrouter.ai → Credits (OpenRouter bills you directly). Already have an OpenAI, Claude, Gemini or Azure key? Use "Advanced" instead.',
     'Optional: add a second provider as "fallback"; it is used only when the first one fails (never for blocked or bad requests).',
     'Use the Assistant page: ask questions ("Sharma ka balance?") or paste a customer message to get an order draft. Nothing happens until you confirm.'
   ] }

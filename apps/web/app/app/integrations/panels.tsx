@@ -15,9 +15,43 @@ const copy = (t: string) => { try { navigator.clipboard.writeText(t); } catch { 
 
 // ---------------------------------------------------------------- AI
 const PROVIDERS = [['openai', 'OpenAI'], ['anthropic', 'Anthropic (Claude)'], ['gemini', 'Google Gemini'], ['azure_openai', 'Azure OpenAI']];
+/** Models offered after "Connect with OpenRouter" (ids as OpenRouter lists them, checked 2026-12-12; any valid id still works). */
+export const OPENROUTER_MODELS: [string, string][] = [
+  ['anthropic/claude-haiku-5.5', 'Claude Haiku: fast, lowest cost (recommended)'],
+  ['google/gemini-3.8-flash', 'Google Gemini Flash'],
+  ['openai/gpt-5.6-luna', 'OpenAI GPT Luna'],
+  ['anthropic/claude-sonnet-5.5', 'Claude Sonnet: smarter, costs more'],
+  ['openrouter/auto', 'Let OpenRouter choose']
+];
+const OR_KEY = 'one.openrouter';
+const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+/** OpenRouter's own window (OAuth PKCE): the subscriber signs in there and presses Allow; One gets a key for their account. */
+async function startOpenRouter(model: string) {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+  const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  sessionStorage.setItem(OR_KEY, JSON.stringify({ verifier, state, model, at: Date.now() }));
+  const q = new URLSearchParams({ callback_url: `${origin()}/app/apps`, code_challenge: challenge, code_challenge_method: 'S256', key_label: 'One', state });
+  window.location.href = `https://openrouter.ai/auth?${q}`;
+}
+/** Back from OpenRouter on /app/apps: swaps the one-time code for the key (on the server) when the state matches. */
+export async function finishOpenRouter(): Promise<null | 'connected' | string> {
+  const q = new URLSearchParams(window.location.search);
+  const code = q.get('code'), state = q.get('state');
+  const saved = sessionStorage.getItem(OR_KEY);
+  if (!code || !saved) return null;
+  sessionStorage.removeItem(OR_KEY);
+  window.history.replaceState(null, '', '/app/apps');
+  let s: { verifier: string; state: string; model: string; at: number };
+  try { s = JSON.parse(saved); } catch { return 'That OpenRouter sign-in could not be finished. Press "Connect with OpenRouter" again.'; }
+  if (s.state !== state || Date.now() - s.at > 15 * 60_000) return 'That OpenRouter sign-in expired. Press "Connect with OpenRouter" again.';
+  try { await api('/v1/connections/ai/openrouter', { body: { code, codeVerifier: s.verifier, model: s.model } }); return 'connected'; }
+  catch (x) { return errText(x); }
+}
 export function AiPanel({ onChange }: { onChange: () => void }) {
   const [conns, setConns] = useState<any[]>([]); const [status, setStatus] = useState<any>(null);
   const [f, setF] = useState({ provider: 'openai', model: '', apiKey: '', endpoint: '', deployment: '', apiVersion: '' });
+  const [orModel, setOrModel] = useState(OPENROUTER_MODELS[0]![0]);
   const load = useCallback(() => {
     api('/v1/connections').then((r) => setConns(r.data.filter((c: any) => c.kind === 'ai' && c.status !== 'disconnected'))).catch(() => {});
     api('/v1/apps/ai/status').then(setStatus).catch(() => {}); onChange();
@@ -30,22 +64,36 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
     await act(async () => { await api('/v1/connections', { body: { kind: 'ai', provider: f.provider, secrets: { apiKey: f.apiKey }, config } }); setF({ ...f, apiKey: '', model: '' }); }, 'Connected. The key is stored encrypted and is never shown again.');
   }
   return (<div>
-    <p className="muted">Bring your own AI: usage is billed by your provider. The platform never supplies or uses a key of its own.</p>
+    <p className="muted">Your own AI account: usage is billed to you by the AI company. One never uses a shared key.</p>
     {status && <div className="panel">{status.configured ? `Active: ${status.provider} / ${status.model}. Last 24h: ${status.last24h.requests} requests, ${status.last24h.tokens} tokens.` : 'No AI provider connected.'}</div>}
     {conns.length > 0 && <div className="panel"><table><thead><tr><th>Provider</th><th>Model</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
-      {conns.map((c) => <tr key={c.id}><td>{c.provider}</td><td>{c.config.model}</td>
+      {conns.map((c) => <tr key={c.id}><td>{c.provider === 'openrouter' ? 'OpenRouter' : c.provider}</td>
+        <td>{c.provider === 'openrouter' ? <select value={c.config.model} onChange={(e) => act(() => api(`/v1/ai/connections/${c.id}`, { method: 'PATCH', body: { model: e.target.value } }), 'Model changed')}>
+          {(OPENROUTER_MODELS.some(([v]) => v === c.config.model) ? OPENROUTER_MODELS : [[c.config.model, c.config.model] as [string, string], ...OPENROUTER_MODELS]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select> : c.config.model}</td>
         <td><select value={c.config.role} onChange={(e) => act(() => api(`/v1/ai/connections/${c.id}`, { method: 'PATCH', body: { role: e.target.value } }), 'Role updated')}><option value="primary">primary</option><option value="fallback">fallback</option><option value="standby">standby</option></select></td>
         <td><span className="badge">{c.status}</span></td>
         <td className="row"><button className="ghost" onClick={() => act(async () => { const r = await api(`/v1/apps/ai/connections/${c.id}/test`, { method: 'POST', body: {} }); if (r && r.ok === false) throw new Error(r.message ?? 'Test failed'); }, 'Test passed')}>Test</button>
           <button className="ghost" onClick={() => confirm('Disconnect and delete the stored key?') && act(() => api(`/v1/connections/${c.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></td></tr>)}
     </tbody></table></div>}
-    <form className="panel" onSubmit={add}><b>Connect a provider</b>
+    <div className="panel"><b>Easiest: Connect with OpenRouter</b>
+      <div className="notice" style={{ margin: '8px 0' }}>
+        <b>What happens:</b> OpenRouter's own page opens. Sign in there (Google works) or make a free account, then press <b>Allow</b>.
+        You come back here already connected. You type nothing: no key to copy.
+        <ul style={{ margin: '6px 0 0' }}>
+          <li>OpenRouter gives one account for all the main AI models (Claude, Gemini, OpenAI). You pay OpenRouter for what you use; add credit at openrouter.ai → Credits (small amounts are fine; the recommended model costs a few paise per answer).</li>
+          <li>The key is made for your OpenRouter account and kept encrypted in One; nobody can see it. On the Allow page you can also set a spending limit.</li>
+          <li>To stop: press Disconnect here, and delete the "One" key at openrouter.ai → Keys.</li>
+        </ul></div>
+      <label>Model</label><select value={orModel} onChange={(e) => setOrModel(e.target.value)}>{OPENROUTER_MODELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+      <p><button className="primary" onClick={() => { setErr(''); startOpenRouter(orModel).catch(() => setErr('This browser could not start the sign-in. Try Chrome.')); }}>Connect with OpenRouter</button></p></div>
+    <details className="panel"><summary><b>Advanced: use a key from OpenAI, Claude, Gemini or Azure</b></summary>
+    <form onSubmit={add}><p className="muted">For businesses that already have an account with one of these. Copy the API key from that company's website and paste it here.</p>
       <label>Provider</label><select value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value })}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       <label>Model name (as your provider calls it)</label><input required value={f.model} onChange={(e) => setF({ ...f, model: e.target.value })} />
       {f.provider === 'azure_openai' && <><label>Endpoint (https://&lt;resource&gt;.openai.azure.com)</label><input required style={{ width: '100%' }} value={f.endpoint} onChange={(e) => setF({ ...f, endpoint: e.target.value })} />
         <label>Deployment</label><input required value={f.deployment} onChange={(e) => setF({ ...f, deployment: e.target.value })} /><label>API version (e.g. 2024-10-21)</label><input required value={f.apiVersion} onChange={(e) => setF({ ...f, apiVersion: e.target.value })} /></>}
       <label>API key</label><input required type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" style={{ width: '100%' }} value={f.apiKey} onChange={(e) => setF({ ...f, apiKey: e.target.value })} />
-      <p><button className="primary">Connect</button></p></form>
+      <p><button className="primary">Connect</button></p></form></details>
     <Msg err={err} note={note} /></div>);
 }
 
