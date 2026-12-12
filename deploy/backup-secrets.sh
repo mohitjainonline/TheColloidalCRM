@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Encrypted, versioned backup of the live secrets (MASTER_KEY, JWT_SECRET, DB passwords).
+# Encrypted, versioned backup of the live secrets (MASTER_KEY, JWT_SECRET, DB passwords) and the owner's own keys
+# (/data/owner-keys.env, e.g. the WhatsApp system user token).
 # Losing MASTER_KEY = tenant credentials in the DB can never be decrypted again, so:
 #   - a new version is written ONLY when the secrets changed (safe to run as often as you like)
 #   - old versions are NEVER deleted (an old MASTER_KEY is needed to read data encrypted before a rotation)
@@ -21,6 +22,8 @@ fi
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 cp "$SRC" "$TMP/crm.env"
+# keys and tokens the owner keeps (not used by the containers): /data/owner-keys.env
+[ -f "${OWNER_KEYS_FILE:-/data/owner-keys.env}" ] && cp "${OWNER_KEYS_FILE:-/data/owner-keys.env}" "$TMP/owner-keys.env"
 # runtime env of the running containers (what is actually in use, incl. derived DB URLs)
 for c in crm-api crm-worker; do
   docker inspect "$c" --format '{{range .Config.Env}}{{println .}}{{end}}' > "$TMP/$c.runtime.env" 2>/dev/null || rm -f "$TMP/$c.runtime.env"
