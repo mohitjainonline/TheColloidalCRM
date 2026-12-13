@@ -18,7 +18,7 @@ const signupBody = z.object({
 const loginBody = z.object({
   identifier: z.string().trim().min(2).max(254).optional(), email: z.string().trim().min(2).max(254).optional(),
   password: z.string().min(1).max(128).optional(), pin: z.string().min(1).max(12).optional(),
-  tenantId: z.string().uuid().optional()          // ignored: one email / code = one business
+  tenantId: z.string().uuid().optional()          // the business chosen after `needsTenant` (an account in several businesses)
 }).refine((b) => b.identifier || b.email, 'Enter your email or employee code').refine((b) => b.password || b.pin, 'Enter your password or PIN');
 const tokenBody = z.object({ refreshToken: z.string().min(40).max(200) });
 const codeBody = z.object({ code: z.string().regex(/^\d{6}$/) });
@@ -27,7 +27,7 @@ const ctxOf = (req: FastifyRequest): RequestCtx => ({ ip: req.ip, userAgent: req
 
 const facebookBody = z.object({
   accessToken: z.string().min(20).max(1000),
-  tenantId: z.string().uuid().optional(),   // ignored (one business per person)
+  tenantId: z.string().uuid().optional(),
   businessName: z.string().trim().min(2).max(120).optional(),
   fullName: z.string().trim().min(1).max(120).optional()
 }).strict();
@@ -44,12 +44,12 @@ export async function identityRoutes(app: FastifyInstance, svc: IdentityService,
   const strict = { config: { rateLimit: { max: authRateLimitMax, timeWindow: '1 minute' } } };
   app.post('/v1/auth/signup', strict, async (req, reply) => {
     const body = signupBody.parse(req.body);
-    return reply.status(201).send(await svc.signup(body, ctxOf(req)));
+    return reply.status(201).send(await svc.signup(body, ctxOf(req)));   // an existing email with its own password: another business in that account
   });
 
   app.post('/v1/auth/login', strict, async (req) => {
     const b = loginBody.parse(req.body);
-    return svc.login({ identifier: (b.identifier ?? b.email)!, password: b.password, pin: b.pin }, ctxOf(req));
+    return svc.login({ identifier: (b.identifier ?? b.email)!, password: b.password, pin: b.pin, tenantId: b.tenantId }, ctxOf(req));
   });
 
   // Sign in / sign up with Facebook: what the browser needs to open Facebook's window (public values only)
@@ -58,7 +58,7 @@ export async function identityRoutes(app: FastifyInstance, svc: IdentityService,
   app.post('/v1/auth/facebook', strict, async (req, reply) => {
     const b = facebookBody.parse(req.body);
     if (!fb?.available) throw new AppError(404, 'not_available', 'Signing in with Facebook is not available.');
-    const r = await svc.social('facebook', await fb.profile(b.accessToken), { businessName: b.businessName, fullName: b.fullName }, ctxOf(req));
+    const r = await svc.social('facebook', await fb.profile(b.accessToken), { businessName: b.businessName, fullName: b.fullName, tenantId: b.tenantId }, ctxOf(req));
     return reply.status('accessToken' in r && b.businessName ? 201 : 200).send(r);
   });
 
@@ -67,7 +67,7 @@ export async function identityRoutes(app: FastifyInstance, svc: IdentityService,
   app.post('/v1/auth/google', strict, async (req, reply) => {
     const b = googleBody.parse(req.body);
     if (!google?.available) throw new AppError(404, 'not_available', 'Signing in with Google is not available.');
-    const r = await svc.social('google', await google.profile(b.credential), { businessName: b.businessName, fullName: b.fullName }, ctxOf(req));
+    const r = await svc.social('google', await google.profile(b.credential), { businessName: b.businessName, fullName: b.fullName, tenantId: b.tenantId }, ctxOf(req));
     return reply.status('accessToken' in r && b.businessName ? 201 : 200).send(r);
   });
 
@@ -86,6 +86,17 @@ export async function identityRoutes(app: FastifyInstance, svc: IdentityService,
   app.post('/v1/auth/verify-email/confirm', { ...strict, preHandler: authenticate }, async (req) => {
     await svc.confirmEmailOtp(req.user.sub, codeBody.parse(req.body).code);
     return { status: 'verified' };
+  });
+
+  // several businesses in one account (N1): the account's own list, the switcher, "Add another business"
+  app.get('/v1/auth/businesses', { preHandler: authenticate }, async (req) => ({ ...(await svc.businesses(req.user.sub)), current: req.user.tid }));
+  app.post('/v1/auth/switch', { ...strict, preHandler: authenticate }, async (req) => {
+    const b = z.object({ tenantId: z.string().uuid(), refreshToken: z.string().min(40).max(200).optional() }).strict().parse(req.body);
+    return svc.switchTo(req.user.sub, b.tenantId, ctxOf(req), b.refreshToken);
+  });
+  app.post('/v1/auth/businesses', { ...strict, preHandler: authenticate }, async (req, reply) => {
+    const b = z.object({ businessName: z.string().trim().min(2).max(120) }).strict().parse(req.body);
+    return reply.status(201).send(await svc.addBusiness(req.user.sub, b.businessName, ctxOf(req)));
   });
 
   app.get('/v1/me', { preHandler: authenticate }, async (req) => ({

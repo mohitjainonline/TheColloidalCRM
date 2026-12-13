@@ -143,13 +143,20 @@ the app checks with `requirePerm(ctx, key)`. System roles get an app permission 
 the permissions of the workspace's installed apps under each app's name. Core keeps a copy of each app's list in
 `marketplace/registry.ts` (like `provides`). Example: Inventory's `inventory.opening_stock` (admin, inventory_manager).
 
-**Team & roles (N1).** Core, optional (Settings → Team / Roles, permission `team.manage`). One email or employee code =
-one user = one business for good (`memberships(user_id)` unique, migration 025); removing = membership `deactivated`
-(sign-in refused, sessions revoked, history kept). `users.login_method` 'email' (password / Google / Facebook) or
-'ecode' (`employee_code` like SHA-07 = `tenants.short_code` + `number_sequences` 'staff'; PIN scrypt-hashed, 5 wrong =
-15 min lock + bell notification). Invite / PIN set-up links: `team_invites` (sha256 of the token, 7 days, single use),
-page `/join/<token>`. Login: `POST /v1/auth/login {identifier, password | pin}`. Rules: nobody changes the owner; no one
-gives or makes a role with permissions they do not have; owner / admin / anyone with team.manage signs in by email.
+**Team & roles (N1).** Core, optional (Settings → Team / Roles, permission `team.manage`). One email = one One account
+with a type fixed at registration (`users.account_type`): a **subscriber** (signed up) owns one or more businesses
+(`tenants.owner_user_id`; "Add another business" = `POST /v1/auth/businesses`) and is never a team member; a **member**
+(invite accepted as a new account, or an employee code) works in one or more businesses of ONE subscriber
+(`users.subscriber_id`, bound by its first membership) and never owns one. A trigger on `memberships` keeps both rules for
+every write. Role and active/inactive are per membership; inactive ends only that business's sessions
+(`sessions.revoked_reason = 'team'`, not treated as token reuse). Sign-in: `POST /v1/auth/login {identifier, password | pin,
+tenantId?}`; an account with 2+ active businesses gets `needsTenant` (last chosen first, `users.last_tenant_id`) and
+switches with `POST /v1/auth/switch`. `users.login_method` 'email' or 'ecode' (`employee_code` like SHA-07 =
+`tenants.short_code` + `number_sequences` 'staff'; PIN scrypt-hashed, 5 wrong = 15 min lock + bell notification).
+Invite / PIN set-up links: `team_invites` (sha256, 7 days, single use, per business), page `/join/<token>`; an existing
+account accepts only with its own password or Google. The same subscriber adds its existing member to another business
+directly (`POST /v1/team/existing`). Rules: nobody changes the owner; no one gives or makes a role with permissions they
+do not have; owner / admin / anyone with team.manage signs in by email; team screens never show other businesses.
 
 ## 4. Request paths and trust
 

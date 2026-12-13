@@ -31,6 +31,13 @@ export async function teamRoutes(app: FastifyInstance, svc: TeamService, authRat
     const { id } = z.object({ id: uuid }).parse(req.params);
     return svc.resetPin(actor(req), id, z.object({ pin: pin.optional() }).strict().parse(req.body ?? {}).pin);
   });
+  // the same subscriber's existing members (from its other businesses): the owner's list, and adding one here directly
+  app.get('/v1/team/candidates', can, async (req) => svc.candidates(actor(req)));
+  app.post('/v1/team/existing', can, async (req, reply) => {
+    const b = z.object({ userId: uuid.optional(), email: z.string().trim().max(254).optional(), employeeCode: z.string().trim().max(40).optional(), roleId: uuid }).strict()
+      .refine((x) => [x.userId, x.email, x.employeeCode].filter(Boolean).length === 1, 'Give one of userId, email, employeeCode').parse(req.body);
+    return reply.status(201).send(await svc.addExisting(actor(req), b));
+  });
   app.post('/v1/team/:id/link', can, async (req) => svc.newLink(actor(req), z.object({ id: uuid }).parse(req.params).id));
   app.get('/v1/team/activity', can, async (req) => ({ data: await svc.activity(actor(req)) }));
 

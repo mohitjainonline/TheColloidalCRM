@@ -6,6 +6,7 @@ import { api, can, clearSession, getSession } from '../../lib/api';
 import { ToastProvider, WorkspaceProvider, useWorkspace } from '../ui';
 import '../crm.css';
 import { Bell } from './bell';
+import { BusinessSwitcher } from './switcher';
 
 type Item = { href: string; label: string; icon: string; perm?: string; app?: string };
 const SELL: Item[] = [
@@ -79,7 +80,7 @@ function Shell({ children }: { children: ReactNode }) {
       <div className="main">
         <div className="topbar">
           <button className="ghost small hamburger" onClick={() => setOpen(!open)} aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open}>☰</button>
-          <div className="ws">{ws?.name ?? ''}</div>
+          <BusinessSwitcher name={ws?.name ?? ''} />
           <Bell />
         </div>
         <main className="content">

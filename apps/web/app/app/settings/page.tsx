@@ -4,6 +4,23 @@ import { api, can, errText } from '../../../lib/api';
 import { Field, PageHead, useToast, useWorkspace } from '../../ui';
 import { DatabasePanel } from '../integrations/panels';
 import { RolesPanel, TeamPanel } from './team';
+import { addBusiness, switchTo, type Biz } from '../switcher';
+
+/** A subscriber's businesses (N1): one account can run several; "Add another business" makes a new one in the same account. */
+function Businesses() {
+  const toast = useToast();
+  const [l, setL] = useState<{ data: Biz[]; current: string; accountType: 'subscriber' | 'member' } | null>(null);
+  useEffect(() => { api('/v1/auth/businesses').then(setL).catch(() => {}); }, []);
+  if (!l || l.accountType !== 'subscriber') return null;
+  return (<div className="card" style={{ maxWidth: 640 }}>
+    <h2>Your businesses</h2>
+    <p className="muted" style={{ marginTop: 0 }}>One account can run more than one business. Each has its own customers, apps and team.</p>
+    {l.data.map((b) => <div key={b.id} className="row" style={{ justifyContent: 'space-between', padding: '6px 0', borderTop: '1px solid var(--line)' }}>
+      <span><b>{b.name}</b>{b.id === l.current && <span className="badge" style={{ marginLeft: 6 }}>Open now</span>}</span>
+      {b.id !== l.current && <button className="ghost small" onClick={() => switchTo(b.id).catch((x) => toast(errText(x), true))}>Open</button>}</div>)}
+    <p><button className="ghost" onClick={() => addBusiness().catch((x) => toast(errText(x), true))}>+ Add another business</button></p>
+  </div>);
+}
 
 function Business() {
   const toast = useToast(); const { refresh } = useWorkspace();
@@ -51,6 +68,6 @@ export default function Settings() {
       {can('team.manage') && <button className={tab === 'team' ? 'primary small' : 'ghost small'} onClick={() => setTab('team')}>Team</button>}
       {can('team.manage') && <button className={tab === 'roles' ? 'primary small' : 'ghost small'} onClick={() => setTab('roles')}>Roles</button>}
     </div>
-    {tab === 'business' ? <Business /> : tab === 'data' ? <DatabasePanel onChange={noop} /> : tab === 'team' ? <TeamPanel /> : <RolesPanel />}
+    {tab === 'business' ? <><Business /><Businesses /></> : tab === 'data' ? <DatabasePanel onChange={noop} /> : tab === 'team' ? <TeamPanel /> : <RolesPanel />}
   </>);
 }

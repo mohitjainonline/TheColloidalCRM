@@ -11,6 +11,9 @@ interface Role { id: string; name: string; isSystem: boolean; ecodeAllowed: bool
 interface Member { id: string; name: string | null; email: string | null; employeeCode: string | null; loginMethod: 'email' | 'ecode'; status: 'active' | 'invited' | 'inactive';
   role: { id: string; name: string; isSystem: boolean }; isOwner: boolean; pinSet: boolean; locked: boolean; lastLoginAt: string | null }
 interface Link { url: string; purpose: 'accept' | 'set_pin'; expiresAt: string }
+/** a radio button and its words on one line (the global input style is full width) */
+const CHOICE = { display: 'flex', alignItems: 'center', gap: 8, margin: '4px 0', fontWeight: 400 } as const;
+const RADIO = { width: 'auto', margin: 0, flex: 'none' } as const;
 const roleLabel = (n: string) => n.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 const STATUS: Record<Member['status'], [string, string]> = { active: ['Active', 'ok'], invited: ['Invite sent', 'info'], inactive: ['Inactive', 'warn'] };
 
@@ -33,6 +36,7 @@ export function TeamPanel() {
   const toast = useToast();
   const [data, setData] = useState<{ members: Member[]; roles: Role[]; shortCode: string | null } | null>(null);
   const [adding, setAdding] = useState(false);
+  const [existing, setExisting] = useState(false);
   const [edit, setEdit] = useState<Member | null>(null);
   const [link, setLink] = useState<{ link: Link; who: string } | null>(null);
   const [activity, setActivity] = useState<any[] | null>(null);
@@ -46,15 +50,15 @@ export function TeamPanel() {
   return (<>
     <div className="card">
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <div><h2 style={{ margin: 0 }}>Team</h2><p className="muted" style={{ margin: '4px 0 0' }}>People who work in your business. Each person's email or employee code belongs to this business only.</p></div>
-        <button className="primary" onClick={() => setAdding(true)}>Add member</button>
+        <div><h2 style={{ margin: 0 }}>Team</h2><p className="muted" style={{ margin: '4px 0 0' }}>People who work in this business. Someone can also work in your other businesses, with a different role in each.</p></div>
+        <div className="row"><button className="ghost" onClick={() => setExisting(true)}>Add from my other businesses</button><button className="primary" onClick={() => setAdding(true)}>Add member</button></div>
       </div>
       {link && <LinkBox link={link.link} who={link.who} />}
       <div className="tablewrap" style={{ marginTop: 12 }}><table data-rt="">
         <thead><tr><th>Name</th><th>Sign-in</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead>
         <tbody>{data.members.map((m) => <tr key={m.id}>
           <td data-label="Name"><b>{m.name ?? '—'}</b>{m.isOwner && <span className="badge" style={{ marginLeft: 6 }}>Owner</span>}</td>
-          <td data-label="Sign-in">{m.loginMethod === 'ecode' ? <>{m.employeeCode} <span className="muted">(PIN{m.pinSet ? '' : ' not set'}{m.locked ? ', locked' : ''})</span></> : m.email}</td>
+          <td data-label="Sign-in">{m.loginMethod === 'ecode' ? <span>{m.employeeCode} <span className="muted">(PIN{m.pinSet ? '' : ' not set'}{m.locked ? ', locked' : ''})</span></span> : m.email}</td>
           <td data-label="Role">{roleLabel(m.role.name)}</td>
           <td data-label="Status"><span className={`badge ${STATUS[m.status][1]}`}>{STATUS[m.status][0]}</span></td>
           <td data-label="Last sign-in">{m.lastLoginAt ? day(m.lastLoginAt) : '—'}</td>
@@ -68,6 +72,7 @@ export function TeamPanel() {
       </tbody></table></div>}
     </div>
     {adding && <AddMember roles={assignable} onClose={() => setAdding(false)} onDone={(r) => { setAdding(false); load(); if (r.link) setLink({ link: r.link, who: r.member.name ?? 'Namaste' }); toast(r.member.employeeCode ? `Added. Employee code: ${r.member.employeeCode}` : 'Invite ready. Send the link to the member.'); }} />}
+    {existing && <AddExisting roles={assignable} onClose={() => setExisting(false)} onDone={(r) => { setExisting(false); load(); if (r.link) setLink({ link: r.link, who: r.member.name ?? 'Namaste' }); toast(`${r.member.name ?? 'Member'} added to this business`); }} />}
     {edit && <EditMember m={edit} roles={assignable} onClose={() => setEdit(null)} act={async (fn, ok) => { const r = await act(fn, ok); if (r !== undefined) setEdit(null); }} />}
   </>);
 }
@@ -87,20 +92,48 @@ function AddMember({ roles, onClose, onDone }: { roles: Role[]; onClose: () => v
       <Field label="Name"><input required maxLength={120} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
       <Field label="Role" hint="What they can see and do. Make your own roles in the Roles tab."><select value={f.roleId} onChange={(e) => setF({ ...f, roleId: e.target.value })}>{roles.map((r) => <option key={r.id} value={r.id}>{roleLabel(r.name)}</option>)}</select></Field>
       <Field label="How they sign in">
-        <label style={{ display: 'block' }}><input type="radio" checked={method === 'email'} onChange={() => setF({ ...f, method: 'email' })} /> Email (password or Google)</label>
-        <label style={{ display: 'block', opacity: role?.ecodeAllowed ? 1 : .5 }}><input type="radio" disabled={!role?.ecodeAllowed} checked={method === 'ecode'} onChange={() => setF({ ...f, method: 'ecode' })} /> Employee code + PIN (no email needed)</label>
+        <label style={CHOICE}><input type="radio" style={RADIO} checked={method === 'email'} onChange={() => setF({ ...f, method: 'email' })} /> Email (password or Google)</label>
+        <label style={{ ...CHOICE, opacity: role?.ecodeAllowed ? 1 : .5 }}><input type="radio" style={RADIO} disabled={!role?.ecodeAllowed} checked={method === 'ecode'} onChange={() => setF({ ...f, method: 'ecode' })} /> Employee code + PIN (no email needed)</label>
         {!role?.ecodeAllowed && <div className="muted" style={{ fontSize: '.85rem' }}>Admins and people who manage the team always sign in with email.</div>}
       </Field>
       {method === 'email'
-        ? <Field label="Their email" hint="We make an invite link for them. The email must be new to One: one email works for one business only."><input type="email" required autoComplete="off" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+        ? <Field label="Their email" hint="We make an invite link for them. A business owner's email cannot join a team; ask for another email then."><input type="email" required autoComplete="off" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
         : <>
           <Field label="PIN">
-            <label style={{ display: 'block' }}><input type="radio" checked={f.pinBy === 'owner'} onChange={() => setF({ ...f, pinBy: 'owner' })} /> I set the PIN now and tell them</label>
-            <label style={{ display: 'block' }}><input type="radio" checked={f.pinBy === 'staff'} onChange={() => setF({ ...f, pinBy: 'staff' })} /> They choose it (we make a link for them)</label>
+            <label style={CHOICE}><input type="radio" style={RADIO} checked={f.pinBy === 'owner'} onChange={() => setF({ ...f, pinBy: 'owner' })} /> I set the PIN now and tell them</label>
+            <label style={CHOICE}><input type="radio" style={RADIO} checked={f.pinBy === 'staff'} onChange={() => setF({ ...f, pinBy: 'staff' })} /> They choose it (we make a link for them)</label>
           </Field>
           {f.pinBy === 'owner' && <Field label="PIN (4 to 6 digits)"><input required type="password" inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="new-password" value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value })} /></Field>}
           <p className="muted" style={{ fontSize: '.85rem' }}>One makes their employee code (like SHA-07) when you press Add.</p>
         </>}
+      {err && <div className="err">{err}</div>}
+    </form></Modal>);
+}
+
+/**
+ * A person already in the team of one of YOUR other businesses joins this one directly (no invite: same owner).
+ * The owner picks from the list; others type the person's email or employee code. Another owner's staff cannot be added.
+ */
+function AddExisting({ roles, onClose, onDone }: { roles: Role[]; onClose: () => void; onDone: (r: { member: Member; link: Link | null }) => void }) {
+  const [cands, setCands] = useState<{ id: string; name: string | null; email: string | null; employeeCode: string | null }[] | null>(null);
+  const [who, setWho] = useState(''); const [typed, setTyped] = useState('');
+  const [roleId, setRoleId] = useState(roles.find((r) => r.name === 'salesperson')?.id ?? roles[0]?.id ?? '');
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  useEffect(() => { api('/v1/team/candidates').then((r) => { setCands(r.data); setWho(r.data[0]?.id ?? ''); }).catch(() => setCands(null)); }, []);
+  async function save(e: FormEvent) {
+    e.preventDefault(); setErr(''); setBusy(true);
+    const t = typed.trim();
+    try { onDone(await api('/v1/team/existing', { body: { roleId, ...(cands && who ? { userId: who } : t.includes('@') ? { email: t } : { employeeCode: t }) } })); }
+    catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+  }
+  return (<Modal title="Add from my other businesses" onClose={onClose} footer={<><button className="ghost" onClick={onClose}>Cancel</button><button className="primary" form="add-existing" disabled={busy || (cands ? !who : !typed.trim())}>{busy ? 'Adding…' : 'Add'}</button></>}>
+    <form id="add-existing" onSubmit={save}>
+      <p className="muted" style={{ marginTop: 0 }}>Someone who already works in another of your businesses. They join here at once, with the same sign-in, and a role just for this business.</p>
+      {cands ? (cands.length
+        ? <Field label="Person"><select value={who} onChange={(e) => setWho(e.target.value)}>{cands.map((c) => <option key={c.id} value={c.id}>{c.name ?? '—'} · {c.employeeCode ?? c.email}</option>)}</select></Field>
+        : <p>Everyone from your other businesses is already in this team.</p>)
+        : <Field label="Their email or employee code"><input required value={typed} onChange={(e) => setTyped(e.target.value)} autoCapitalize="none" /></Field>}
+      <Field label="Role in this business"><select value={roleId} onChange={(e) => setRoleId(e.target.value)}>{roles.map((r) => <option key={r.id} value={r.id}>{roleLabel(r.name)}</option>)}</select></Field>
       {err && <div className="err">{err}</div>}
     </form></Modal>);
 }
@@ -186,7 +219,8 @@ function RoleEditor({ role, catalog, onClose, onDone }: { role: RoleRow | null; 
       {(!fixed || copy) && <Field label="Role name"><input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></Field>}
       {catalog.map((g) => <fieldset key={g.group} style={{ border: '1px solid var(--line)', borderRadius: 10, margin: '0 0 10px', padding: '8px 12px' }}>
         <legend style={{ fontWeight: 600 }}>{g.group}{g.app ? ' (app)' : ''}</legend>
-        {g.items.map((i) => <label key={i.key} style={{ display: 'block', padding: '2px 0' }}><input type="checkbox" disabled={fixed && !copy} checked={perms.has(i.key)} onChange={() => toggle(i.key)} /> {i.label}</label>)}
+        {g.items.map((i) => <label key={i.key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0', margin: 0, fontWeight: 400 }}>
+          <input type="checkbox" style={{ width: 'auto', margin: 0, flex: 'none' }} disabled={fixed && !copy} checked={perms.has(i.key)} onChange={() => toggle(i.key)} /><span>{i.label}</span></label>)}
       </fieldset>)}
     </>}
     {err && <div className="err">{err}</div>}

@@ -48,7 +48,7 @@ test('signup creates tenant, owner role and working token', { skip }, async () =
 test('weak password, bad email and duplicate email are rejected', { skip }, async () => {
   assert.equal((await post('/v1/auth/signup', { email: mail('x'), password: 'short', fullName: 'x', businessName: 'xx' })).statusCode, 400);
   assert.equal((await post('/v1/auth/signup', { email: 'nope', password: PW, fullName: 'x', businessName: 'xx' })).statusCode, 400);
-  assert.equal((await post('/v1/auth/signup', { email: mail('alice'), password: PW, fullName: 'a', businessName: 'dup biz' })).statusCode, 409);
+  assert.equal((await post('/v1/auth/signup', { email: mail('alice'), password: 'another-password-9', fullName: 'a', businessName: 'dup biz' })).statusCode, 409);
 });
 
 test('login works, wrong password and unknown user give the same 401', { skip }, async () => {

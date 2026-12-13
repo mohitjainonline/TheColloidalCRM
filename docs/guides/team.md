@@ -4,26 +4,34 @@ Add the people who work in your business, choose what each one can see and do, a
 
 ## The rules in short
 
-- **One email (or one employee code) = one person = one business.** A person is either an owner or a member of one business, never both. Someone who wants to start their own business on One signs up with a different email.
-- An account stays with your business. You can change a member's **role** at any time.
-- **Removing someone makes them inactive.** They are signed out at once and cannot sign in. Nothing they did is deleted: orders, notes and payments stay under their name. You can make them active again later, with the same role.
+- **One email = one One account**, and every account is one of two kinds, decided when it is made:
+  - **Business owner** (you signed up): you can run **more than one business** in the same account. Settings → Business details → **Your businesses → + Add another business**.
+  - **Team member** (joined by your invite, or got an employee code): works in one or more of **your** businesses, with a different role in each. A team member cannot start their own business with that email, and cannot join another owner's team with it.
+- An owner's email cannot join anyone's team. If the person also runs their own business on One, ask them for a different email for your team.
+- **Removing someone makes them inactive in that business.** They are signed out of it at once and cannot sign in there. Nothing they did is deleted, and their other businesses with you are not affected. You can make them active again later, with the same role.
 - Each member signs in one of two ways:
   - **Email**: with a password, or Google / Facebook.
   - **Employee code + PIN**: One makes a code like `SHA-07` (your business code plus a number). No email or phone needed. Good for counter and delivery staff.
-- You (the owner) and admins always sign in with email.
+- You and your admins always sign in with email.
 
 ## 1. Add a member
 
 1. Open **Settings → Team** and press **Add member**.
 2. Type their name and choose a **role** (see below).
 3. Choose how they sign in:
-   - **Email**: type their email. It must be new to One. One makes an **invite link**: press **Send on WhatsApp** or **Copy link** and send it to them. They open it and choose a password (or continue with Google using the same email). The link works once and for 7 days.
+   - **Email**: type their email. One makes an **invite link**: press **Send on WhatsApp** or **Copy link** and send it to them. They open it and choose a password (or continue with Google using the same email). The link works once and for 7 days.
    - **Employee code + PIN**: either type a PIN (4 to 6 digits) and tell them, or let them choose it: One makes a **PIN set-up link** for you to send.
 4. Press **Add**. Employee codes are shown in the list.
 
-Signing in: everyone uses the same sign-in page. The first box takes an **email or an employee code**. With a code, the second box asks for the PIN.
+**Someone who already works in another of your businesses**: press **Add from my other businesses**, pick the person and their role here. They join at once, with the same email or employee code; no invite needed.
 
-## 2. Change, reset, remove
+## 2. Signing in
+
+Everyone uses the same sign-in page. The first box takes an **email or an employee code**; with a code, the second box asks for the PIN.
+
+Someone with more than one business (an owner with several, or a member who works in several of yours) chooses the business after signing in; the one used last is on top. Inside, the business name at the top of the screen is a switcher.
+
+## 3. Change, reset, remove
 
 Press **Manage** next to a person:
 
@@ -36,7 +44,7 @@ Nobody can change the owner, and the owner cannot make themselves inactive. An a
 
 **Show team activity** lists every change: who did what, and when.
 
-## 3. Roles
+## 4. Roles
 
 **Settings → Roles** lists the ready-made roles (Admin, Sales manager, Salesperson, Accounts, Inventory manager, Support, Read only). They cannot be changed. To change one, open it and save a copy as your own role.
 
@@ -46,7 +54,9 @@ A role that people use cannot be deleted; move them to another role first.
 
 ## Something is not working
 
-- **"Ye email pehle se One par istemal ho rahi hai"**: that email already has a One account (their own business, or another business's team). Ask the member for a different email, or add them with an employee code.
+- **"Ye email ek subscriber account hai, team member nahi ban sakti"**: that email belongs to someone who runs a business on One. Ask for a different email, or add them with an employee code.
+- **"Ye email kisi aur business ki team me hai"**: that person is already in another owner's team. Ask for a different email, or use an employee code.
+- **"Ye email team member ke roop me registered hai"** (when signing up): the email is a team member's. Sign up with a different email to run your own business.
 - **"Aapka login employee code se hota hai"** / **"Aapka login email se hota hai"**: they typed the other kind in the first box.
 - **"Aapka account is business me inactive hai"**: make them active again in Settings → Team.
 - **The link does not work**: links work once and for 7 days. Press **Manage → Make a new invite link** (or "Let them choose (link)" for a PIN).
@@ -54,7 +64,7 @@ A role that people use cannot be deleted; move them to another role first.
 <!-- team -->
 ## For the One team
 
-- Code: core `apps/api/src/modules/team/` (service + routes), login in `identity/service.ts`, migration `025_team_roles.sql`, web `apps/web/app/app/settings/team.tsx`, `apps/web/app/join/[token]/page.tsx`.
+- Code: core `apps/api/src/modules/team/` (service + routes), sign-in in `identity/service.ts`, migration `025_team_roles.sql` (account types, owner / subscriber ids, the trigger), web `apps/web/app/app/settings/team.tsx`, `apps/web/app/app/switcher.tsx`, `apps/web/app/join/[token]/page.tsx`.
 - Invite emails go through the platform OtpSender. Until a real email sender is configured, the email is not delivered: owners share the link (WhatsApp / copy), which the UI always shows.
-- The migration stops if any user has two memberships; it changes no data. Resolve those users by hand first.
+- The migration stops, changing nothing, when a business has no single owner, an account owns a business and is a member elsewhere, or a member works for two owners. Resolve those accounts by hand first.
 <!-- /team -->
