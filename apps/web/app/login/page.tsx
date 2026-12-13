@@ -22,9 +22,12 @@ export default function Login() {
 
   // signing in: one box for an email or an employee code (N1). Without '@' it is a code, and the second box is the PIN.
   const isCode = mode === 'login' && f.email.trim().length > 0 && !f.email.includes('@');
-  async function withSocial(provider: 'facebook' | 'google', token: string, extra: { businessName?: string; fullName?: string } = {}) {
+  // an account in several businesses chooses one after signing in (the last chosen comes first)
+  const [tenants, setTenants] = useState<{ id: string; name: string; role: string; last: boolean }[] | null>(null);
+  async function withSocial(provider: 'facebook' | 'google', token: string, extra: { businessName?: string; fullName?: string; tenantId?: string } = {}) {
     const r = await api(`/v1/auth/${provider}`, { body: { ...(provider === 'google' ? { credential: token } : { accessToken: token }), ...extra } });
     if (r.needsSignup) { setSocial({ provider, token }); setMode('signup'); setF((x) => ({ ...x, fullName: r.name ?? x.fullName, email: r.email })); return; }
+    if (r.needsTenant) { setSocial({ provider, token }); setMode('login'); setTenants(r.tenants); return; }
     setSession(r); window.location.href = '/app';
   }
   async function facebook() {
@@ -37,13 +40,14 @@ export default function Login() {
       .catch((x) => setErr(errText(x)));
   }, [gClient, social]);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault(); setErr(''); setBusy(true);
+  async function submit(e: FormEvent | null, tenantId?: string) {
+    e?.preventDefault(); setErr(''); setBusy(true);
     try {
-      if (social) { await withSocial(social.provider, social.token, { businessName: f.businessName, fullName: f.fullName }); return; }
+      if (social) { await withSocial(social.provider, social.token, tenantId ? { tenantId } : { businessName: f.businessName, fullName: f.fullName }); return; }
       const r = mode === 'signup'
         ? await api('/v1/auth/signup', { body: { email: f.email, password: f.password, fullName: f.fullName, businessName: f.businessName } })
-        : await api('/v1/auth/login', { body: { identifier: f.email.trim(), ...(isCode ? { pin: f.password } : { password: f.password }) } });
+        : await api('/v1/auth/login', { body: { identifier: f.email.trim(), ...(isCode ? { pin: f.password } : { password: f.password }), ...(tenantId ? { tenantId } : {}) } });
+      if (r.needsTenant) { setTenants(r.tenants); return; }
       setSession(r); window.location.href = '/app';
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   }
@@ -73,13 +77,20 @@ export default function Login() {
                 : <Field label="Password" hint={mode === 'signup' ? 'At least 10 characters.' : undefined}><input type="password" required minLength={mode === 'signup' ? 10 : 1} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={f.password} onChange={set('password')} /></Field>}
             </>}
           {err && <div className="err">{err}</div>}
-          {!(fbToken && mode === 'login') && <button className="primary" style={{ width: '100%' }} disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in'}</button>}
+          {tenants && <div className="choose" style={{ marginBottom: 14 }}>
+            <p style={{ margin: '0 0 8px' }}><b>Choose a business</b></p>
+            {tenants.map((t) => <button key={t.id} type="button" className="ghost" disabled={busy} onClick={() => submit(null, t.id)}
+              style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, textAlign: 'left' }}>
+              <span><b>{t.name}</b><br /><span className="muted" style={{ fontSize: '.85rem' }}>{t.role === 'owner' ? 'Owner' : t.role.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())}</span></span>
+              {t.last && <span className="badge">Last used</span>}</button>)}
+          </div>}
+          {!(fbToken && mode === 'login') && !tenants && <button className="primary" style={{ width: '100%' }} disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in'}</button>}
           {(fbc.available || gClient) && !social && <>
             <p className="muted" style={{ textAlign: 'center', margin: '14px 0' }}>or</p>
             {gClient && <div ref={gBox} style={{ display: 'flex', justifyContent: 'center', marginBottom: 10, minHeight: 44 }} />}
             {fbc.available && <button type="button" className="ghost" style={{ width: '100%' }} disabled={busy} onClick={facebook}>Continue with Facebook</button>}
           </>}
-          {social && <p style={{ textAlign: 'center', marginTop: 12 }}><a href="#" onClick={(e) => { e.preventDefault(); setSocial(null); setErr(''); }}>Use email and password instead</a></p>}
+          {social && <p style={{ textAlign: 'center', marginTop: 12 }}><a href="#" onClick={(e) => { e.preventDefault(); setSocial(null); setTenants(null); setErr(''); }}>Use email and password instead</a></p>}
           <p style={{ textAlign: 'center', marginTop: 18 }}>
             {mode === 'signup' ? <>Already have an account? <a href="#" onClick={(e) => { e.preventDefault(); setMode('login'); setErr(''); }}>Sign in</a></> : <>New here? <a href="#" onClick={(e) => { e.preventDefault(); setMode('signup'); setErr(''); }}>Create an account</a></>}
           </p>

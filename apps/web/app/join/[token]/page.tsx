@@ -9,7 +9,7 @@ import '../../crm.css';
  * A team member's link (N1): the owner added them in Settings → Team. Email members accept the invite by choosing a password
  * (or continuing with Google using the same address); code members choose their PIN. Then they are signed in.
  */
-interface Info { business: string; name: string | null; purpose: 'accept' | 'set_pin'; email: string | null; employeeCode: string | null; googleAvailable: boolean }
+interface Info { business: string; name: string | null; purpose: 'accept' | 'set_pin'; email: string | null; employeeCode: string | null; existingAccount?: boolean; googleAvailable: boolean }
 
 export default function Join({ params }: { params: { token: string } }) {
   const [info, setInfo] = useState<Info | null>(null);
@@ -34,7 +34,7 @@ export default function Join({ params }: { params: { token: string } }) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (secret !== again) { setErr(info?.purpose === 'set_pin' ? 'The two PINs are not the same.' : 'The two passwords are not the same.'); return; }
+    if (!info?.existingAccount && secret !== again) { setErr(info?.purpose === 'set_pin' ? 'The two PINs are not the same.' : 'The two passwords are not the same.'); return; }
     await finish(info?.purpose === 'set_pin' ? { pin: secret } : { password: secret });
   }
 
@@ -48,10 +48,14 @@ export default function Join({ params }: { params: { token: string } }) {
             <h1 style={{ marginBottom: 6 }}>{info.business}</h1>
             <p className="muted" style={{ marginTop: 0 }}>{info.name ? `Hi ${info.name}. ` : ''}{info.purpose === 'set_pin'
               ? <>Your employee code is <b>{info.employeeCode}</b>. Choose a PIN (4 to 6 digits). You sign in with the code and this PIN.</>
-              : <>You were invited as <b>{info.email}</b>. Choose a password to join{gClient ? ', or continue with Google using this address' : ''}.</>}</p>
+              : info.existingAccount
+                ? <>You were invited as <b>{info.email}</b>. You already have a One account: sign in with its password{gClient ? ' or Google' : ''} to add this business to it.</>
+                : <>You were invited as <b>{info.email}</b>. Choose a password to join{gClient ? ', or continue with Google using this address' : ''}.</>}</p>
             {info.purpose === 'set_pin' ? <>
               <Field label="New PIN"><input type="password" required inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
               <Field label="PIN again"><input type="password" required inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></Field>
+            </> : info.existingAccount ? <>
+              <Field label="Your One password"><input type="password" required autoComplete="current-password" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
             </> : <>
               <Field label="Password" hint="At least 10 characters."><input type="password" required minLength={10} autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
               <Field label="Password again"><input type="password" required minLength={10} autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></Field>
