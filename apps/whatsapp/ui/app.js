@@ -97,6 +97,15 @@ async function render(path) {
   if (p === '/templates') { page = 'templates'; drawn = false; return renderTemplates(); }
   if (p === '/templates/new') { page = 'templates'; drawn = false; return renderTemplateForm(null); }
   const te = /^\/templates\/(\d{1,30})\/edit$/.exec(p || ''); if (te) { page = 'templates'; drawn = false; return renderTemplateForm(te[1]); }
+  // "Send template" from the customer page (/send/<customer>) or an order / invoice (/send/<customer>/order/<id>)
+  const sm = /^\/send\/([0-9a-f-]{36})(?:\/(order|invoice)\/([0-9a-f-]{36}))?$/i.exec(p || '');
+  if (sm) {
+    page = 'templates'; drawn = false; await renderTemplates(); crm.navigate('/templates');
+    if (!can('comms.send')) { crm.toast('You do not have permission to send WhatsApp messages', true); return; }
+    const c = await crm.api(`/templates/customers/${sm[1]}`);
+    if (c.status !== 200) { crm.toast(c.data?.error?.message || 'Customer not found', true); return; }
+    return openSend({ customer: c.data, orderId: sm[2] === 'order' ? sm[3] : '', invoiceId: sm[2] === 'invoice' ? sm[3] : '' });
+  }
   page = 'chats';
   if (!can('comms.read')) { root.replaceChildren(h('p', {}, 'You do not have access to chats.')); return; }
   const st = await crm.api('/status'); status = st.status === 200 ? st.data : null;
@@ -352,12 +361,12 @@ async function renderTemplateForm(id) {
 }
 
 /** Send an approved template to a customer: One fills in the values, you check the preview; it goes even after 24 hours. */
-async function openSend({ template = null, customer = null } = {}) {
+async function openSend({ template = null, customer = null, orderId = '', invoiceId = '' } = {}) {
   const ov = h('div', { class: 'overlay', onclick: (e) => { if (e.target === ov) ov.remove(); } }); const dlg = h('div', { class: 'dialog', role: 'dialog' }); ov.append(dlg); document.body.append(ov);
   const close = () => ov.remove();
   if (!tplData) { const r = await crm.api('/templates'); tplData = r.status === 200 ? r.data : { data: [], fields: [] }; }
   const approved = tplData.data.filter((t) => t.status === 'APPROVED');
-  const st = { template, customer, orderId: '', invoiceId: '', productId: '', values: {}, prep: null };
+  const st = { template, customer, orderId, invoiceId, productId: '', values: {}, prep: null };
   let ctxData = null;
   const sendBody = () => ({ customerId: st.customer.id, ...(st.orderId ? { orderId: st.orderId } : {}), ...(st.invoiceId ? { invoiceId: st.invoiceId } : {}), ...(st.productId ? { productId: st.productId } : {}), values: st.values });
   const prepare = async () => {

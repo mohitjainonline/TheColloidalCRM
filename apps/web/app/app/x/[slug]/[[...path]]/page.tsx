@@ -49,7 +49,7 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
     const onMessage = async (e: MessageEvent) => {
       const win = frame.current?.contentWindow;
       if (!win || e.source !== win || !e.data || e.data.crm !== FRAME_PROTOCOL) return;
-      const m = e.data as { type: string; id?: number; path?: unknown; method?: string; body?: unknown; text?: string; bad?: boolean; name?: string; args?: unknown; url?: unknown };
+      const m = e.data as { type: string; id?: number; path?: unknown; method?: string; body?: unknown; text?: string; bad?: boolean; name?: string; args?: unknown; url?: unknown; app?: unknown };
       const reply = (msg: Record<string, unknown>) => win.postMessage({ crm: FRAME_PROTOCOL, ...msg }, '*');
       if (m.type === 'hello') reply({ type: 'init', ctx: { app: { slug, name: app?.name ?? slug }, path: pathRef.current, perms: perms(), workspace: ws?.name ?? '', apps: ws?.apps ?? [] } });
       else if (m.type === 'api') {
@@ -72,6 +72,10 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
         // a file of this app (e.g. an invoice PDF): fetched by the shell with the login token, shown in a new tab
         const p = safeAppPath(m.path);
         if (p) openProtected(`/v1/apps/${slug}${p}`).catch(() => toast('Could not open the file', true));
+      } else if (m.type === 'go') {
+        // another app's screen (e.g. Inventory order → WhatsApp "send template"): only an app this workspace has, a safe path
+        const target = typeof m.app === 'string' && /^[a-z][a-z0-9-]{1,39}$/.test(m.app) ? m.app : null; const p = safeAppPath(m.path);
+        if (target && target !== slug && has(target) && p) router.push(`/app/x/${target}${p === '/' ? '' : p}`); else toast('That screen cannot be opened from here', true);
       } else if (m.type === 'toast' && typeof m.text === 'string') toast(m.text, !!m.bad);
       else if (m.type === 'copy' && typeof m.text === 'string') navigator.clipboard.writeText(m.text).then(() => toast('Copied'), () => toast('Could not copy', true));
       else if (m.type === 'external') {

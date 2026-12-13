@@ -20,6 +20,13 @@ const schema = z.object({
   S3_SECRET_KEY: z.string().optional(),
   S3_REGION: z.string().default('us-east-1'),
   WORKER_CONCURRENCY: z.coerce.number().default(2),
+  // Platform email (verification codes, team invites): an SMTP account, e.g. Gmail (smtp.gmail.com:465 + an App Password).
+  // Unset = emails are only written to the log (dev).
+  SMTP_HOST: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  SMTP_PORT: z.coerce.number().default(465),
+  SMTP_USER: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  SMTP_PASS: optionalSecret,
+  MAIL_FROM: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),   // e.g. "One by The Colloidal <you@gmail.com>"; default: SMTP_USER
   META_APP_SECRET: optionalSecret,          // platform's Meta app secret (webhook signature). Unset = WhatsApp webhook disabled
   META_WEBHOOK_VERIFY_TOKEN: optionalSecret, // shared token for Meta's GET subscription handshake
   // Embedded Signup (P33): businesses connect their own WhatsApp number with Facebook's popup. All of META_APP_ID,

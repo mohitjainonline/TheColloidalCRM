@@ -2,7 +2,8 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 
 /** OtpSender port: plug SMS/email providers (the tenant-independent platform sender) behind this. */
 export interface OtpSender {
-  send(to: { email?: string | null; mobile?: string | null }, code: string, purpose: string): Promise<void>;
+  /** `code` is the 6-digit code, or the link for 'team_invite'. `meta.business`: the business name, where there is one. */
+  send(to: { email?: string | null; mobile?: string | null }, code: string, purpose: string, meta?: { business?: string }): Promise<void>;
 }
 
 /** Dev-only sender: prints the code to the server log. Never use in production. */

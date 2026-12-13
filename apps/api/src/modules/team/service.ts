@@ -95,8 +95,9 @@ export class TeamService {
     return { url: `${(this.d.publicUrl ?? '').replace(/\/$/, '')}/join/${token}`, purpose, expiresAt: r.expires_at };
   }
   /** The invite by email too (the link is also shown to the owner, to share on WhatsApp). Best effort. */
-  private async mailInvite(email: string, url: string) {
-    await this.d.otp.send({ email }, url, 'team_invite').catch(() => undefined);
+  private async mailInvite(email: string, url: string, tid: string) {
+    const business = (await this.d.admin.query<{ name: string }>('SELECT COALESCE(display_name, legal_name) AS name FROM tenants WHERE id=$1', [tid]).catch(() => ({ rows: [] as { name: string }[] }))).rows[0]?.name;
+    await this.d.otp.send({ email }, url, 'team_invite', { business }).catch(() => undefined);
   }
 
   private async nextCode(c: PoolClient, tid: string): Promise<string> {
@@ -154,7 +155,7 @@ export class TeamService {
       await this.audit(c, a, 'team.member_added', 'user', userId, { name: b.name.trim(), role: r.name, method: b.method });
       const m = await this.member(c, a.tid, userId);
       return { member: this.view(m), link, mailTo };
-    }).then(async (r) => { if (r.mailTo && r.link) await this.mailInvite(r.mailTo, r.link.url); return { member: r.member, link: r.link }; })
+    }).then(async (r) => { if (r.mailTo && r.link) await this.mailInvite(r.mailTo, r.link.url, a.tid); return { member: r.member, link: r.link }; })
       .catch((e) => { if ((e as { code?: string }).code === '23505') throw new AppError(409, 'already_member', ALREADY_MEMBER); throw e; });
   }
 
@@ -175,15 +176,16 @@ export class TeamService {
     return { member: this.view(await this.member(c, a.tid, userId)), link, mailTo: link ? u.email : null };
   }
 
-  /** The subscriber's own members who are not in this business yet (for "Add an existing member"). The owner only. */
+  /** The subscriber's own members who are not in this business yet (for "Add an existing member"). Owner and anyone
+   *  with team.manage here (owner's decision 2026-12-13: "both"): the list is the subscriber's members, never another's. */
   async candidates(a: Actor) {
     const t = (await this.d.admin.query<{ owner_user_id: string | null }>('SELECT owner_user_id FROM tenants WHERE id=$1', [a.tid])).rows[0];
-    if (!t?.owner_user_id || t.owner_user_id !== a.sub) throw new AppError(403, 'owner_only', 'Apne doosre businesses ke members ki list sirf owner dekh sakte hain. Email ya employee code se jodein.');
+    if (!t?.owner_user_id) return { data: [] };
     return { data: (await this.d.admin.query(
       `SELECT u.id, u.full_name AS name, u.email, u.employee_code AS "employeeCode", u.login_method AS "loginMethod"
          FROM users u WHERE u.account_type='member' AND u.subscriber_id=$1 AND u.status='active'
           AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.tenant_id=$2)
-        ORDER BY u.full_name NULLS LAST`, [a.sub, a.tid])).rows };
+        ORDER BY u.full_name NULLS LAST`, [t.owner_user_id, a.tid])).rows };
   }
   /** Add an existing member of the same subscriber: by id (from the owner's list), email or employee code. */
   async addExisting(a: Actor, b: { userId?: string; email?: string; employeeCode?: string; roleId: string }) {
@@ -194,7 +196,7 @@ export class TeamService {
       if (!u || !(await this.sameSubscriber(c, a.tid, u.id))) throw new AppError(404, 'not_your_member', 'Aapke businesses me aisa koi team member nahi mila.');
       return this.joinExisting(c, a, u.id, role);
     });
-    if (r.mailTo && r.link) await this.mailInvite(r.mailTo, r.link.url);
+    if (r.mailTo && r.link) await this.mailInvite(r.mailTo, r.link.url, a.tid);
     return { member: r.member, link: r.link };
   }
 
@@ -210,7 +212,7 @@ export class TeamService {
       await this.audit(c, a, 'team.link_sent', 'user', userId, { purpose });
       return { link, mailTo: purpose === 'accept' ? m.email : null };
     });
-    if (r.mailTo) await this.mailInvite(r.mailTo, r.link.url);
+    if (r.mailTo) await this.mailInvite(r.mailTo, r.link.url, a.tid);
     return { link: r.link };
   }
 
@@ -260,7 +262,7 @@ export class TeamService {
       }
       return { member: this.view(await this.member(c, a.tid, userId)), link, mailTo };
     }).catch((e) => { if ((e as { code?: string }).code === '23505') throw new AppError(409, 'email_has_account', 'Is email ka One account pehle se hai.'); throw e; });
-    if (r.mailTo && r.link) await this.mailInvite(r.mailTo, r.link.url);
+    if (r.mailTo && r.link) await this.mailInvite(r.mailTo, r.link.url, a.tid);
     return { member: r.member, link: r.link };
   }
 

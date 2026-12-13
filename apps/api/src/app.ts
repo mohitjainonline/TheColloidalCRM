@@ -42,6 +42,7 @@ import { payLinkKey, payLinkPublicRoutes } from './modules/payments-public/pay-l
 import { mediaKey, productPhotoRoutes } from './modules/catalog/photos.js';
 import { DrivePhotos } from './modules/catalog/drive.js';
 import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
+import { SmtpMailer } from './modules/identity/mailer.js';
 import { TeamService } from './modules/team/service.js';
 import { teamRoutes } from './modules/team/routes.js';
 
@@ -75,6 +76,10 @@ export interface Deps {
 }
 
 export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, openRouterFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+  // the platform's email (verification codes, team invites): SMTP when configured (Gmail), else the log (dev)
+  const mailer: OtpSender = otpSender ?? (config.SMTP_HOST && config.SMTP_USER && config.SMTP_PASS
+    ? new SmtpMailer({ host: config.SMTP_HOST, port: config.SMTP_PORT, user: config.SMTP_USER, pass: config.SMTP_PASS, from: config.MAIL_FROM })
+    : new ConsoleOtpSender());
   const app = Fastify({
     logger: { level: 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
     genReqId: (req) => (req.headers['x-correlation-id'] as string) ?? randomUUID(),
@@ -120,7 +125,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const identity = new IdentityService(
     adminPool,
     (claims) => app.jwt.sign(claims, { expiresIn: '15m' }),
-    otpSender ?? new ConsoleOtpSender(),
+    mailer,
     config.JWT_SECRET,
     parseDefaultApps(config.DEFAULT_APPS)
   );
@@ -145,7 +150,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const gate = new EntitlementGate(adminPool, { billingOn });
   gate.register(app);
   // Team & roles (N1): core, optional; invite / PIN links point at the web app
-  await teamRoutes(app, new TeamService({ admin: adminPool, identity, otp: otpSender ?? new ConsoleOtpSender(), publicUrl: config.PUBLIC_APP_URL, google: googleLogin,
+  await teamRoutes(app, new TeamService({ admin: adminPool, identity, otp: mailer, publicUrl: config.PUBLIC_APP_URL, google: googleLogin,
     installed: async (tid) => [...(await gate.visible(tid))] }), config.AUTH_RATE_LIMIT_MAX);
   const devApps = parseDevApps(config.DEV_APPS);
   const marketplace = new Marketplace({ adminPool, pool, vault, gate, hooks: dataStoreHooks, devApps,

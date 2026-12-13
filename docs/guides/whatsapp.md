@@ -75,7 +75,7 @@ WhatsApp lets a business start a conversation, or write after 24 hours, only wit
    - **Marketing**: offers, new products, back in stock, wishes.
    Write the message; put `{{1}}`, `{{2}}` … where the customer's name, order number, amount and so on go, give an example for each (Meta reviews with them) and choose what One fills in when you send. The form tells you straight away what Meta would refuse, and shows a preview.
 4. **Rejected?** The page says why and what to change. Press **Edit**, fix it, and it goes for review again.
-5. **Send:** in a chat press **📝 Send a template**, or press **Send** next to an approved template and pick the customer. One fills in the customer, the order, the invoice amount and (with the Online payments app) a UPI payment link for that invoice. Check the preview and send. It shows in the chat.
+5. **Send:** in a chat press **📝 Send a template**, press **📝 Template** next to a customer on the Customers page, **📝 WhatsApp template** on an order or **📝 WhatsApp** on an invoice (Inventory), or press **Send** next to an approved template and pick the customer. One fills in the customer, the order, the invoice amount and (with the Online payments app) a UPI payment link for that invoice. Check the preview and send. It shows in the chat.
 
 Good to know: customers who wrote `STOP` never get templates. **Marketing** templates go only to customers who have written to you on WhatsApp before, as WhatsApp's rules ask; use a Utility template for the others. Templates with a picture at the top are not available yet.
 

@@ -186,6 +186,12 @@ for (const eng of engines) {
     assert.equal((await sales('POST', `/templates/${ready.id}/send`, { customerId: OTHERS })).statusCode, 404);
     assert.deepEqual((await sales('GET', '/templates/customers')).json().data.map((c: { id: string }) => c.id).includes(OTHERS), false);
     assert.equal((await sales('POST', `/templates/${ready.id}/send`, { customerId: CUST })).statusCode, 202);
+    // one customer for the "Send template" buttons (customer / order pages): own customers only
+    const one = await sales('GET', `/templates/customers/${CUST}`);
+    assert.equal(one.statusCode, 200, one.body);
+    assert.equal(one.json().id, CUST);
+    assert.equal((await sales('GET', `/templates/customers/${OTHERS}`)).statusCode, 404);
+    assert.equal((await as(T1, ['comms.read'])('GET', `/templates/customers/${CUST}`)).statusCode, 403);
 
     // 8. another workspace (its own WhatsApp account) never sees or touches these templates
     const other = as(T2);

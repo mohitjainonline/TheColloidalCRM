@@ -23,7 +23,9 @@ Add the people who work in your business, choose what each one can see and do, a
    - **Employee code + PIN**: either type a PIN (4 to 6 digits) and tell them, or let them choose it: One makes a **PIN set-up link** for you to send.
 4. Press **Add**. Employee codes are shown in the list.
 
-**Someone who already works in another of your businesses**: press **Add from my other businesses**, pick the person and their role here. They join at once, with the same email or employee code; no invite needed.
+**Someone who already works in another of your businesses**: press **Add from my other businesses** (you and anyone you made an admin can do this), pick the person and their role here. They join at once, with the same email or employee code; no invite needed.
+
+Invites by email arrive from One's own email address with a **Join the team** button. You can also copy the link or send it on WhatsApp.
 
 ## 2. Signing in
 

@@ -17,6 +17,8 @@
  *   crm.copy('text')                    -> the shell copies text to the clipboard (the sandbox cannot)
  *   crm.external('https://wa.me/...')   -> the shell opens a link in a new tab; only WhatsApp (wa.me) and this site's own
  *                                         payment pages (/pay/...) are allowed (see safeExternal)
+ *   crm.go('whatsapp', '/send/<id>')    -> opens another app's screen that the workspace has (same tab, the person's own
+ *                                         rights apply there); the path follows the same rules as navigate
  */
 export const FRAME_PROTOCOL = 1;
 
@@ -40,7 +42,8 @@ const BOOTSTRAP = `(() => {
     onPath: (f) => { pathListeners.push(f); },
     toast: (text, bad) => post({ type: 'toast', text: String(text).slice(0, 300), bad: !!bad }),
     copy: (text) => post({ type: 'copy', text: String(text).slice(0, 4000) }),
-    external: (url) => post({ type: 'external', url: String(url).slice(0, 4000) })
+    external: (url) => post({ type: 'external', url: String(url).slice(0, 4000) }),
+    go: (app, path) => post({ type: 'go', app: String(app).slice(0, 40), path: String(path).slice(0, 500) })
   });
   // phones: tables become cards; each cell gets its column name (data-label) from the table's header
   const label = () => { for (const t of document.querySelectorAll('table')) { const hs = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim()); if (!hs.length) continue;

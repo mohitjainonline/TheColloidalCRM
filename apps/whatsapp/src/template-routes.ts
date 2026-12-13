@@ -351,6 +351,14 @@ export function templatesModule(d: TemplateDeps) {
       const rows = await core.customers.list(req.ctx.tenantId, { ...(q ? { q } : {}), ...mine, limit: 20 });
       return { data: rows.map((c) => ({ id: c.id, name: c.business_name, code: c.code, whatsapp: c.whatsapp_number ?? null })) };
     });
+    // one customer, for the "Send template" buttons on the customer / order pages (deep link /send/<customerId>/...)
+    app.get('/templates/customers/:customerId', async (req) => {
+      requirePerm(req.ctx, 'comms.send');
+      const { customerId } = z.object({ customerId: uuid }).parse(req.params);
+      const c = await core.customers.get(req.ctx.tenantId, customerId).catch(() => null);
+      if (!c || !(await d.canSee(req.ctx, customerId))) throw new HttpError(404, 'not_found', 'Customer not found');
+      return { id: c.id, name: c.business_name, code: c.code, whatsapp: c.whatsapp_number ?? null };
+    });
     app.get('/templates/context/:customerId', async (req) => {
       requirePerm(req.ctx, 'comms.send');
       const { customerId } = z.object({ customerId: uuid }).parse(req.params);

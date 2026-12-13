@@ -155,9 +155,11 @@ test('MEMBER: works in several businesses of ONE subscriber (added directly, no 
   // privacy: a business's team list shows only its own people and roles
   const listA = JSON.stringify((await call('GET', '/v1/team', a.accessToken)).json());
   assert.ok(!listA.includes(a2.tenantId) && !listA.includes('Mem One Second Shop'));
-  // only the owner sees the list of their other businesses' members
+  // owner and admin (team.manage) see the same list of this subscriber's other members (owner's decision 2026-12-13)
   const adm = await emailMember(a2, 'mem-admin', 'admin');
-  assert.equal((await call('GET', '/v1/team/candidates', adm.tok.accessToken)).json().error.code, 'owner_only');
+  const byAdmin = await call('GET', '/v1/team/candidates', adm.tok.accessToken);
+  assert.equal(byAdmin.statusCode, 200, byAdmin.body);
+  assert.deepEqual(byAdmin.json().data, (await call('GET', '/v1/team/candidates', a2.accessToken)).json().data);
   // inactive in A2 only: A2's sessions end; the account still enters A (straight in: one active business left)
   await call('POST', `/v1/team/${m.id}/deactivate`, a2.accessToken, {});
   assert.equal((await call('POST', '/v1/auth/refresh', undefined, { refreshToken: inA2.refreshToken })).statusCode, 401);

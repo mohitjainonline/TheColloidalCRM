@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import { api, can, errText } from '../../../lib/api';
 import { Empty, Field, Modal, PageHead, money, useToast, useWorkspace } from '../../ui';
 
@@ -7,7 +8,10 @@ type Cust = { id: string; code: string; business_name: string; whatsapp_number: 
 const blank = { businessName: '', whatsappNumber: '', email: '', gstin: '', creditLimit: '', paymentTermsDays: '' };
 
 export default function Customers() {
-  const toast = useToast(); const { refresh } = useWorkspace();
+  const toast = useToast(); const { refresh, has } = useWorkspace();
+  // "Send template" (WhatsApp templates, P40): opens the WhatsApp app's send dialog for this customer
+  const sendTpl = (c: Cust) => has('whatsapp') && can('comms.send') && c.whatsapp_number
+    ? <Link href={`/app/x/whatsapp/send/${c.id}`} className="ghost small" style={{ marginLeft: 8, textDecoration: 'none', padding: '2px 8px', borderRadius: 8, border: '1px solid var(--line)' }} title="Send a WhatsApp template" onClick={(e) => e.stopPropagation()}>📝 Template</Link> : null;
   const [rows, setRows] = useState<Cust[] | null>(null);
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState<Cust | 'new' | null>(null);
@@ -44,12 +48,12 @@ export default function Customers() {
       <div className="card tablewrap" style={{ padding: 0 }}><table>
         <thead><tr><th>Business</th><th>Phone</th><th className="num">Credit limit</th><th>Pays in</th></tr></thead>
         <tbody>{rows.map((c) => <tr key={c.id} className={can('customer.write') ? 'click' : ''} onClick={() => can('customer.write') && open(c)}>
-          <td><b>{c.business_name}</b><div className="muted" style={{ fontSize: '.85rem' }}>{c.code}</div></td><td>{c.whatsapp_number ?? '—'}</td>
+          <td><b>{c.business_name}</b><div className="muted" style={{ fontSize: '.85rem' }}>{c.code}</div></td><td>{c.whatsapp_number ?? '—'}{sendTpl(c)}</td>
           <td className="num">{c.credit_limit ? money(c.credit_limit) : '—'}</td><td>{c.payment_terms_days ? `${c.payment_terms_days} days` : '—'}</td></tr>)}</tbody></table>
         {rows.length === 0 && <p className="muted" style={{ padding: 18 }}>No customer matches “{q}”.</p>}</div>
     </>)}
     {edit && <Modal title={edit === 'new' ? 'Add a customer' : 'Edit customer'} onClose={() => setEdit(null)}
-      footer={<><button className="ghost" onClick={() => setEdit(null)}>Cancel</button><button className="primary" form="custform" disabled={busy || !f.businessName.trim()}>{busy ? 'Saving…' : 'Save'}</button></>}>
+      footer={<>{edit && edit !== 'new' && sendTpl(edit)}<button className="ghost" onClick={() => setEdit(null)}>Cancel</button><button className="primary" form="custform" disabled={busy || !f.businessName.trim()}>{busy ? 'Saving…' : 'Save'}</button></>}>
       <form id="custform" onSubmit={save}>
         <Field label="Business name"><input autoFocus required value={f.businessName} onChange={(e) => setF({ ...f, businessName: e.target.value })} /></Field>
         <Field label="Phone / WhatsApp number" hint="Add the number to let them order on WhatsApp later. +91 is added if you leave it out."><input inputMode="tel" value={f.whatsappNumber} onChange={(e) => setF({ ...f, whatsappNumber: e.target.value })} /></Field>

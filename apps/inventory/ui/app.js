@@ -124,6 +124,8 @@ async function showOrder(id) {
   if (can('order.approve') && o.status === 'pending_approval') btns.push(h('button', { class: 'primary', onclick: act('Order approved', `/orders/${o.id}/approve`, {}) }, 'Approve'));
   if (can('order.update') && NEXT[o.status]) btns.push(h('button', { onclick: act(NEXT[o.status][1], `/orders/${o.id}/status`, { to: NEXT[o.status][0] }) }, NEXT[o.status][1]));
   if (can('invoice.write') && !['cancelled', 'pending_approval'].includes(o.status)) btns.push(h('button', { class: 'primary', onclick: act('Invoice created', `/orders/${o.id}/invoice`, {}) }, 'Create invoice'));
+  // WhatsApp templates (P40): the WhatsApp app's send dialog, filled for this customer and order
+  if (hasApp('whatsapp') && can('comms.send') && o.customer_id && crm.go) btns.push(h('button', { onclick: () => { close(); crm.go('whatsapp', `/send/${o.customer_id}/order/${o.id}`); } }, '📝 WhatsApp template'));
   const close = modal(`Order ${o.order_no}`, h('div', {},
     h('p', {}, badge(ORDER_STATUS, o.status), h('span', { class: 'muted' }, ` · ${o.customer_name} · ${day(o.created_at)}`)),
     h('div', { class: 'card' }, h('table', {},
@@ -158,6 +160,7 @@ async function invoicesPage() {
           can('payment.record') && open(i) ? h('button', { class: 'primary small', onclick: () => recordPayment(i) }, 'Record payment') : null,
           hasApp('payments') && can('payment.record') && open(i) ? h('button', { class: 'small', onclick: () => upiRequest(i) }, 'UPI request') : null,
           hasApp('payments') && can('payment.record') && open(i) ? h('button', { class: 'small', onclick: () => paymentLink(i) }, 'Payment link') : null,
+          hasApp('whatsapp') && can('comms.send') && i.customer_id && crm.go ? h('button', { class: 'small', title: 'Send a WhatsApp template', onclick: () => crm.go('whatsapp', `/send/${i.customer_id}/invoice/${i.id}`) }, '📝 WhatsApp') : null,
           can('invoice.write') && open(i) && Number(i.amount_paid) === 0 ? h('button', { class: 'small', onclick: () => voidInvoice(i) }, 'Cancel') : null,
           h('button', { class: 'small', onclick: () => crm.open(`/invoices/${i.id}/pdf`) }, 'PDF'))))))),
       shown.length === 0 ? h('p', { class: 'muted', style: 'padding:16px' }, 'Nothing here.') : null)];
