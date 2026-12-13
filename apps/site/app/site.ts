@@ -73,16 +73,16 @@ export const APPS: SiteApp[] = [
     seoTitle: 'UPI payment collection for invoices: free, to your own UPI ID',
     seoDescription: 'Collect invoice payments by UPI straight into your own UPI ID with a QR and pay page, no fee. Check the UTR and mark the invoice paid. Razorpay links optional.' },
   { slug: 'whatsapp', icon: '💬', name: 'WhatsApp Business', tagline: 'Take orders and chat on WhatsApp.', price: 499, trialDays: 14, needs: ['Inventory'], guide: 'whatsapp',
-    text: 'Customers message your own WhatsApp Business number and place orders by chat; your team replies from One.',
-    features: ['Your own WhatsApp Business number on Meta\'s official WhatsApp Business Platform', 'Known customers see their own prices and order by chat', 'Your team replies from the WhatsApp chats page, with live updates and notifications', 'A payment\'s UTR sent in chat goes straight to the UPI check'],
+    text: 'Customers message your own WhatsApp Business number and place orders by chat; your team replies from One and sends approved templates (English and Hindi).',
+    features: ['Your own WhatsApp Business number on Meta\'s official WhatsApp Business Platform', 'Known customers see their own prices and order by chat', 'Your team replies from the WhatsApp chats page, with live updates and notifications', 'Message templates: make them in One, send them to Meta for approval in one click; 7 ready-made templates in English and Hindi (order confirmed, dispatched, invoice with UPI pay link, payment reminder, payment received, back in stock, new product)', 'Send an approved template any time (even after WhatsApp\'s 24-hour window) from a chat, a customer, an order or an invoice; names, amounts and the pay link are filled in for you', 'A payment\'s UTR sent in chat goes straight to the UPI check'],
     rollingOut: ['One-click "Connect with Facebook" for every business: built, waiting for Meta\'s approval of our app.', 'WhatsApp catalog: your products with photos (from your own Google Drive) in WhatsApp; a cart sent from the catalog becomes an order. Waiting for Meta\'s approval of our app before every business can use it.'],
     seoTitle: 'WhatsApp order management on your own business number',
-    seoDescription: 'Let customers order on WhatsApp from your own business number, with their own prices, stock and credit limits checked. Official WhatsApp Business Platform, chats in One.' },
+    seoDescription: 'Let customers order on WhatsApp from your own business number, with prices, stock and credit limits checked. Official WhatsApp Business Platform: chats, message templates in English and Hindi.' },
   { slug: 'ai-assistant', icon: '✨', name: 'AI assistant', tagline: 'Ask in plain words. Turn messages into orders.', price: 299, trialDays: 14, guide: 'ai-assistant',
-    text: 'Use your own AI account. Ask "Sharma ka balance?" or turn a customer message into an order draft you approve.',
-    features: ['Use your own OpenAI, Claude (Anthropic), Gemini or Azure OpenAI key; the AI company bills you, we add nothing', 'Ask questions in plain words: balances, order status, overdue invoices', 'Paste a customer message and get an order draft to check and confirm', 'Nothing happens until you confirm; the AI never sees your records for questions'],
-    seoTitle: 'AI assistant for orders and balances, with your own AI key',
-    seoDescription: 'Ask "Sharma ka balance?" in plain words or turn a WhatsApp message into an order draft. Uses your own AI account; nothing happens until you confirm.' },
+    text: 'Connect your own AI account with one button. Ask "Sharma ka balance?" or turn a customer message into an order draft you approve.',
+    features: ['"Connect with OpenRouter": sign in at OpenRouter and press Allow, nothing to copy or type; Claude, Gemini and OpenAI models in one account', 'Or use your own OpenAI, Claude (Anthropic), Gemini or Azure OpenAI key; the AI company bills you, we add nothing', 'Ask questions in plain words: balances, order status, overdue invoices', 'Paste a customer message and get an order draft to check and confirm', 'Nothing happens until you confirm; the AI never sees your records for questions'],
+    seoTitle: 'AI assistant for orders and balances, with your own AI account',
+    seoDescription: 'Ask "Sharma ka balance?" in plain words or turn a WhatsApp message into an order draft. Connect your own AI with one button (OpenRouter) or a key; nothing happens until you confirm.' },
   { slug: 'connect-other-tools', icon: '🔌', name: 'Connect other tools', tagline: 'Send events to Zapier, Make, n8n or your own server.', price: 199, trialDays: 14, guide: 'connect-other-tools',
     text: 'Send orders, invoices, payments, customers and products to Zapier, Make, n8n or your own systems.',
     features: ['Signed webhooks to any web address', 'Events: orders, invoices, payments, customers, products', 'Works with Zapier, Make and n8n (and from there Google Sheets, Zoho, Tally, Slack and more)', 'Delivery log with retries'],
@@ -100,15 +100,13 @@ export const DATA_CHOICES = [
 
 /** Built (or being built) but NOT live yet: never described as available. Remove from here when it goes live. */
 export const COMING_SOON = [
-  { icon: '👨‍👩‍👧', name: 'Team and roles', text: 'Add staff with their own role; staff without email log in with an employee code and PIN.' },
-  { icon: '📝', name: 'WhatsApp message templates', text: 'Create WhatsApp templates in One, send them to Meta for approval, and send them to customers. Starter templates in English and Hindi.' },
-  { icon: '🔗', name: 'Connect AI with one button', text: 'Connect your AI with OpenRouter in one click (Claude, Gemini, OpenAI): nothing to copy or type.' },
   { icon: '☁️', name: 'Hosted database add-on', text: 'A PostgreSQL database we run for you, with backups and export.' }
 ];
 
 export const FAQ: [string, string][] = [
   ['What is One?', 'One is a CRM for Indian distributors, wholesalers and manufacturers: customers and their prices, orders, GST invoices, payments, stock and WhatsApp ordering, in one place. You start with a free, empty workspace and add only the apps you need.'],
   ['What does it cost?', 'The workspace is free. Each app is a monthly subscription (₹199 to ₹499 a month plus GST) and starts with a 14-day free trial. No card is needed to start.'],
+  ['Can my staff use One?', 'Yes, in every workspace at no extra cost. Add each person with a role (for example Salesperson or Accounts) that decides what they can see and do; make your own roles too. Staff with email get an invite link; staff without email log in with an employee code and PIN. One account can run several businesses, and a team member can work in more than one of your businesses. Removing someone only switches them off: their history stays.'],
   ['Where is my data kept?', 'By default in a private database on our server (Hetzner, Helsinki), separate from every other business. You can instead keep an app\'s data in your own PostgreSQL or MySQL database, or in a Google Sheet in your own Drive. Product photos stay in your own Google Drive. You can export or move your data at any time.'],
   ['Is it the official WhatsApp API?', 'Yes. One uses Meta\'s WhatsApp Business Platform (Cloud API) with your own WhatsApp Business number. Meta bills you directly for WhatsApp conversations.'],
   ['Does UPI collection cost anything?', 'No fee from us or a payment gateway: customers pay straight into your own UPI ID. You confirm each payment by its UTR. If you want payments confirmed automatically, connect your own Razorpay account (Razorpay charges its own fee).'],
