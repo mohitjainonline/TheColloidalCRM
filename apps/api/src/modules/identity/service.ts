@@ -5,6 +5,7 @@ import { AppError, DEFAULT_ROLES, badRequest, unauthorized } from '@crm/shared';
 import { appRolePermissions } from '../marketplace/registry.js';
 import { notify } from '../notifications/routes.js';
 import { hashPassword, verifyPassword } from './password.js';
+import { memberPerms } from './perms.js';
 import { generateOtp, hashOtp, otpMatches, type OtpSender } from './otp.js';
 import { grantDefaultApps } from '../marketplace/service.js';
 
@@ -336,12 +337,10 @@ export class IdentityService {
   }
 
   private async issueSession(c: PoolClient, userId: string, tenantId: string, ctx: RequestCtx): Promise<Tokens> {
-    const m = (await c.query<{ permissions: string[]; status: string; is_system: boolean; role: string; ustatus: string }>(
-      `SELECT r.permissions, m.status, r.is_system, r.name AS role, u.status AS ustatus FROM memberships m JOIN roles r ON r.id=m.role_id JOIN users u ON u.id=m.user_id
-        WHERE m.tenant_id=$1 AND m.user_id=$2`, [tenantId, userId])).rows[0];
-    if (!m || m.status !== 'active' || m.ustatus !== 'active') throw unauthorized('No active membership');
     // apps' own permissions (manifest userPermissions) that a system role gets by default; custom roles list them themselves
-    const perms = m.is_system ? [...new Set([...m.permissions, ...appRolePermissions(m.role)])] : m.permissions;
+    const m = await memberPerms(c, tenantId, userId);
+    if (!m) throw unauthorized('No active membership');
+    const perms = m.perms;
     await c.query('UPDATE users SET last_tenant_id=$2 WHERE id=$1 AND last_tenant_id IS DISTINCT FROM $2', [userId, tenantId]);   // offered first next time
 
     const sid = randomUUID();

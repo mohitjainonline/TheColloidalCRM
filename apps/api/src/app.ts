@@ -164,7 +164,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   // the Inventory app (orders, invoices, payments, stock): core's own modules call it through the gateway
   const signingKey = loadSigningKey(config.CORE_SIGNING_KEY);
   const appTarget = { endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS, fetch: appFetch };
-  const inventory = new InventoryClient({ gate, signingKey, ...appTarget });
+  const inventory = new InventoryClient({ gate, signingKey, adminPool, ...appTarget });
   await crmRoutes(app, router, pool);
   const photos = { key: mediaKey(config.MASTER_KEY), publicUrl: config.PUBLIC_APP_URL };
   await catalogRoutes(app, router, photos);

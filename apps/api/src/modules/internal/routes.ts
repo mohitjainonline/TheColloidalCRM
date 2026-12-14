@@ -20,6 +20,7 @@ import { coreWorkspaceRoutes } from './core-workspace.js';
 import { notificationRoutes } from '../notifications/routes.js';
 import { coreConnectionRoutes } from './core-connections.js';
 import { coreVaultRoutes } from './core-vault.js';
+import { memberPerms } from '../identity/perms.js';
 
 export interface InternalDeps extends AppTarget {
   keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; hosted?: HostedStores; google?: GoogleSheets;
@@ -101,11 +102,14 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
     if (!access) throw new AppError(403, 'app_not_subscribed', `This workspace does not have ${t.name}`);
     if (access === 'read_only' && provided.write) throw new AppError(403, 'app_read_only', `${t.name} is read-only until its subscription is renewed`);
     if (!d.signingKey) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
+    // made for a person: core reads their permissions in this business (never the caller's word) and passes them on
+    const who = caller.userId ? await memberPerms(d.adminPool, caller.tenantId, caller.userId) : null;
+    if (caller.userId && !who) throw new AppError(403, 'user_inactive', 'This person is not active in this business.');
 
     const res = await callApp(d, target, `/_api/${op}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-request-id': String(req.id),
-        [INTERNAL_HEADER]: signToken(d.signingKey, { iss: 'core', aud: target, sub: `app:${caller.slug}`, tid: caller.tenantId, uid: caller.userId, scopes: [provided.scope], mode: access }, 60) },
+        [INTERNAL_HEADER]: signToken(d.signingKey, { iss: 'core', aud: target, sub: `app:${caller.slug}`, tid: caller.tenantId, uid: caller.userId, ...(who ? { perms: who.perms } : {}), scopes: [provided.scope], mode: access }, 60) },
       body: new TextEncoder().encode(JSON.stringify(req.body ?? {}))
     });
     reply.code(res.status).header('content-type', res.headers.get('content-type') ?? 'application/json');

@@ -34,6 +34,7 @@ let coreUrl = '', stockUrl = '', ordersUrl = '', ownerUrl = '', migDir = ''; let
 let stockDown = false;
 const dbs: string[] = [];
 
+let lastLevelCtx: { userId?: string; perms: string[] } | null = null;   // what demo-stock saw on its last "level" call
 const STOCK_SQL = `CREATE TABLE dst_levels (sku text PRIMARY KEY, on_hand int NOT NULL, reserved int NOT NULL DEFAULT 0, CHECK (reserved >= 0 AND reserved <= on_hand));
 CREATE TABLE dst_reservations (order_id text PRIMARY KEY, sku text NOT NULL, qty int NOT NULL, status text NOT NULL);`;
 const ORDERS_SQL = `CREATE TABLE dor_orders (id text PRIMARY KEY, sku text NOT NULL, qty int NOT NULL, status text NOT NULL, reason text);`;
@@ -100,7 +101,7 @@ before(async () => {
         });
       },
       release: async (req) => ({ released: await (await req.store()).tx((t) => releaseIn(t, (req.body as { orderId: string }).orderId)) }),
-      level: async (req) => (await (await req.store()).tx(({ db, table }) => db.query(`SELECT sku, on_hand, reserved FROM ${table('levels')} WHERE sku = $1`, [(req.body as { sku: string }).sku])))[0] ?? null
+      level: async (req) => { lastLevelCtx = req.ctx; return (await (await req.store()).tx(({ db, table }) => db.query(`SELECT sku, on_hand, reserved FROM ${table('levels')} WHERE sku = $1`, [(req.body as { sku: string }).sku])))[0] ?? null }
     },
     events: { 'order.cancelled': async (t, e) => { await releaseIn(t, (e.payload as { orderId: string }).orderId); } } });
   await stockApp.listen({ port: 0, host: '127.0.0.1' });
@@ -266,6 +267,16 @@ test('INTERNAL CALLS: only declared scopes, only apps the workspace has, read-on
   assert.deepEqual([lvl.status, ((await lvl.json()) as { on_hand: number }).on_hand], [200, 10]);
   assert.equal((await post('/internal/apps/demo-orders/anything', as(stockKeys.privateKey, 'demo-stock'))).status, 404);         // provides nothing
   assert.equal((await post('/internal/apps/demo-stock/nope', as(ordersKeys.privateKey, 'demo-orders'))).status, 404);
+  // made for a person (N2 step 1): core reads that person's permissions in this business and passes them on;
+  // without a person, no permissions; someone not active in the business is refused
+  const ownerId = (await admin.query(`SELECT user_id FROM memberships WHERE tenant_id=$1`, [w.t.tenantId])).rows[0].user_id as string;
+  const asUser = (uid: string) => signToken(ordersKeys.privateKey, { iss: 'app:demo-orders', sub: 'app:demo-orders', aud: 'core', tid: w.t.tenantId, uid });
+  assert.equal((await post('/internal/apps/demo-stock/level', asUser(ownerId), { sku: 'W' })).status, 200);
+  assert.deepEqual([lastLevelCtx?.userId, lastLevelCtx?.perms], [ownerId, ['*']]);
+  assert.equal((await post('/internal/apps/demo-stock/level', as(ordersKeys.privateKey, 'demo-orders'), { sku: 'W' })).status, 200);
+  assert.deepEqual(lastLevelCtx?.perms, []);
+  const stranger = await post('/internal/apps/demo-stock/level', asUser((await signup('ic-x')).tenantId && (await admin.query(`SELECT id FROM users WHERE email=$1`, [`ic-x-${run}@t.example`])).rows[0].id), { sku: 'W' });
+  assert.deepEqual([stranger.status, ((await stranger.json()) as { error: { code: string } }).error.code], [403, 'user_inactive']);
   const scope = await post('/internal/apps/demo-stock/reserve', as(stockKeys.privateKey, 'demo-stock'), { orderId: 'x', sku: 'W', qty: 1 });
   assert.deepEqual([scope.status, ((await scope.json()) as { error: { code: string } }).error.code], [403, 'forbidden_scope']);
   assert.equal((await post('/internal/apps/demo-stock/level', as(ordersKeys.privateKey, 'demo-orders', (await signup('ic2')).tenantId), { sku: 'W' })).status, 403);   // workspace without the apps
