@@ -8,6 +8,7 @@ import { quoteLine } from '../pricing/service.js';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { appBySlug } from '../marketplace/registry.js';
 import type { AppCaller } from './auth.js';
+import type { ProductsPlace } from '../apps-clients/products.js';
 
 /**
  * Products and prices for apps in their own containers (Products stays in core as master data, decided 2026-11-28).
@@ -33,7 +34,10 @@ const listQ = z.object({
 });
 const quoteBody = z.object({ customerId: uuid, lines: z.array(z.object({ productId: uuid, qty: z.coerce.number().positive().max(999_999_999) })).min(1).max(200) }).strict();
 
-export async function coreProductRoutes(app: FastifyInstance, d: { data: DataPool; gate: EntitlementGate; caller: (req: FastifyRequest) => Promise<AppCaller>; photos?: Pick<PhotoDeps, 'key' | 'publicUrl'> }): Promise<void> {
+export async function coreProductRoutes(app: FastifyInstance, d: { data: DataPool; gate: EntitlementGate; caller: (req: FastifyRequest) => Promise<AppCaller>; photos?: Pick<PhotoDeps, 'key' | 'publicUrl'>; place?: ProductsPlace }): Promise<void> {
+  // N2 step 2: a workspace whose products are in the Products app gets the same answers from there
+  const inApp = async (tid: string) => !!d.place && (await d.place.inApp(tid));
+  type Row = { photo_files?: { id: string; mime: string }[] };
   const out = <T extends object>(tid: string, r: T) => withPhotos(d.photos, tid, r as T & { photo_files?: { id: string; mime: string }[] });
   const allowed = async (req: FastifyRequest, scope: string, write: boolean): Promise<AppCaller> => {
     const caller = await d.caller(req);
@@ -46,13 +50,16 @@ export async function coreProductRoutes(app: FastifyInstance, d: { data: DataPoo
 
   app.get('/internal/core/products', async (req) => {
     const c = await allowed(req, PRODUCTS_READ, false);
-    return { data: (await withTenant(d.data, c.tenantId, (db) => listProducts(db, listQ.parse(req.query)))).map((r) => out(c.tenantId, r)) };
+    const q = listQ.parse(req.query);
+    const rows = (await inApp(c.tenantId)) ? (await d.place!.op<{ data: Row[] }>(c.tenantId, 'list', q, c.userId)).data : await withTenant(d.data, c.tenantId, (db) => listProducts(db, q));
+    return { data: rows.map((r) => out(c.tenantId, r)) };
   });
 
   // P18: product names as a customer writes them ("blue widget large", a SKU): best matches first, with how sure we are (0..1)
   app.get('/internal/core/products/match', async (req) => {
     const c = await allowed(req, PRODUCTS_READ, false);
     const q = z.object({ q: z.string().trim().min(1).max(200), limit: z.coerce.number().int().min(1).max(10).default(3) }).parse(req.query);
+    if (await inApp(c.tenantId)) return d.place!.op(c.tenantId, 'match', q, c.userId);
     return { data: await withTenant(d.data, c.tenantId, async (db) => (await db.query<{ id: string; sku: string; name: string; sim: number; exact: boolean }>(
       `SELECT id, sku, name, GREATEST(similarity(name,$1), similarity(sku,$1))::float AS sim, (lower(sku)=lower($1) OR lower(name)=lower($1)) AS exact
          FROM products WHERE deleted_at IS NULL AND is_active AND (lower(sku)=lower($1) OR similarity(name,$1) > 0.2)
@@ -62,26 +69,31 @@ export async function coreProductRoutes(app: FastifyInstance, d: { data: DataPoo
   app.get('/internal/core/products/:id', async (req) => {
     const c = await allowed(req, PRODUCTS_READ, false);
     const { id } = z.object({ id: uuid }).parse(req.params);
-    return out(c.tenantId, await withTenant(d.data, c.tenantId, (db) => getProduct(db, id)));
+    return out(c.tenantId, (await inApp(c.tenantId)) ? await d.place!.op<Row>(c.tenantId, 'get', { id }, c.userId) : await withTenant(d.data, c.tenantId, (db) => getProduct(db, id)));
   });
 
   app.post('/internal/core/products', async (req, reply) => {
     const c = await allowed(req, PRODUCTS_WRITE, true);
     const b = createProductSchema.parse(req.body);
-    return reply.status(201).send(out(c.tenantId, await withTenant(d.data, c.tenantId, (db) => createProduct(db, c.tenantId, b, { userId: c.userId ?? null, app: c.slug }))));
+    return reply.status(201).send(out(c.tenantId, (await inApp(c.tenantId))
+      ? await d.place!.op<Row>(c.tenantId, 'create', { input: b, app: c.slug }, c.userId)
+      : await withTenant(d.data, c.tenantId, (db) => createProduct(db, c.tenantId, b, { userId: c.userId ?? null, app: c.slug }))));
   });
 
   app.patch('/internal/core/products/:id', async (req) => {
     const c = await allowed(req, PRODUCTS_WRITE, true);
     const { id } = z.object({ id: uuid }).parse(req.params);
     const b = patchProductSchema.parse(req.body);
-    return out(c.tenantId, await withTenant(d.data, c.tenantId, (db) => updateProduct(db, c.tenantId, id, b, { userId: c.userId ?? null, app: c.slug })));
+    return out(c.tenantId, (await inApp(c.tenantId))
+      ? await d.place!.op<Row>(c.tenantId, 'update', { id, patch: b, app: c.slug }, c.userId)
+      : await withTenant(d.data, c.tenantId, (db) => updateProduct(db, c.tenantId, id, b, { userId: c.userId ?? null, app: c.slug })));
   });
 
   // one call for a whole order: each line priced by the engine for that customer (or rejected with the reason)
   app.post('/internal/core/pricing/quote', async (req) => {
     const c = await allowed(req, PRICING_READ, false);
     const b = quoteBody.parse(req.body);
+    if (await inApp(c.tenantId)) return d.place!.op(c.tenantId, 'quote', b);
     return { lines: await withTenant(d.data, c.tenantId, async (db) => {
       const out = [];
       for (const l of b.lines) out.push({ productId: l.productId, qty: l.qty, ...(await quoteLine(db, b.customerId, l.productId, l.qty)) });

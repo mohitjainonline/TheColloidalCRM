@@ -37,7 +37,16 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   { slug: 'customers', runtime: 'core', name: 'Customers', icon: '👥', tagline: 'Everyone you sell to, in one place.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Customer list with groups, contacts, addresses, notes and consent records.',
     adds: ['Customers page', 'Customer groups', 'Contacts and addresses'] },
-  { slug: 'products', runtime: 'core', name: 'Products', icon: '🏷️', tagline: 'Your catalogue and your prices.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
+  // its own container since N2 step 2 (apps/products): a workspace with settings.productsIn = 'app' keeps products there;
+  // the others stay in core's database until they are moved (step 4). Core keeps the public addresses and forwards.
+  { slug: 'products', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:workspace_read'],
+    emits: ['product.created', 'product.updated', 'product.deleted'],
+    // same as apps/products/src/manifest.ts OPS (core calls them; people and other apps keep core's addresses)
+    provides: [
+      ...['list', 'get', 'match', 'count', 'photos', 'photo_file', 'photo_check', 'price_lists', 'price_list_items', 'customer_prices'].map((name) => ({ name, scope: 'products:read' })),
+      { name: 'quote', scope: 'products:pricing' },
+      ...['create', 'update', 'delete', 'photo_add', 'photo_remove', 'photo_main', 'price_list_create', 'price_list_item_add', 'customer_price_add', 'assign_list'].map((name) => ({ name, scope: 'products:write', write: true }))],
+    name: 'Products', icon: '🏷️', tagline: 'Your catalogue and your prices.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Products with tax rates, price lists and special prices per customer. Every order uses the right price automatically.',
     adds: ['Products page', 'Price lists', 'Customer-specific prices'] },
   // Orders, GST invoices, payments, ledger and stock: one app in its own container (apps/inventory, stage 13). Replaces the

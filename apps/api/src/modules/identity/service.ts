@@ -59,7 +59,9 @@ export class IdentityService {
     private readonly sign: Sign,
     private readonly otp: OtpSender,
     private readonly secret: string,
-    private readonly defaultApps: string[] = []
+    private readonly defaultApps: string[] = [],
+    /** extra settings every NEW workspace starts with (e.g. productsIn: 'app', N2) */
+    private readonly newTenantSettings: Record<string, unknown> = {}
   ) {}
 
   // ---------------------------------------------------------------- signup
@@ -164,7 +166,7 @@ export class IdentityService {
       if (n > 5) throw new AppError(500, 'slug_failed', 'Could not allocate workspace');
     }
     const tenantId = (await c.query<{ id: string }>(
-      'INSERT INTO tenants (slug, legal_name, display_name, settings, short_code) VALUES ($1,$2,$2,$3,$4) RETURNING id', [slug, name, JSON.stringify({ plugins: this.defaultApps }), await newShortCode(c, name)]
+      'INSERT INTO tenants (slug, legal_name, display_name, settings, short_code) VALUES ($1,$2,$2,$3,$4) RETURNING id', [slug, name, JSON.stringify({ ...this.newTenantSettings, plugins: this.defaultApps }), await newShortCode(c, name)]
     )).rows[0]!.id;
     await grantDefaultApps(c, tenantId, this.defaultApps); // product default: none (a new workspace is empty)
 
