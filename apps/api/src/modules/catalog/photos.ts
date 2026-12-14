@@ -6,6 +6,7 @@ import { AppError, badRequest } from '@crm/shared';
 import { requirePerm } from '../identity/guards.js';
 import { audit } from '../common/helpers.js';
 import type { DrivePhotos } from './drive.js';
+import type { ProductsPlace } from '../apps-clients/products.js';
 
 /**
  * Product photos (2026-12-10, for the WhatsApp catalog). A photo is uploaded as the raw image body (JPEG or PNG: what
@@ -64,7 +65,9 @@ export function imageInfo(b: Buffer): { kind: 'jpeg' | 'png' | 'webp'; width: nu
   return null;
 }
 
-export interface PhotoDeps { pool: DataPool; key: Buffer; publicUrl: string; drive: DrivePhotos; googleStart?: (tenantId: string, userId: string) => Promise<{ url: string }> }
+export interface PhotoDeps { pool: DataPool; key: Buffer; publicUrl: string; drive: DrivePhotos; googleStart?: (tenantId: string, userId: string) => Promise<{ url: string }>;
+  /** N2 step 2: for a workspace whose products are in the Products app, which photos a product has is kept there (the image stays in Drive) */
+  place?: ProductsPlace }
 /** The address of a photo (for people's screens and for Meta's catalog). */
 export const photoUrl = (d: Pick<PhotoDeps, 'key' | 'publicUrl'>, tenantId: string, fileId: string, mime = 'image/jpeg') =>
   `${d.publicUrl.replace(/\/$/, '')}/api/v1/media/${signMedia(d.key, tenantId, fileId)}.${mime === 'image/png' ? 'png' : 'jpg'}`;
@@ -78,7 +81,12 @@ export function withPhotos<T extends { photo_files?: { id: string; mime: string 
 }
 
 export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Promise<void> {
-  const list = (tid: string, productId: string) => withTenant(d.pool, tid, async (c) => (await c.query<{ id: string; mime_type: string; sort_order: number; filename: string }>(
+  const inApp = async (tid: string) => !!d.place && (await d.place.inApp(tid));
+  const appList = (files: { id: string; mime: string }[]) => (tid: string) => files.map((f, n) => ({ id: f.id, url: photoUrl(d, tid, f.id, f.mime), main: n === 0 }));
+  const list = async (tid: string, productId: string, uid?: string) => (await inApp(tid))
+    ? appList((await d.place!.op<{ data: { id: string; mime: string }[] }>(tid, 'photos', { productId }, uid)).data)(tid)
+    : coreList(tid, productId);
+  const coreList = (tid: string, productId: string) => withTenant(d.pool, tid, async (c) => (await c.query<{ id: string; mime_type: string; sort_order: number; filename: string }>(
     `SELECT f.id, f.mime_type, pf.sort_order, f.filename FROM product_files pf JOIN files f ON f.id = pf.file_id WHERE pf.product_id=$1 ORDER BY pf.sort_order, f.created_at, f.id`, [productId])).rows
     .map((r, n) => ({ id: r.id, url: photoUrl(d, tid, r.id, r.mime_type), main: n === 0 })));
   const needProduct = async (c: { query: (s: string, v: unknown[]) => Promise<{ rowCount: number | null }> }, id: string) => {
@@ -93,7 +101,7 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
 
     scope.get('/v1/products/:id/photos', { preHandler: requirePerm('product.read') }, async (req) => {
       const { id } = z.object({ id: uuid }).parse(req.params);
-      return { data: await list(req.user.tid, id) };
+      return { data: await list(req.user.tid, id, req.user.sub) };
     });
 
     scope.post('/v1/products/:id/photos', { preHandler: requirePerm('product.write'), bodyLimit: MAX_PHOTO_BYTES + 1024 }, async (req, reply) => {
@@ -108,6 +116,16 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
       const tid = req.user.tid;
       const fileId = randomUUID();
       const t = TYPES[info.kind as 'jpeg' | 'png']!;
+      const sha = createHash('sha256').update(body).digest('hex');
+      if (await inApp(tid)) {
+        // the Products app checks the product and the room, then keeps which photo it is; the image goes to Drive from here
+        const chk = await d.place!.op<{ sku: string; name: string; count: number; max: number }>(tid, 'photo_check', { productId: id }, req.user.sub);
+        if (chk.count >= chk.max) throw new AppError(409, 'too_many_photos', `At most ${MAX_PHOTOS} photos per product.`);
+        const driveId = await d.drive.upload(tid, body, t.mime, `${`${chk.sku} ${chk.name}`.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 120)}.${t.ext}`);
+        try { await d.place!.op(tid, 'photo_add', { productId: id, fileId, driveId, mime: t.mime, size: body.length, sha256: sha }, req.user.sub); }
+        catch (e) { await d.drive.trash(tid, driveId); throw e; }
+        return reply.code(201).send({ id: fileId, url: photoUrl(d, tid, fileId, t.mime), width: info.width, height: info.height });
+      }
       // checked before uploading: the product exists here and has room
       const pname = await withTenant(d.pool, tid, async (c) => {
         await needProduct(c, id);
@@ -123,7 +141,7 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
           if (n >= MAX_PHOTOS) throw new AppError(409, 'too_many_photos', `At most ${MAX_PHOTOS} photos per product.`);
           await c.query(`INSERT INTO files (id, tenant_id, storage_key, filename, mime_type, size_bytes, sha256, purpose, scan_status, created_by)
                          VALUES ($1,$2,$3,$4,$5,$6,$7,'product_image','skipped',$8)`,
-            [fileId, tid, `gdrive:${driveId}`, `${id}.${t.ext}`, t.mime, body.length, createHash('sha256').update(body).digest('hex'), req.user.sub]);
+            [fileId, tid, `gdrive:${driveId}`, `${id}.${t.ext}`, t.mime, body.length, sha, req.user.sub]);
           await c.query('INSERT INTO product_files (product_id, file_id, tenant_id, sort_order) VALUES ($1,$2,$3,$4)', [id, fileId, tid, n]);
           await audit(c, tid, req.user.sub, 'product.photo_add', 'product', id, { fileId, driveId, width: info.width, height: info.height });
           await changed(c, tid, id);
@@ -135,6 +153,11 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
     scope.delete('/v1/products/:id/photos/:fileId', { preHandler: requirePerm('product.write') }, async (req, reply) => {
       const { id, fileId } = z.object({ id: uuid, fileId: uuid }).parse(req.params);
       const tid = req.user.tid;
+      if (await inApp(tid)) {
+        const r = await d.place!.op<{ driveId: string }>(tid, 'photo_remove', { productId: id, fileId }, req.user.sub);
+        await d.drive.trash(tid, r.driveId);
+        return reply.code(204).send();
+      }
       const key = await withTenant(d.pool, tid, async (c) => {
         const r = (await c.query<{ storage_key: string }>(
           `DELETE FROM product_files pf USING files f WHERE pf.product_id=$1 AND pf.file_id=$2 AND f.id=pf.file_id RETURNING f.storage_key`, [id, fileId])).rows[0];
@@ -152,6 +175,7 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
     scope.post('/v1/products/:id/photos/:fileId/main', { preHandler: requirePerm('product.write') }, async (req) => {
       const { id, fileId } = z.object({ id: uuid, fileId: uuid }).parse(req.params);
       const tid = req.user.tid;
+      if (await inApp(tid)) return { data: appList((await d.place!.op<{ data: { id: string; mime: string }[] }>(tid, 'photo_main', { productId: id, fileId }, req.user.sub)).data)(tid) };
       await withTenant(d.pool, tid, async (c) => {
         const ids = (await c.query<{ file_id: string }>('SELECT file_id FROM product_files WHERE product_id=$1 ORDER BY sort_order, file_id', [id])).rows.map((r) => r.file_id);
         if (!ids.includes(fileId)) throw new AppError(404, 'not_found', 'Photo not found');
@@ -179,8 +203,10 @@ export async function productPhotoRoutes(app: FastifyInstance, d: PhotoDeps): Pr
     const { token } = z.object({ token: z.string().max(80) }).parse(req.params);
     const v = verifyMedia(d.key, token);
     if (!v) throw new AppError(404, 'not_found', 'Not found');
-    const f = await withTenant(d.pool, v.tenantId, async (c) => (await c.query<{ storage_key: string; mime_type: string }>(
-      `SELECT storage_key, mime_type FROM files WHERE id=$1 AND purpose='product_image'`, [v.fileId])).rows[0]).catch(() => undefined);
+    const f = (await inApp(v.tenantId).catch(() => false))
+      ? await d.place!.op<{ driveId: string; mime: string }>(v.tenantId, 'photo_file', { fileId: v.fileId }).then((r) => ({ storage_key: `gdrive:${r.driveId}`, mime_type: r.mime }), () => undefined)
+      : await withTenant(d.pool, v.tenantId, async (c) => (await c.query<{ storage_key: string; mime_type: string }>(
+        `SELECT storage_key, mime_type FROM files WHERE id=$1 AND purpose='product_image'`, [v.fileId])).rows[0]).catch(() => undefined);
     if (!f) throw new AppError(404, 'not_found', 'Not found');
     if (!f.storage_key.startsWith('gdrive:')) throw new AppError(404, 'not_found', 'Not found');
     const data = await d.drive.download(v.tenantId, f.storage_key.slice(7)).catch(() => null);   // passed on, never kept

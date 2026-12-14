@@ -42,6 +42,9 @@ const schema = z.object({
   META_LOGIN_APP_SECRET: optionalSecret,
   META_LOGIN_CONFIG_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/).optional()),
   META_GRAPH_VERSION: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^v\d+\.\d+$/).default('v21.0')), // check Meta's current supported version before launch
+  // N2 step 2: where NEW workspaces keep products, price lists and prices: 'core' (the platform database, as before) or
+  // 'app' (the Products app container, in the workspace's chosen store). Existing workspaces keep theirs until moved (step 4).
+  PRODUCTS_IN_NEW: z.enum(['core', 'app']).default('core'),
   DEFAULT_APPS: z.string().default(''), // apps NEW workspaces start with: '' (nothing, the product default), 'all', or a comma list; tests use 'all'
   // apps gateway (P5): core signs a short-lived token for every request it forwards to an app container
   CORE_SIGNING_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()), // Ed25519 private key, PEM or base64 of the PEM. Unset = gateway answers 503

@@ -27,6 +27,7 @@ import { Marketplace } from './modules/marketplace/service.js';
 import { marketplaceRoutes } from './modules/marketplace/routes.js';
 import { workspaceRoutes } from './modules/workspace/routes.js';
 import { gatewayRoutes, loadSigningKey, parseEndpoints } from './modules/gateway/gateway.js';
+import { ProductsPlace } from './modules/apps-clients/products.js';
 import { InventoryClient } from './modules/apps-clients/inventory.js';
 import { BillingService, billingConfig } from './modules/saas-billing/service.js';
 import { RazorpayPlatformHttp, type PlatformRazorpay } from './modules/saas-billing/razorpay.js';
@@ -127,7 +128,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
     (claims) => app.jwt.sign(claims, { expiresIn: '15m' }),
     mailer,
     config.JWT_SECRET,
-    parseDefaultApps(config.DEFAULT_APPS)
+    parseDefaultApps(config.DEFAULT_APPS),
+    config.PRODUCTS_IN_NEW === 'app' ? { productsIn: 'app' } : {}
   );
   const googleLogin = new GoogleLogin({ clientId: config.GOOGLE_CLIENT_ID }, googleFetch);
   await identityRoutes(app, identity, config.AUTH_RATE_LIMIT_MAX,
@@ -165,16 +167,18 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const signingKey = loadSigningKey(config.CORE_SIGNING_KEY);
   const appTarget = { endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS, fetch: appFetch };
   const inventory = new InventoryClient({ gate, signingKey, adminPool, ...appTarget });
-  await crmRoutes(app, router, pool);
+  // N2 step 2: products, price lists and prices of a workspace with settings.productsIn = 'app' are in the Products app
+  const products = new ProductsPlace({ gate, signingKey, adminPool, ...appTarget });
+  await crmRoutes(app, router, pool, products);
   const photos = { key: mediaKey(config.MASTER_KEY), publicUrl: config.PUBLIC_APP_URL };
-  await catalogRoutes(app, router, photos);
+  await catalogRoutes(app, router, photos, products);
   // product photos live in the workspace's own Google Drive (One keeps none); the same Google sign-in as Sheets
   const drive = new DrivePhotos({ adminPool, vault, google });
-  await productPhotoRoutes(app, { pool: router, drive, googleStart: (tid, uid) => google.start(tid, uid, 'products', 'drive_photos'), ...photos });
-  await pricingRoutes(app, router);
+  await productPhotoRoutes(app, { pool: router, drive, googleStart: (tid, uid) => google.start(tid, uid, 'products', 'drive_photos'), place: products, ...photos });
+  await pricingRoutes(app, router, products);
   await goneRoutes(app);   // old order / invoice / payment / stock routes: 410, they live in the Inventory app (13f)
   await connectionRoutes(app, pool, vault, gate, openRouterFetch);
-  await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory });
+  await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory, products });
   await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
   await gatewayRoutes(app, { gate, devApps, signingKey, ...appTarget });
@@ -182,9 +186,9 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
   const payKey = payLinkKey(config.MASTER_KEY);
-  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, payLinks: { key: payKey, publicUrl: config.PUBLIC_APP_URL }, photos, ...appTarget });
+  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, payLinks: { key: payKey, publicUrl: config.PUBLIC_APP_URL }, photos, products, ...appTarget });
   await integrationCatalogRoutes(app, { pool, gate, signingKey, ...appTarget });
-  await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, apps: { gate, signingKey, ...appTarget } });
+  await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, apps: { gate, signingKey, ...appTarget } });
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
   await aiConnectionRoutes(app, { pool });
   // WhatsApp: core keeps Meta's one webhook address and the number registry; the rest is the WhatsApp app's (P17)

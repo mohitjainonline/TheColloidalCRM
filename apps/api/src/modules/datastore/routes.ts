@@ -15,6 +15,7 @@ import type { HostedStores } from './hosted.js';
 import type { GoogleSheets } from './google.js';
 import { callAppStore, type AppOpDeps } from '../apps-clients/app-op.js';
 import type { DrivePhotos } from '../catalog/drive.js';
+import type { ProductsPlace } from '../apps-clients/products.js';
 
 const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
 const SUPPORTED = ['postgres'] as const; // mysql, mssql, mongo, sheets follow (see docs/byodb-design.md)
@@ -29,7 +30,7 @@ const body = z.object({
   tlsMode: z.enum(['verify', 'require']).default('verify')
 }).strict();
 
-export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps; drive?: DrivePhotos }): Promise<void> {
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps; drive?: DrivePhotos; products?: ProductsPlace }): Promise<void> {
   const guard = requirePerm('integration.manage');
   // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
   const recent = new Map<string, number[]>();
@@ -166,9 +167,14 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     };
   });
 
+  /** N2: Products keeps its data in core for a workspace whose products are not in the app yet (moved in step 4) */
+  const ownStore = async (tid: string, slug: string) => {
+    if (slug === 'products' && !(await d.products?.inApp(tid))) throw new AppError(409, 'app_uses_workspace_store', 'Products uses your workspace database until your products move to the Products app.');
+  };
   app.post('/v1/data-stores/apps/:slug', { preHandler: guard }, async (req, reply) => {
     const { slug } = appParam.parse(req.params);
     const a = containerApp(slug);
+    await ownStore(req.user.tid, slug);
     const b = parseForApp(req.body, a);
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
     const t: TestResult = b.engine === 'mysql' ? await testMysql(b, d.hooks) : await testPostgres(b, d.hooks);
@@ -196,6 +202,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   app.post('/v1/data-stores/apps/:slug/move', { preHandler: guard }, async (req, reply) => {
     const { slug } = appParam.parse(req.params);
     const a = containerApp(slug);
+    await ownStore(req.user.tid, slug);
     if (!d.apps) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
     const b = parseForApp(req.body, a);
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
@@ -277,6 +284,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   app.post('/v1/data-stores/apps/:slug/google', { preHandler: guard }, async (req) => {
     const { slug } = appParam.parse(req.params);
     const a = containerApp(slug);
+    await ownStore(req.user.tid, slug);
     if (!d.google?.enabled) throw new AppError(503, 'google_not_configured', 'Google Sheets is not available on this server yet.');
     if (!(a.engines ?? ['postgres']).includes('sheets')) throw new AppError(422, 'engine_not_supported', `${a.name} cannot keep its data in a Google Sheet. Use a database for it.`);
     const has = await withTenant(d.pool, req.user.tid, (c) => c.query(`SELECT 1 FROM data_stores WHERE app_slug=$1 AND status <> 'disconnected'`, [slug]));

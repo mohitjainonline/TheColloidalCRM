@@ -9,6 +9,7 @@ import type { TestHooks } from '../datastore/postgres.js';
 import { APPS } from '../marketplace/registry.js';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
 import type { Inventory } from '../apps-clients/inventory.js';
+import type { ProductsPlace } from '../apps-clients/products.js';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const profileBody = z.object({
@@ -23,7 +24,7 @@ const profileBody = z.object({
   }).strict().nullable().optional()
 }).strict().refine((v) => Object.keys(v).length > 0, 'Nothing to update');
 
-export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adminPool: Pool; data: DataPool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; inventory: Pick<Inventory, 'counts'> }): Promise<void> {
+export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adminPool: Pool; data: DataPool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; inventory: Pick<Inventory, 'counts'>; products?: ProductsPlace }): Promise<void> {
   const sync = (tid: string) => syncMirror({ adminPool: d.adminPool, vault: d.vault, hooks: d.hooks }, tid);
   const COLS = 'legal_name, display_name, gstin, state, address, settings';
   const snapshot = async (tid: string) => (await d.adminPool.query(`SELECT ${COLS} FROM tenants WHERE id=$1`, [tid])).rows[0]!;
@@ -80,6 +81,8 @@ export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adm
         // orders and invoices: the Inventory app, when the workspace has it (and it answers)
         visible.has('inventory') ? d.inventory.counts(tid).catch(() => ({ orders: 0, invoices: 0 })) : { orders: 0, invoices: 0 }
       ]);
+      // N2: products counted where they are (the Products app for a workspace whose products are there)
+      if (d.products && visible.has('products') && (await d.products.inApp(tid))) core.products = await d.products.op<{ products: number }>(tid, 'count', {}).then((r) => Math.min(r.products, 1000), () => 0);
       counts = { ...core, ...sales };
     } catch { counts = null; }
     return {
