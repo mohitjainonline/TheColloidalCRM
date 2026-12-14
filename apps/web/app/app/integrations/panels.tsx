@@ -17,7 +17,8 @@ const copy = (t: string) => { try { navigator.clipboard.writeText(t); } catch { 
 const PROVIDERS = [['openai', 'OpenAI'], ['anthropic', 'Anthropic (Claude)'], ['gemini', 'Google Gemini'], ['azure_openai', 'Azure OpenAI']];
 /** Models offered after "Connect with OpenRouter" (ids as OpenRouter lists them, checked 2026-12-12; any valid id still works). */
 export const OPENROUTER_MODELS: [string, string][] = [
-  ['anthropic/claude-haiku-5.5', 'Claude Haiku: fast, lowest cost (recommended)'],
+  ['free', 'Free AI models: no cost, 50 questions a day (best to start)'],
+  ['anthropic/claude-haiku-5.5', 'Claude Haiku: fast, lowest paid cost'],
   ['google/gemini-3.8-flash', 'Google Gemini Flash'],
   ['openai/gpt-5.6-luna', 'OpenAI GPT Luna'],
   ['anthropic/claude-sonnet-5.5', 'Claude Sonnet: smarter, costs more'],
@@ -75,17 +76,19 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
         <td className="row"><button className="ghost" onClick={() => act(async () => { const r = await api(`/v1/apps/ai/connections/${c.id}/test`, { method: 'POST', body: {} }); if (r && r.ok === false) throw new Error(r.message ?? 'Test failed'); }, 'Test passed')}>Test</button>
           <button className="ghost" onClick={() => confirm('Disconnect and delete the stored key?') && act(() => api(`/v1/connections/${c.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></td></tr>)}
     </tbody></table></div>}
-    <div className="panel"><b>Easiest: Connect with OpenRouter</b>
+    <div className="panel"><b>1. Free and easiest: Connect with OpenRouter</b>
       <div className="notice" style={{ margin: '8px 0' }}>
         <b>What happens:</b> OpenRouter's own page opens. Sign in there (Google works) or make a free account, then press <b>Allow</b>.
         You come back here already connected. You type nothing: no key to copy.
         <ul style={{ margin: '6px 0 0' }}>
-          <li>OpenRouter gives one account for all the main AI models (Claude, Gemini, OpenAI). You pay OpenRouter for what you use; add credit at openrouter.ai → Credits (small amounts are fine; the recommended model costs a few paise per answer).</li>
+          <li><b>Free AI models</b> (the first choice) cost nothing and need no card: up to 50 questions a day (1000 a day once you have added 10 dollars of credit at OpenRouter one time). Good to start and for everyday questions. Note: the companies giving free models may keep and use the questions to improve their AI, so for private business data pick a paid model.</li>
+          <li>Paid models (Claude, Gemini, OpenAI) are billed by OpenRouter for what you use: add credit at openrouter.ai → Credits (a few paise per answer). You can switch between free and paid later here.</li>
           <li>The key is made for your OpenRouter account and kept encrypted in One; nobody can see it. On the Allow page you can also set a spending limit.</li>
           <li>To stop: press Disconnect here, and delete the "One" key at openrouter.ai → Keys.</li>
         </ul></div>
       <label>Model</label><select value={orModel} onChange={(e) => setOrModel(e.target.value)}>{OPENROUTER_MODELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       <p><button className="primary" onClick={() => { setErr(''); startOpenRouter(orModel).catch(() => setErr('This browser could not start the sign-in. Try Chrome.')); }}>Connect with OpenRouter</button></p></div>
+    <GeminiFree onDone={load} />
     <details className="panel"><summary><b>Advanced: use a key from OpenAI, Claude, Gemini or Azure</b></summary>
     <form onSubmit={add}><p className="muted">For businesses that already have an account with one of these. Copy the API key from that company's website and paste it here.</p>
       <label>Provider</label><select value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value })}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
@@ -95,6 +98,35 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
       <label>API key</label><input required type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" style={{ width: '100%' }} value={f.apiKey} onChange={(e) => setF({ ...f, apiKey: e.target.value })} />
       <p><button className="primary">Connect</button></p></form></details>
     <Msg err={err} note={note} /></div>);
+}
+
+/** Google Gemini's free tier: Google gives each person a free key (no card); the subscriber opens Google's page, copies the
+ *  key once and pastes it. One picks the model and tests the key straight away. */
+const GEMINI_MODEL = 'gemini-flash-latest';
+function GeminiFree({ onDone }: { onDone: () => void }) {
+  const [key, setKey] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [note, setNote] = useState('');
+  async function connect(e: FormEvent) {
+    e.preventDefault(); setErr(''); setNote(''); setBusy(true);
+    try {
+      const c = await api('/v1/connections', { body: { kind: 'ai', provider: 'gemini', label: 'Google Gemini (free key)', secrets: { apiKey: key.trim() }, config: { model: GEMINI_MODEL } } });
+      setKey('');
+      const t = await api(`/v1/apps/ai/connections/${c.id}/test`, { method: 'POST', body: {} }).catch((x) => ({ ok: false, message: errText(x) }));
+      if (t && t.ok === false) setErr(`Connected, but Google did not answer the test: ${t.message ?? 'check the key'}. Make a new key on Google's page and connect again.`);
+      else setNote('Google Gemini connected and tested. The assistant is ready.');
+      onDone();
+    } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+  }
+  return (<form className="panel" onSubmit={connect}><b>2. Free: Google Gemini</b>
+    <div className="notice" style={{ margin: '8px 0' }}>Google gives a free Gemini key to anyone with a Google account (no card). Two steps:
+      <ol style={{ margin: '6px 0 0' }}>
+        <li>Press <b>Get my free key</b>. Google's page opens: sign in, press <b>Create API key</b> and copy it.</li>
+        <li>Paste it below and press <b>Connect</b>. One chooses the model and tests it for you.</li>
+      </ol>
+      <div className="muted" style={{ marginTop: 6 }}>Google's free tier has daily limits and Google may use the questions to improve its AI; for private data use a paid plan with Google or a paid model.</div></div>
+    <p><a className="ghost" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" style={{ textDecoration: 'none', padding: '6px 12px', borderRadius: 9, border: '1px solid var(--line)' }}>Get my free key ↗</a></p>
+    <label>Paste the key here</label><input required type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" style={{ width: '100%' }} value={key} onChange={(e) => setKey(e.target.value)} />
+    <p><button className="primary" disabled={busy || key.trim().length < 20}>{busy ? 'Connecting…' : 'Connect'}</button></p>
+    <Msg err={err} note={note} /></form>);
 }
 
 // ---------------------------------------------------------------- WhatsApp

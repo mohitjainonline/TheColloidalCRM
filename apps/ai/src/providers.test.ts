@@ -46,6 +46,17 @@ test('openrouter: OpenAI-compatible endpoint, bearer auth, app title, the chosen
   await assert.rejects(call(conn('openrouter'), fakeFetch(() => json({ error: { message: 'no credits' } }, 402)).f), (e: AiError) => e.code === 'rate_limited' && !e.retryable && /no credit/.test(e.message));
 });
 
+test('openrouter free: no model, the free models as fallbacks in order; the daily free limit gets its own message', async () => {
+  const { f, seen } = fakeFetch(() => json({ model: 'google/gemma-4-31b-it:free', choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+  const r = await call(conn('openrouter', { model: 'free' }), f);
+  assert.equal('model' in seen[0]!.body, false);
+  assert.ok(Array.isArray(seen[0]!.body.models) && seen[0]!.body.models.length >= 2 && seen[0]!.body.models.every((m: string) => m.endsWith(':free')));
+  assert.equal(r.model, 'google/gemma-4-31b-it:free');
+  await assert.rejects(call(conn('openrouter', { model: 'free' }), fakeFetch(() => json({}, 429)).f), (e: AiError) => e.code === 'rate_limited' && /50 free questions a day/.test(e.message));
+  // a paid model keeps the general message
+  await assert.rejects(call(conn('openrouter', { model: 'openai/gpt-x' }), fakeFetch(() => json({}, 429)).f), (e: AiError) => e.code === 'rate_limited' && !/free/.test(e.message));
+});
+
 test('openai: content_filter, empty and malformed answers are normalized', async () => {
   await assert.rejects(call(conn('openai'), fakeFetch(() => json({ choices: [{ message: { content: null }, finish_reason: 'content_filter' }] })).f), (e: AiError) => e.code === 'content_blocked' && !e.retryable);
   await assert.rejects(call(conn('openai'), fakeFetch(() => json({ choices: [{ message: { content: '  ' }, finish_reason: 'stop' }] })).f), (e: AiError) => e.code === 'provider_error' && e.retryable);

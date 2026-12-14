@@ -40,7 +40,7 @@ const OPENROUTER_KEYS = 'https://openrouter.ai/api/v1/auth/keys';
 const openRouterBody = z.object({
   code: z.string().trim().min(8).max(500),
   codeVerifier: z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/),
-  model: z.string().regex(/^[A-Za-z0-9._:\/-]{1,100}$/).default('openrouter/auto')
+  model: z.string().regex(/^[A-Za-z0-9._:\/-]{1,100}$/).default('free')
 }).strict();
 
 export async function connectionRoutes(app: FastifyInstance, pool: Pool, vault: SecretVault, gate: EntitlementGate, fetchImpl: typeof fetch = fetch): Promise<void> {

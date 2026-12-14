@@ -80,10 +80,26 @@ export const azureOpenai: ProviderAdapter = {
 // ---------------------------------------------------------------- OpenRouter (OpenAI-compatible Chat Completions)
 // The key comes from OpenRouter's own "Connect" window (OAuth PKCE, done by core): the subscriber types nothing.
 // Billed to the subscriber's OpenRouter account. Model ids look like "openai/gpt-4o-mini"; "openrouter/auto" lets OpenRouter pick.
+/**
+ * Model "free": OpenRouter's no-cost models (ids ending in ":free"; checked 2026-12-14), tried in this order, so a free
+ * model that is busy or withdrawn falls through to the next (OpenRouter's `models` routing). OpenRouter's limits for free
+ * models: 20 a minute, 50 a day (1000 a day once the account has bought 10 credits). The companies behind free models may
+ * keep and use the questions; the screen says so.
+ */
+export const OPENROUTER_FREE_MODELS = ['google/gemma-4-31b-it:free', 'z-ai/glm-5.3:free', 'nvidia/nemotron-3-ultra-550b-a55b:free'];
+export const OPENROUTER_FREE = 'free';
 export const openrouter: ProviderAdapter = {
   async call(conn, req, f, t) {
-    const json = await post(f, 'https://openrouter.ai/api/v1/chat/completions', { authorization: `Bearer ${conn.secrets.apiKey}`, 'X-OpenRouter-Title': 'One' }, openAiBody(conn.config.model, req), t);
-    return parseOpenAi(json, conn.config.model);
+    const free = conn.config.model === OPENROUTER_FREE;
+    const body = free ? { ...openAiBody(null, req), models: OPENROUTER_FREE_MODELS } : openAiBody(conn.config.model, req);
+    let json: any;
+    try { json = await post(f, 'https://openrouter.ai/api/v1/chat/completions', { authorization: `Bearer ${conn.secrets.apiKey}`, 'X-OpenRouter-Title': 'One' }, body, t); }
+    catch (e) {
+      if (free && e instanceof AiError && e.code === 'rate_limited' && e.retryable)
+        throw new AiError('rate_limited', 'Today\'s free AI limit is used up (OpenRouter allows 50 free questions a day). It resets tomorrow; or add 10 dollars of credit once at openrouter.ai for 1000 a day, or choose a paid model.');
+      throw e;
+    }
+    return parseOpenAi(json, free ? 'free' : conn.config.model);
   }
 };
 
