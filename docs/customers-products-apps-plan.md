@@ -31,6 +31,24 @@ already an app with its own store. After this work:
 Google Drive photo access (the refresh token) stays in core's vault; the Products app asks core for a short-lived
 Drive token, like the AI app asks for its key today.
 
+## Default database: rented from One, monthly (owner's decision, 2026-12-14)
+
+> "Subscriber ko default apne hi database m ek monthly cost pe database rent krwana chahiye, isse apne product me b paisa
+> aayega, but agar wo change krna chahe to wo change kr skta h, baad m b uske pass option ho data migrate krne ka kabhi b."
+
+- **Default:** every new business gets **One Database**: its own separate database on One's server (the hosted
+  `ws_<id>` database that exists today, P31), for a **monthly rent**. It starts with the same free trial as the apps.
+  All its apps (Customers, Products, Inventory, …) keep their data there unless the subscriber chooses otherwise.
+- **The subscriber can change any time:** their own PostgreSQL or MySQL, or a Google Sheet (no rent then), for the
+  whole business or per app; and back to One Database later. The data moves with them (the existing "Move data":
+  every row checked before the switch). Export (download) any time, also without paying.
+- **Not paid:** after the trial / grace the data becomes **read-only** (nothing is deleted); the subscriber can pay,
+  move the data to their own database or Sheet, or export it. Deleting only after clear notices and a long wait.
+- Today hosted databases are free and on by default (`HOSTED_DB_ENABLED`); the size limit (`HOSTED_DB_LIMIT_MB`) is
+  reported, not enforced. To build: a "One Database" plan in the App Store (price, trial, size included), the choice at
+  sign-up (One Database pre-selected; "use my own database / Google Sheet" one click away), read-only when unpaid,
+  the size shown to the subscriber. Existing businesses (2 today) keep theirs; they start paying only if the owner says so.
+
 ## Role scopes across apps (the owner's point 1)
 
 - Permissions stay defined in core (roles, `customer.read`, `customer.all`, `customer.write`, `product.write`, …).
@@ -81,5 +99,6 @@ The apps use the SDK records layer, which already runs on Postgres, MySQL and Sh
 ## Open decisions for the owner
 
 1. **Price:** Customers and Products as paid apps (₹199 each today), one "Base" app, or free with every workspace?
+1b. **One Database rent:** monthly price, how much space included (e.g. 1 GB) and the price above it, trial days.
 2. **Order of work:** Products first (recommended: fewer permission rules), then Customers?
 3. **Old data kept 30 days** after the move, then deleted from core: OK?
