@@ -57,6 +57,12 @@ test('openrouter free: no model, the free models as fallbacks in order; the dail
   await assert.rejects(call(conn('openrouter', { model: 'openai/gpt-x' }), fakeFetch(() => json({}, 429)).f), (e: AiError) => e.code === 'rate_limited' && !/free/.test(e.message));
 });
 
+test('gemini: a wrong API key (Google answers 400 API_KEY_INVALID) is a key problem, not a model problem', async () => {
+  const bad = { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID', domain: 'googleapis.com' }] } };
+  await assert.rejects(call(conn('gemini'), fakeFetch(() => json(bad, 400)).f), (e: AiError) => e.code === 'auth' && /API key/.test(e.message) && !/not valid\. Please/.test(e.message));
+  await assert.rejects(call(conn('gemini'), fakeFetch(() => json({ error: { status: 'INVALID_ARGUMENT' } }, 400)).f), (e: AiError) => e.code === 'bad_request');
+});
+
 test('openai: content_filter, empty and malformed answers are normalized', async () => {
   await assert.rejects(call(conn('openai'), fakeFetch(() => json({ choices: [{ message: { content: null }, finish_reason: 'content_filter' }] })).f), (e: AiError) => e.code === 'content_blocked' && !e.retryable);
   await assert.rejects(call(conn('openai'), fakeFetch(() => json({ choices: [{ message: { content: '  ' }, finish_reason: 'stop' }] })).f), (e: AiError) => e.code === 'provider_error' && e.retryable);

@@ -27,7 +27,14 @@ async function post(fetchImpl: FetchLike, url: string, headers: Record<string, s
     const timedOut = (e as Error)?.name === 'TimeoutError' || (e as Error)?.name === 'AbortError';
     throw new AiError(timedOut ? 'timeout' : 'provider_error', timedOut ? 'The AI provider timed out' : 'Could not reach the AI provider', true);
   }
-  if (!res.ok) throw statusToError(res.status);
+  if (!res.ok) {
+    // Google answers a wrong API key with 400 (not 401): read only its machine reason code, never its text
+    if (res.status === 400) {
+      const j = await res.json().catch(() => null) as { error?: { details?: { reason?: string }[]; status?: string } } | null;
+      if (j?.error?.details?.some((d) => d?.reason === 'API_KEY_INVALID' || d?.reason === 'API_KEY_SERVICE_BLOCKED')) throw statusToError(401);
+    }
+    throw statusToError(res.status);
+  }
   try { return await res.json(); } catch { throw new AiError('provider_error', 'The AI provider returned an unreadable response', true); }
 }
 
