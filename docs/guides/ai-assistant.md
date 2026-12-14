@@ -10,24 +10,24 @@ Ask questions in plain words ("Sharma Traders ka balance kitna hai?"), or paste 
 
 ## 1. Connect your AI
 
-**1. Free and easiest (nothing to type): OpenRouter**
+**1. Free, no card: Google Gemini (one paste; best to start)**
+
+1. In One, open the **App Store**, add **AI assistant** and press **Finish setup**. Under **Free, no card: Google Gemini** press **Get my free key**. Google's page opens: sign in with your Google account, press **Create API key** and copy it.
+2. Paste it in One and press **Connect**. One picks the model and tests the key straight away.
+
+Google's free tier has daily limits, and Google may use the questions on the free tier to improve its AI.
+
+**2. One button: OpenRouter (free models, or paid Claude / Gemini / OpenAI)**
 
 1. In One, open the **App Store**, add **AI assistant** and press **Finish setup**.
-2. Keep the first model, **Free AI models** (no cost, no card, up to 50 questions a day), or pick a paid one (**Claude Haiku** is fast and costs the least), and press **Connect with OpenRouter**.
+2. Keep the first model, **Free AI models** (no cost to use, up to 50 questions a day; OpenRouter may ask for a card or credit when you sign up), or pick a paid one (**Claude Haiku** is fast and costs the least), and press **Connect with OpenRouter**.
 3. OpenRouter's own page opens. Sign in (or make an account), optionally set a spending limit, and press **Allow**.
 4. You come back to One already connected. Press **Test** if you like.
 5. Free models need nothing more. For paid models add credit at **openrouter.ai → Credits**; without credit OpenRouter refuses and the assistant says "Your AI account has no credit left".
 
 Free models: 50 questions a day; after you add 10 dollars of credit once at OpenRouter, 1000 a day. When the day's limit is used up the assistant says so; it resets the next day. The companies giving free models may keep and use the questions to improve their AI, so for private business data choose a paid model.
 
-You can change the model (free or paid) later in the same place.
-
-**2. Free: Google Gemini (one paste)**
-
-1. Under **Free: Google Gemini** press **Get my free key**. Google's page opens: sign in with your Google account, press **Create API key** and copy it.
-2. Paste it in One and press **Connect**. One picks the model and tests the key straight away.
-
-Google's free tier has daily limits, and Google may use the questions on the free tier to improve its AI. To stop, press **Disconnect** in One and delete the "One" key at **openrouter.ai → Keys**.
+You can change the model (free or paid) later in the same place. To stop, press **Disconnect** in One and delete the "One" key at **openrouter.ai → Keys**.
 
 **With your own key (Advanced):**
 

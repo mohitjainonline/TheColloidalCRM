@@ -76,19 +76,19 @@ export function AiPanel({ onChange }: { onChange: () => void }) {
         <td className="row"><button className="ghost" onClick={() => act(async () => { const r = await api(`/v1/apps/ai/connections/${c.id}/test`, { method: 'POST', body: {} }); if (r && r.ok === false) throw new Error(r.message ?? 'Test failed'); }, 'Test passed')}>Test</button>
           <button className="ghost" onClick={() => confirm('Disconnect and delete the stored key?') && act(() => api(`/v1/connections/${c.id}`, { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></td></tr>)}
     </tbody></table></div>}
-    <div className="panel"><b>1. Free and easiest: Connect with OpenRouter</b>
+    <GeminiFree onDone={load} />
+    <div className="panel"><b>2. One button: Connect with OpenRouter</b>
       <div className="notice" style={{ margin: '8px 0' }}>
         <b>What happens:</b> OpenRouter's own page opens. Sign in there (Google works) or make a free account, then press <b>Allow</b>.
         You come back here already connected. You type nothing: no key to copy.
         <ul style={{ margin: '6px 0 0' }}>
-          <li><b>Free AI models</b> (the first choice) cost nothing and need no card: up to 50 questions a day (1000 a day once you have added 10 dollars of credit at OpenRouter one time). Good to start and for everyday questions. Note: the companies giving free models may keep and use the questions to improve their AI, so for private business data pick a paid model.</li>
+          <li><b>Free AI models</b> (the first choice) cost nothing to use: up to 50 questions a day (1000 a day once you have added 10 dollars of credit at OpenRouter one time). OpenRouter may still ask you to add a card or credit when you sign up; if you do not want that, use Google Gemini above. Good to start and for everyday questions. Note: the companies giving free models may keep and use the questions to improve their AI, so for private business data pick a paid model.</li>
           <li>Paid models (Claude, Gemini, OpenAI) are billed by OpenRouter for what you use: add credit at openrouter.ai → Credits (a few paise per answer). You can switch between free and paid later here.</li>
           <li>The key is made for your OpenRouter account and kept encrypted in One; nobody can see it. On the Allow page you can also set a spending limit.</li>
           <li>To stop: press Disconnect here, and delete the "One" key at openrouter.ai → Keys.</li>
         </ul></div>
       <label>Model</label><select value={orModel} onChange={(e) => setOrModel(e.target.value)}>{OPENROUTER_MODELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       <p><button className="primary" onClick={() => { setErr(''); startOpenRouter(orModel).catch(() => setErr('This browser could not start the sign-in. Try Chrome.')); }}>Connect with OpenRouter</button></p></div>
-    <GeminiFree onDone={load} />
     <details className="panel"><summary><b>Advanced: use a key from OpenAI, Claude, Gemini or Azure</b></summary>
     <form onSubmit={add}><p className="muted">For businesses that already have an account with one of these. Copy the API key from that company's website and paste it here.</p>
       <label>Provider</label><select value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value })}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
@@ -116,7 +116,7 @@ function GeminiFree({ onDone }: { onDone: () => void }) {
       onDone();
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   }
-  return (<form className="panel" onSubmit={connect}><b>2. Free: Google Gemini</b>
+  return (<form className="panel" onSubmit={connect}><b>1. Free, no card: Google Gemini (recommended to start)</b>
     <div className="notice" style={{ margin: '8px 0' }}>Google gives a free Gemini key to anyone with a Google account (no card). Two steps:
       <ol style={{ margin: '6px 0 0' }}>
         <li>Press <b>Get my free key</b>. Google's page opens: sign in, press <b>Create API key</b> and copy it.</li>
