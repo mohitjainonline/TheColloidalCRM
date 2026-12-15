@@ -10,7 +10,7 @@ const WHY = [
   { icon: '🧾', title: 'Built for Indian B2B', text: 'GST invoices with CGST, SGST or IGST worked out for you, customer-wise prices, credit limits and outstanding balances.' },
   { icon: '🧩', title: 'Pay only for what you use', text: 'Your workspace starts empty and free. Add the apps your business needs, one by one, and turn any of them off when you like. Your data stays.' },
   { icon: '🗄️', title: 'Your data, your choice', text: 'Keep each app\'s data with us, in your own PostgreSQL or MySQL database, or in a Google Sheet in your Drive. Export or move it any time.' },
-  { icon: '👨‍👩‍👧', title: 'Your team, your rules', text: 'Add staff with their own role and rights. Staff without email log in with an employee code and PIN. Run several businesses from one account.' },
+  { icon: '👨‍👩‍👧', title: 'Your team, your rules', text: 'Add staff with their own role and rights, a reporting line (agent, team lead, manager) and teams. You decide who sees what: only their own customers, their team\'s, everyone below them, or all. Staff without email log in with an employee code and PIN.' },
   { icon: '✨', title: 'Your own AI', text: 'Connect your own AI with one button (OpenRouter) or your own key. Ask "Sharma ka balance?" or turn a message into an order draft. No markup on AI.' }
 ];
 
