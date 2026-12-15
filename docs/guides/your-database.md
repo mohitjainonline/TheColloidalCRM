@@ -11,6 +11,12 @@ By default One keeps each app's data for you, in a private database on our serve
 | **Your own MySQL 8** | you already run MySQL | App Store → the app → **Database** |
 | **A Google Sheet** | very small shops that want to see their data in a spreadsheet | App Store → the app → **Database** → **Connect Google Sheet** ([guide](google-sheets.md)) |
 
+<!-- team -->
+## For the One team: Customers and Products (N2)
+
+Customers and Products are their own apps (N2 steps 2 and 3). Their **Database** button works only for a business whose customers and products already live in those apps: new businesses once core runs with `MASTER_DATA_IN_NEW=app`, older ones after the move (step 4). Until then the button answers "uses your workspace database". When that is live for everyone, add Customers and Products to the list of apps above (and to google-sheets.md).
+<!-- /team -->
+
 ## Connect your own database to an app
 
 1. Create an **empty** database and a user that can **create tables** in it. The app sets up its own tables (their names start with the app's short prefix, for example `inv_` for Inventory).
