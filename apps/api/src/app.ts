@@ -34,7 +34,8 @@ import { BillingService, billingConfig } from './modules/saas-billing/service.js
 import { RazorpayPlatformHttp, type PlatformRazorpay } from './modules/saas-billing/razorpay.js';
 import { saasBillingRoutes } from './modules/saas-billing/routes.js';
 import { internalRoutes } from './modules/internal/routes.js';
-import { parseAppKeys } from './modules/internal/auth.js';
+import { appCaller, parseAppKeys } from './modules/internal/auth.js';
+import { isMasterDataWrite, masterDataPaused, movingError } from './modules/datastore/master-move.js';
 import { EventBus } from './modules/bus/bus.js';
 import { HostedStores } from './modules/datastore/hosted.js';
 import type { TestHooks as DataStoreHooks } from './modules/datastore/postgres.js';
@@ -93,6 +94,21 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   // reachable only on the internal network (the public proxy refuses /internal/*), and every call is signed by the app's key
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute', allowList: (req) => req.url.startsWith('/internal/') });
   await app.register(jwt, { secret: config.JWT_SECRET });
+
+  // N2 step 4: while a workspace's customers and products move into their apps, changing them waits (503 `moving`; reading
+  // goes on). Added after each such route's own checks (login, permission), so only real writes of that workspace wait.
+  const pauseKeys = parseAppKeys(config.APP_PUBLIC_KEYS);
+  app.addHook('onRoute', (r) => {
+    const methods = Array.isArray(r.method) ? r.method : [r.method];
+    if (!methods.some((m) => isMasterDataWrite(String(m), r.url))) return;
+    const guard = async (req: import('fastify').FastifyRequest) => {
+      let tid = (req.user as { tid?: string } | undefined)?.tid;
+      if (!tid && req.url.startsWith('/internal/')) { try { tid = appCaller(pauseKeys, req).tenantId; } catch { /* the route refuses it */ } }
+      if (tid && (await masterDataPaused(adminPool, tid))) throw movingError();
+    };
+    const own = r.preHandler ? (Array.isArray(r.preHandler) ? r.preHandler : [r.preHandler]) : [];
+    r.preHandler = [...own, guard] as typeof r.preHandler;
+  });
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AppError) return reply.status(err.status).send({ error: { code: err.code, message: err.message, correlationId: req.id } });

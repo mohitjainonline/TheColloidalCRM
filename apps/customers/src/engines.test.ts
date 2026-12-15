@@ -5,7 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { generateKeyPair, signToken, staticResolver } from '@crm/app-sdk';
+import { generateKeyPair, rowsChecksum, signToken, staticResolver } from '@crm/app-sdk';
 import { testEngines } from '@crm/app-sdk/testing';
 import { buildCustomersApp, buildStores } from './app.js';
 import { scopeLimit, similarity } from './service.js';
@@ -122,5 +122,54 @@ for (const eng of engines) {
     assert.equal(person.statusCode, 403);
     const other = await op('list', {}, { tid: `T-${randomUUID()}`, uid: owner.uid, perms: ['*'] });
     assert.ok(other.statusCode >= 400 && !other.body.includes('Sharma'), other.body);
+  });
+}
+
+for (const eng of engines) {
+  test(`move from core on ${eng.name} (N2 step 4): rows written as they are, compared by checksum, again = same, no events, only core's scope`, { skip: eng.skip }, async () => {
+    const cfg = await eng.config();
+    const stores = buildStores(staticResolver(() => cfg), undefined, storeOptions);
+    cleanup.push(() => stores.close());
+    const app = await buildCustomersApp({ corePublicKey: keys.publicKey, stores });
+    cleanup.push(() => app.close());
+    const T = `T-${randomUUID()}`;
+    const op = (name: string, payload: object, scope = 'customers:move') => app.inject({ method: 'POST', url: `/_api/${name}`, payload,
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'customers', sub: 'core', tid: T, scopes: [scope], mode: 'full' }) } });
+    const G = randomUUID(), C1 = randomUUID(), C2 = randomUUID(), LIST = randomUUID();
+    // as core sends them over JSON: times as ISO text, decimals as text, deleted rows too
+    const rows = {
+      customers: [
+        { id: C1, code: 'CUS-00001', business_name: 'Sharma Stores', group_id: G, price_list_id: null, assigned_user_id: RAVI, whatsapp_number: '+919810000001', email: 'a@b.example', gstin: null,
+          tax_details: {}, credit_limit: '50000.00', credit_policy: null, payment_terms_days: 30, opening_balance: '0.00', is_sample: false, status: 'active', custom_fields: { tier: 'gold' },
+          created_at: '2026-11-30T10:00:00.123Z', updated_at: '2026-12-01T10:00:00.000Z', deleted_at: null },
+        { id: C2, code: 'CUS-00002', business_name: 'Gone Ltd', group_id: null, price_list_id: null, assigned_user_id: null, whatsapp_number: null, email: null, gstin: null,
+          tax_details: {}, credit_limit: null, credit_policy: null, payment_terms_days: null, opening_balance: '0.00', is_sample: false, status: 'active', custom_fields: {},
+          created_at: '2026-11-30T10:00:00.000Z', updated_at: '2026-11-30T10:00:00.000Z', deleted_at: '2026-12-02T10:00:00.000Z' }],
+      groups: [{ id: G, name: 'Wholesale', name_key: 'wholesale', price_list_id: LIST }],
+      vendors: [{ id: randomUUID(), code: 'VEN-1', name: 'Rice Mill', email: null, phone: null, gstin: null, address: null, payment_terms_days: 15, notes: null, deleted_at: null, created_at: '2026-11-30T10:00:00.000Z' }],
+      sequences: [{ code: 'customer', prefix: 'CUS-', next_value: 3, padding: 5 }]
+    };
+    const tables = ['customers', 'groups', 'vendors', 'sequences'];
+    const fill = async () => {
+      assert.equal((await op('move_import', { clear: tables })).statusCode, 200);
+      for (const [t, list] of Object.entries(rows)) { const r = await op('move_import', { rows: { [t]: list } }); assert.equal(r.statusCode, 200, r.body); }
+    };
+    await fill();
+    const fp = (await op('move_fingerprint', { tables })).json().tables as { table: string; rows: number; checksum: string; def: never }[];
+    for (const f of fp) assert.equal(f.checksum, rowsChecksum(f.def, rows[f.table as keyof typeof rows] as never), `${f.table} checksum on ${eng.name}`);
+    assert.deepEqual(fp.map((f) => [f.table, f.rows]), [['customers', 2], ['groups', 1], ['vendors', 1], ['sequences', 1]]);
+    await fill();   // again: emptied first, so the same
+    assert.deepEqual((await op('move_fingerprint', { tables })).json().tables.map((f: { checksum: string }) => f.checksum), fp.map((f) => f.checksum));
+    // the imported data works as the app's own: the code series goes on
+    const next = await app.inject({ method: 'POST', url: '/_api/create', payload: { input: { businessName: 'New' } },
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'customers', sub: 'core', tid: T, scopes: ['customers:write'], mode: 'full' }) } });
+    assert.equal(next.json().code, 'CUS-00003');
+    // no events for the import (the only event is the new customer's)
+    const out = await (await stores.forTenant(T)).records(({ rec }) => rec.find('outbox', {}));
+    assert.deepEqual(out.map((e) => e.event_type), ['customer.created']);
+    // only movable tables, only with core's move scope
+    assert.equal((await op('move_import', { rows: { audit: [{ id: randomUUID() }] } })).statusCode, 400);
+    assert.equal((await op('move_import', { clear: ['customers'] }, 'customers:write')).statusCode, 403);
+    assert.equal((await op('move_fingerprint', { tables: ['customers'] }, 'customers:read')).statusCode, 403);
   });
 }

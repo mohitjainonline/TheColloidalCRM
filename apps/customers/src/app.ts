@@ -1,8 +1,8 @@
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { StoreManager, createAppServer, type KeyInput, type Records, type StoreManagerOptions, type StoreResolver } from '@crm/app-sdk';
+import { StoreManager, createAppServer, type KeyInput, type Records, type StoreManagerOptions, type StoreResolver, moveFingerprint, moveImport } from '@crm/app-sdk';
 import { schema } from './schema.js';
-import { manifest } from './manifest.js';
+import { MOVABLE, manifest } from './manifest.js';
 import {
   countCustomers, createCustomer, createCustomerSchema, createGroup, deleteCustomer, getCustomer, groupBody, groupPatch, listCustomers, listGroups, matchCustomers,
   patchCustomerSchema, updateCustomer, updateGroup, type Actor, type Scope
@@ -38,6 +38,9 @@ export function buildCustomersApp(o: { corePublicKey: KeyInput; stores: StoreMan
     manifest, corePublicKey: o.corePublicKey, stores: o.stores, logger: o.logger,
     routes: () => {},
     api: {
+      // N2 step 4: core's move of this workspace's data (same ids and times, no events); then both sides compare
+      move_fingerprint: async (req) => ({ tables: await moveFingerprint(await req.store(), schema, MOVABLE, z.object({ tables: z.array(z.string()).max(20) }).parse(req.body ?? {}).tables) }),
+      move_import: async (req) => moveImport(await req.store(), schema, MOVABLE, z.object({ clear: z.array(z.string()).max(20).optional(), rows: z.record(z.string(), z.array(z.record(z.string(), z.any())).max(1000)).optional() }).parse(req.body ?? {})),
       list: async (req) => ({ data: await read(req, (rec) => listCustomers(rec, body(req, listQ), scope(req))) }),
       get: async (req) => read(req, (rec) => getCustomer(rec, body(req, z.object({ id: uuid })).id, scope(req))),
       match: async (req) => {

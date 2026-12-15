@@ -44,7 +44,7 @@ function stable(v: unknown): string {
   return `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`;
 }
 
-async function readAll(s: TenantStore, t: Table): Promise<Row[]> {
+export async function readAll(s: TenantStore, t: Table): Promise<Row[]> {
   const out: Row[] = [];
   for (let offset = 0; ; offset += PAGE) {
     const page = await s.records(({ rec }) => rec.find(t.name, {}, { orderBy: [[t.key, 'asc']], limit: PAGE, offset }));
@@ -52,7 +52,8 @@ async function readAll(s: TenantStore, t: Table): Promise<Row[]> {
     if (page.length < PAGE) return out;
   }
 }
-function checksum(t: Table, rows: Row[]): string {
+/** Checksum of rows of one table, the same whichever engine they came from (values normalised per column type). */
+export function checksum(t: Table, rows: Row[]): string {
   const h = createHash('sha256');
   const lines = rows.map((r) => t.columns.map((c) => norm(c, r[c.name])).join('\u0001')).sort();
   for (const l of lines) h.update(l).update('\n');

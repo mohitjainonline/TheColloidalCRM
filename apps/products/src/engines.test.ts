@@ -5,7 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { HttpError, generateKeyPair, signToken, staticResolver, type CoreClient } from '@crm/app-sdk';
+import { HttpError, generateKeyPair, rowsChecksum, signToken, staticResolver, type CoreClient } from '@crm/app-sdk';
 import { testEngines } from '@crm/app-sdk/testing';
 import { buildProductsApp, buildStores, todayIn } from './app.js';
 import { similarity } from './service.js';
@@ -153,5 +153,48 @@ for (const eng of engines) {
     // another workspace never reads this store (the SDK refuses a store that belongs to another workspace)
     const other = await op('list', {}, { tid: `T-${randomUUID()}` });
     assert.ok(other.statusCode >= 400 && !other.body.includes('RICE-5'), other.body);
+  });
+}
+
+for (const eng of engines) {
+  test(`move from core on ${eng.name} (N2 step 4): products, photos, lists, items, customer prices as they are; checksum equal; again = same; no events`, { skip: eng.skip }, async () => {
+    const cfg = await eng.config();
+    const stores = buildStores(staticResolver(() => cfg), undefined, storeOptions);
+    cleanup.push(() => stores.close());
+    const app = await buildProductsApp({ corePublicKey: keys.publicKey, stores, core: { workspace: { get: async () => ({ timezone: 'Asia/Kolkata', currency: 'INR' }) } } as unknown as CoreClient });
+    cleanup.push(() => app.close());
+    const T = `T-${randomUUID()}`;
+    const op = (name: string, payload: object, scope = 'products:move') => app.inject({ method: 'POST', url: `/_api/${name}`, payload,
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'products', sub: 'core', tid: T, scopes: [scope], mode: 'full' }) } });
+    const P = randomUUID(), OLD = randomUUID(), L = randomUUID(), C = randomUUID();
+    const t0 = '2026-11-30T10:00:00.000Z';
+    const product = (id: string, sku: string, deleted: string | null) => ({ id, sku, sku_key: sku.toLowerCase(), name: sku, description: null, category: null, brand: null, barcode: null, uom: 'pcs',
+      hsn_sac: '1006', tax_rate: '5.000', mrp: null, base_price: '500.00', price_includes_tax: false, min_order_qty: '1.000', qty_multiple: null, track_stock: true, is_active: true,
+      created_at: t0, updated_at: t0, deleted_at: deleted });
+    const rows = {
+      products: [product(P, 'RICE-5', null), product(OLD, 'OLD-1', '2026-12-01T10:00:00.000Z')],
+      photos: [{ id: randomUUID(), product_id: P, drive_id: 'drive-abc', mime: 'image/jpeg', size_bytes: 1234, sha256: 'ab', sort_order: 0, created_by: null, created_at: t0 }],
+      price_lists: [{ id: L, name: 'Wholesale', name_key: 'wholesale', type: 'group', currency: 'INR', valid_from: '2026-12-01', valid_to: null, is_active: true, created_at: t0 }],
+      price_list_items: [{ id: randomUUID(), price_list_id: L, product_id: P, min_qty: '1.000', price: '480.00', discount_pct: null, discount_amt: null, valid_from: null, valid_to: null, created_at: t0 }],
+      customer_prices: [{ id: randomUUID(), customer_id: C, product_id: P, price: '470.00', min_qty: '1.000', valid_from: null, valid_to: '2027-03-31', is_excluded: false, created_by: null, created_at: t0 }]
+    };
+    const tables = Object.keys(rows);
+    const fill = async () => {
+      assert.equal((await op('move_import', { clear: tables })).statusCode, 200);
+      for (const [t, list] of Object.entries(rows)) { const r = await op('move_import', { rows: { [t]: list } }); assert.equal(r.statusCode, 200, r.body); }
+    };
+    await fill();
+    const fp = (await op('move_fingerprint', { tables })).json().tables as { table: string; rows: number; checksum: string; def: never }[];
+    for (const f of fp) assert.equal(f.checksum, rowsChecksum(f.def, rows[f.table as keyof typeof rows] as never), `${f.table} checksum on ${eng.name}`);
+    assert.deepEqual(fp.map((f) => f.rows), [2, 1, 1, 1, 1]);
+    await fill();
+    assert.deepEqual((await op('move_fingerprint', { tables })).json().tables.map((f: { checksum: string }) => f.checksum), fp.map((f) => f.checksum));
+    // a deleted product keeps its SKU; no events for the import
+    const again = await app.inject({ method: 'POST', url: '/_api/create', payload: { input: { sku: 'old-1', name: 'Again', basePrice: 1 } },
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'products', sub: 'core', tid: T, scopes: ['products:write'], mode: 'full' }) } });
+    assert.equal(again.statusCode, 409);
+    assert.deepEqual(await (await stores.forTenant(T)).records(({ rec }) => rec.find('outbox', {})), []);
+    assert.equal((await op('move_import', { clear: ['list_assignments'] })).statusCode, 400);
+    assert.equal((await op('move_import', { clear: ['products'] }, 'products:write')).statusCode, 403);
   });
 }

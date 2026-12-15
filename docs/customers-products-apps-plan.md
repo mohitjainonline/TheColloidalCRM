@@ -1,6 +1,6 @@
 # Plan: Customers and Products become their own apps (N2)
 
-Status: **plan, waiting for the owner's yes** (2026-12-14). Nothing below is built yet.
+Status: steps 1-4 built (2026-12-14/15), not live yet; deploy of 2+3+4 together when the owner says.
 
 ## Why (owner's decision, 2026-12-14)
 
@@ -82,6 +82,9 @@ The apps use the SDK records layer, which already runs on Postgres, MySQL and Sh
 4. **Move existing data** (per business, live): copy core rows into the app's store, compare every row count and a
    checksum per table, then switch that business to the app. The core rows stay untouched (read-only) as the
    rollback for 30 days. Tried first on a restored copy of the backup. Today: 2 businesses.
+   **Built 2026-12-15 (not live):** `node dist/move-master-data.js` (dry-run, one business, all, rollback); writes
+   pause (503 `moving`) while it runs; same ids and codes; 12 tables compared (rows + checksum); no events; record in
+   `master_data_moves`. Details and the deploy-day steps: `docs/apps-architecture.md`, "N2 step 4".
 5. **Callers talk to the apps directly** (SDK `client.customers` / `client.products` point at the apps; forwarders
    answer 410 after a release).
 6. **Remove the old tables and code from core** after 30 days without problems (owner's yes again).

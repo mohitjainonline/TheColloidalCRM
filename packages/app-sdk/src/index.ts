@@ -14,7 +14,8 @@ export { defineSchema, tableOf, type Schema, type SchemaStep, type TableDef, typ
 export { RecordConflict, condOf, type Records, type Row, type Value, type Where, type Cond, type FindOptions, type Patch } from './records/api.js';
 export { sqlRecords, schemaMigrations, postgresDialect, mysqlDialect, type SqlDialect } from './records/sql.js';
 export { MySqlAdapter, toQuestionMarks } from './store/mysql.js';
-export { copyRecords, storeFingerprint, type CopyReport } from './records/copy.js';
+export { copyRecords, storeFingerprint, checksum as rowsChecksum, type CopyReport } from './records/copy.js';
+export { moveFingerprint, moveImport, type MoveTable } from './records/move.js';
 export { SheetsStore, sheetsMigrations } from './records/sheets.js';
 export { SheetsClient, type SheetsClientOptions } from './records/sheets-client.js';
 export { bookkeepingTables, withBookkeeping } from './records/bookkeeping.js';

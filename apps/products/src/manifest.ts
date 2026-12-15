@@ -5,8 +5,12 @@ const R = 'products:read', W = 'products:write', P = 'products:pricing';
 export const OPS = [
   ...['list', 'get', 'match', 'count', 'photos', 'photo_file', 'photo_check', 'price_lists', 'price_list_items', 'customer_prices'].map((name) => ({ name, scope: R, write: false })),
   { name: 'quote', scope: P, write: false },
-  ...['create', 'update', 'delete', 'photo_add', 'photo_remove', 'photo_main', 'price_list_create', 'price_list_item_add', 'customer_price_add', 'assign_list'].map((name) => ({ name, scope: W, write: true }))
+  ...['create', 'update', 'delete', 'photo_add', 'photo_remove', 'photo_main', 'price_list_create', 'price_list_item_add', 'customer_price_add', 'assign_list'].map((name) => ({ name, scope: W, write: true })),
+  // N2 step 4: core moves a workspace's data from core into this app (only core holds this scope)
+  { name: 'move_fingerprint', scope: 'products:move', write: false }, { name: 'move_import', scope: 'products:move', write: true }
 ];
+/** The tables core's move (N2 step 4) may fill: the data that used to be core's. */
+export const MOVABLE = ['products', 'photos', 'price_lists', 'price_list_items', 'customer_prices'] as const;
 
 /**
  * Products (N2 step 2, 2026-12-14): the catalogue, price lists, customer-wise prices, the pricing engine and which photos

@@ -1,8 +1,8 @@
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { StoreManager, createAppServer, type CoreClient, type KeyInput, type Records, type StoreManagerOptions, type StoreResolver } from '@crm/app-sdk';
+import { StoreManager, createAppServer, type CoreClient, type KeyInput, type Records, type StoreManagerOptions, type StoreResolver, moveFingerprint, moveImport } from '@crm/app-sdk';
 import { schema } from './schema.js';
-import { manifest } from './manifest.js';
+import { MOVABLE, manifest } from './manifest.js';
 import {
   addCustomerPrice, addListItem, addPhoto, assignList, countProducts, createPriceList, createProduct, createProductSchema, customerPriceBody, customerPrices, deleteProduct,
   getProduct, listItemBody, listProducts, mainPhoto, matchProducts, patchProductSchema, photoCheck, photoFile, photos, priceListBody, priceListItems, priceLists, quoteLine,
@@ -44,6 +44,9 @@ export function buildProductsApp(o: { corePublicKey: KeyInput; stores: StoreMana
     manifest, corePublicKey: o.corePublicKey, stores: o.stores, logger: o.logger,
     routes: () => {},
     api: {
+      // N2 step 4: core's move of this workspace's data (same ids and times, no events); then both sides compare
+      move_fingerprint: async (req) => ({ tables: await moveFingerprint(await req.store(), schema, MOVABLE, z.object({ tables: z.array(z.string()).max(20) }).parse(req.body ?? {}).tables) }),
+      move_import: async (req) => moveImport(await req.store(), schema, MOVABLE, z.object({ clear: z.array(z.string()).max(20).optional(), rows: z.record(z.string(), z.array(z.record(z.string(), z.any())).max(1000)).optional() }).parse(req.body ?? {})),
       list: async (req) => ({ data: await read(req, (rec) => listProducts(rec, body(req, listQ))) }),
       get: async (req) => read(req, (rec) => getProduct(rec, body(req, z.object({ id: uuid })).id)),
       match: async (req) => { const b = body(req, z.object({ q: z.string().trim().min(1).max(200), limit: z.coerce.number().int().min(1).max(10).default(3) })); return { data: await read(req, (rec) => matchProducts(rec, b.q, b.limit)) }; },

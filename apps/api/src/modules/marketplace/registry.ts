@@ -42,7 +42,9 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     // same as apps/customers/src/manifest.ts OPS (core calls them; people and other apps keep core's addresses)
     provides: [
       ...['list', 'get', 'match', 'count', 'groups'].map((name) => ({ name, scope: 'customers:read' })),
-      ...['create', 'update', 'delete', 'group_create', 'group_update'].map((name) => ({ name, scope: 'customers:write', write: true }))],
+      ...['create', 'update', 'delete', 'group_create', 'group_update'].map((name) => ({ name, scope: 'customers:write', write: true })),
+      // N2 step 4: core moves a workspace's customers here (no app holds this scope)
+      { name: 'move_fingerprint', scope: 'customers:move' }, { name: 'move_import', scope: 'customers:move', write: true }],
     name: 'Customers', icon: '👥', tagline: 'Everyone you sell to, in one place.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Customer list with groups, contacts, addresses, notes and consent records.',
     adds: ['Customers page', 'Customer groups', 'Contacts and addresses'] },
@@ -54,7 +56,9 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     provides: [
       ...['list', 'get', 'match', 'count', 'photos', 'photo_file', 'photo_check', 'price_lists', 'price_list_items', 'customer_prices'].map((name) => ({ name, scope: 'products:read' })),
       { name: 'quote', scope: 'products:pricing' },
-      ...['create', 'update', 'delete', 'photo_add', 'photo_remove', 'photo_main', 'price_list_create', 'price_list_item_add', 'customer_price_add', 'assign_list'].map((name) => ({ name, scope: 'products:write', write: true }))],
+      ...['create', 'update', 'delete', 'photo_add', 'photo_remove', 'photo_main', 'price_list_create', 'price_list_item_add', 'customer_price_add', 'assign_list'].map((name) => ({ name, scope: 'products:write', write: true })),
+      // N2 step 4: core moves a workspace's products here (no app holds this scope)
+      { name: 'move_fingerprint', scope: 'products:move' }, { name: 'move_import', scope: 'products:move', write: true }],
     name: 'Products', icon: '🏷️', tagline: 'Your catalogue and your prices.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Products with tax rates, price lists and special prices per customer. Every order uses the right price automatically.',
     adds: ['Products page', 'Price lists', 'Customer-specific prices'] },

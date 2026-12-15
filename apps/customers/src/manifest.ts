@@ -4,8 +4,12 @@ const R = 'customers:read', W = 'customers:write';
 /** The operations core calls (core keeps the public API and checks people's rights; this app keeps the data, the rules and the scope). */
 export const OPS = [
   ...['list', 'get', 'match', 'count', 'groups'].map((name) => ({ name, scope: R, write: false })),
-  ...['create', 'update', 'delete', 'group_create', 'group_update'].map((name) => ({ name, scope: W, write: true }))
+  ...['create', 'update', 'delete', 'group_create', 'group_update'].map((name) => ({ name, scope: W, write: true })),
+  // N2 step 4: core moves a workspace's data from core into this app (only core holds this scope)
+  { name: 'move_fingerprint', scope: 'customers:move', write: false }, { name: 'move_import', scope: 'customers:move', write: true }
 ];
+/** The tables core's move (N2 step 4) may fill: the data that used to be core's. */
+export const MOVABLE = ['customers', 'groups', 'contacts', 'addresses', 'notes', 'consents', 'vendors', 'sequences'] as const;
 
 /**
  * Customers (N2 step 3, 2026-12-15): customers, groups (with their price list), contacts, addresses, notes, consents and
