@@ -84,7 +84,10 @@ test('GATEWAY: auth and entitlement in core; only offered container apps are rou
   const no = await call(core, 'GET', '/v1/apps/hello/echo/x', t.accessToken);
   assert.deepEqual([no.statusCode, no.json().error.code], [403, 'app_not_subscribed']);
   assert.equal((await call(core, 'GET', '/v1/apps/nope/x', t.accessToken)).statusCode, 404);
-  assert.equal((await call(core, 'GET', '/v1/apps/customers/x', t.accessToken)).statusCode, 404);   // still served by core's own routes
+  // Customers is a container app since N2 step 3 (core keeps /v1/customers and forwards): routed like any app, so a
+  // workspace without it gets the subscription answer
+  const cus = await call(core, 'GET', '/v1/apps/customers/x', t.accessToken);
+  assert.deepEqual([cus.statusCode, cus.json().error.code], [403, 'app_not_subscribed']);
   // the sample app is offered here only because DEV_APPS=hello (marketplace tests check it is absent by default)
   assert.ok((await call(core, 'GET', '/v1/marketplace/apps', t.accessToken)).json().data.some((a: { slug: string }) => a.slug === 'hello'));
 });
