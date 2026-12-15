@@ -112,7 +112,7 @@ async function nextCode(rec: Records): Promise<string> {
   await rec.update('sequences', { code: 'customer' }, { next_value: { inc: 1 } });
   return `${r.prefix as string}${String(r.next_value).padStart(r.padding as number, '0')}`;
 }
-async function needGroup(rec: Records, id: string | null | undefined) { if (id && !(await rec.get('groups', id))) throw notFound('group'); }
+async function needGroup(rec: Records, id: string | null | undefined) { if (id && !(await rec.get('groups', id))) throw new HttpError(400, 'bad_request', 'Unknown group'); }
 /** A WhatsApp number belongs to one live customer at most (core had a partial unique index). */
 async function needFreeNumber(rec: Records, wa: string | null | undefined, self?: string) {
   if (!wa) return;

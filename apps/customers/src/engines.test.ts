@@ -60,7 +60,7 @@ for (const eng of engines) {
     assert.equal((await op('create', { input: { businessName: 'X', code: 'VIP-1' } }, owner)).statusCode, 409);
     const wa = await op('create', { input: { businessName: 'Copy', whatsappNumber: '+919810000001' } }, owner);
     assert.deepEqual([wa.statusCode, wa.json().error.code], [409, 'conflict']);
-    assert.equal((await op('create', { input: { businessName: 'Bad', groupId: randomUUID() } }, owner)).statusCode, 404);
+    assert.equal((await op('create', { input: { businessName: 'Bad', groupId: randomUUID() } }, owner)).statusCode, 400);   // "Unknown group", as core
     assert.equal((await op('create', { input: { businessName: 'Bad', whatsappNumber: '9810' } }, owner)).statusCode, 400);
 
     // ---- the WhatsApp app's lookup (no person: the app's own scope), filters, paging
