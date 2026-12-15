@@ -34,7 +34,16 @@ export interface AppInfo {
 }
 
 const LIST: Omit<AppInfo, 'guide'>[] = [
-  { slug: 'customers', runtime: 'core', name: 'Customers', icon: '👥', tagline: 'Everyone you sell to, in one place.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
+  // its own container since N2 step 3 (apps/customers): a workspace with settings.customersIn = 'app' (always together with
+  // productsIn = 'app') keeps customers and groups there; the others stay in core's database until moved (step 4).
+  // Core keeps the public addresses (/v1/customers, /v1/customer-groups, /internal/core/customers) and forwards.
+  { slug: 'customers', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: [],
+    emits: ['customer.created', 'customer.updated', 'customer.deleted'],
+    // same as apps/customers/src/manifest.ts OPS (core calls them; people and other apps keep core's addresses)
+    provides: [
+      ...['list', 'get', 'match', 'count', 'groups'].map((name) => ({ name, scope: 'customers:read' })),
+      ...['create', 'update', 'delete', 'group_create', 'group_update'].map((name) => ({ name, scope: 'customers:write', write: true }))],
+    name: 'Customers', icon: '👥', tagline: 'Everyone you sell to, in one place.', setup: 'none', dependsOn: [], priceMonthlyInr: 199, trialDays: 14,
     description: 'Customer list with groups, contacts, addresses, notes and consent records.',
     adds: ['Customers page', 'Customer groups', 'Contacts and addresses'] },
   // its own container since N2 step 2 (apps/products): a workspace with settings.productsIn = 'app' keeps products there;

@@ -45,6 +45,10 @@ const schema = z.object({
   // N2 step 2: where NEW workspaces keep products, price lists and prices: 'core' (the platform database, as before) or
   // 'app' (the Products app container, in the workspace's chosen store). Existing workspaces keep theirs until moved (step 4).
   PRODUCTS_IN_NEW: z.enum(['core', 'app']).default('core'),
+  // N2 step 3 (owner 2026-12-15: products and customers move together): 'app' = NEW workspaces keep BOTH their products
+  // (Products app) and their customers (Customers app) in their chosen store. Customers in the app always come with
+  // products in the app (a customer's price list is a Products app list). Overrides PRODUCTS_IN_NEW when 'app'.
+  MASTER_DATA_IN_NEW: z.enum(['core', 'app']).default('core'),
   DEFAULT_APPS: z.string().default(''), // apps NEW workspaces start with: '' (nothing, the product default), 'all', or a comma list; tests use 'all'
   // apps gateway (P5): core signs a short-lived token for every request it forwards to an app container
   CORE_SIGNING_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()), // Ed25519 private key, PEM or base64 of the PEM. Unset = gateway answers 503

@@ -1,22 +1,29 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type DataPool, type Pool } from '@crm/db';
-import { hasPermission, notFound } from '@crm/shared';
+import { AppError, badRequest, hasPermission, notFound } from '@crm/shared';
 import { requirePerm } from '../identity/guards.js';
 import { assertInTenant, audit } from '../common/helpers.js';
 import { quoteLine } from './service.js';
 import type { ProductsPlace } from '../apps-clients/products.js';
+import type { CustomersPlace } from '../apps-clients/customers.js';
 
 const uuid = z.string().uuid();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const price = z.coerce.number().min(0).max(999_999_999_999);
 const qty = z.coerce.number().positive().max(999_999_999);
 
-export async function pricingRoutes(app: FastifyInstance, pool: DataPool, place?: ProductsPlace): Promise<void> {
+export async function pricingRoutes(app: FastifyInstance, pool: DataPool, place?: ProductsPlace, customers?: CustomersPlace): Promise<void> {
   // N2 step 2: a workspace whose products are in the Products app keeps its price lists and prices there too
   const inApp = async (tid: string) => !!place && (await place.inApp(tid));
   const op = <T>(tid: string, name: string, body: unknown, uid: string) => place!.op<T>(tid, name, body, uid);
-  const needCustomer = (tid: string, id: string) => withTenant(pool, tid, (c) => assertInTenant(c, 'customers', id, 'customer'));
+  // N2 step 3: a workspace whose customers are in the Customers app (its products are in the Products app then too)
+  const cusApp = async (tid: string) => !!customers && (await customers.inApp(tid));
+  /** The customer exists (core's database, or the Customers app): else 400 "Unknown customer", as before. */
+  const needCustomer = async (tid: string, id: string) => {
+    if (!(await cusApp(tid))) return withTenant(pool, tid, (c) => assertInTenant(c, 'customers', id, 'customer'));
+    await customers!.op(tid, 'get', { id }, null).catch((e) => { throw e instanceof AppError && e.status === 404 ? badRequest('Unknown customer') : e; });
+  };
   // ------------------------------------------------------------ price lists
   app.get('/v1/price-lists', { preHandler: requirePerm('pricing.read') }, async (req) => (await inApp(req.user.tid)) ? op(req.user.tid, 'price_lists', {}, req.user.sub) : ({
     data: await withTenant(pool, req.user.tid, async (c) =>
@@ -107,6 +114,15 @@ export async function pricingRoutes(app: FastifyInstance, pool: DataPool, place?
   app.get('/v1/customers/:id/price', { preHandler: requirePerm('pricing.read') }, async (req) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
     const q = z.object({ productId: uuid, qty: qty.default(1) }).parse(req.query);
+    if (await cusApp(req.user.tid)) {
+      // the Customers app answers 404 for a customer outside this person's scope (record-level access)
+      await customers!.op(req.user.tid, 'get', { id }, req.user.sub);
+      const quote = await op<{ lines: (Awaited<ReturnType<typeof quoteLine>> & { productId?: string; qty?: number })[] }>(req.user.tid, 'quote', { customerId: id, lines: [{ productId: q.productId, qty: q.qty }] }, req.user.sub)
+        .then((r) => { const { productId: _p, qty: _q, ...line } = r.lines[0]!; return line as Awaited<ReturnType<typeof quoteLine>>; });
+      if (!quote.ok || hasPermission(req.user.perms, 'pricing.view_negotiated')) return quote;
+      const { priceSource: _s, priceRuleId: _r, calcDetails: _c, ...safe } = quote;
+      return safe;
+    }
     return withTenant(pool, req.user.tid, async (c) => {
       // the caller must be allowed to see THIS customer (record-level access)
       const visible = hasPermission(req.user.perms, 'customer.all')

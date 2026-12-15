@@ -16,6 +16,7 @@ import type { GoogleSheets } from './google.js';
 import { callAppStore, type AppOpDeps } from '../apps-clients/app-op.js';
 import type { DrivePhotos } from '../catalog/drive.js';
 import type { ProductsPlace } from '../apps-clients/products.js';
+import type { CustomersPlace } from '../apps-clients/customers.js';
 
 const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
 const SUPPORTED = ['postgres'] as const; // mysql, mssql, mongo, sheets follow (see docs/byodb-design.md)
@@ -30,7 +31,7 @@ const body = z.object({
   tlsMode: z.enum(['verify', 'require']).default('verify')
 }).strict();
 
-export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps; drive?: DrivePhotos; products?: ProductsPlace }): Promise<void> {
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps; drive?: DrivePhotos; products?: ProductsPlace; customers?: CustomersPlace }): Promise<void> {
   const guard = requirePerm('integration.manage');
   // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
   const recent = new Map<string, number[]>();
@@ -167,9 +168,10 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     };
   });
 
-  /** N2: Products keeps its data in core for a workspace whose products are not in the app yet (moved in step 4) */
+  /** N2: Products / Customers keep their data in core for a workspace whose data is not in the app yet (moved in step 4) */
   const ownStore = async (tid: string, slug: string) => {
     if (slug === 'products' && !(await d.products?.inApp(tid))) throw new AppError(409, 'app_uses_workspace_store', 'Products uses your workspace database until your products move to the Products app.');
+    if (slug === 'customers' && !(await d.customers?.inApp(tid))) throw new AppError(409, 'app_uses_workspace_store', 'Customers uses your workspace database until your customers move to the Customers app.');
   };
   app.post('/v1/data-stores/apps/:slug', { preHandler: guard }, async (req, reply) => {
     const { slug } = appParam.parse(req.params);

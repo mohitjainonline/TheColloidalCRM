@@ -1,19 +1,29 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type DataPool, type Pool } from '@crm/db';
-import { forbidden, hasPermission } from '@crm/shared';
+import { badRequest, forbidden, hasPermission } from '@crm/shared';
 import { requirePerm } from '../identity/guards.js';
 import { assertInTenant, assertMemberOf, audit, found } from '../common/helpers.js';
 import { createCustomer, createCustomerSchema, deleteCustomer, getCustomer, listCustomers, patchCustomerSchema, updateCustomer } from './service.js';
 import type { ProductsPlace } from '../apps-clients/products.js';
+import type { CustomersPlace } from '../apps-clients/customers.js';
 
 const uuid = z.string().uuid();
 
-export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: Pool, place?: ProductsPlace): Promise<void> {
+export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: Pool, place?: ProductsPlace, customers?: CustomersPlace): Promise<void> {
+  /** N2 step 3: this workspace's customers and groups are in the Customers app (then its products are in the Products app too). */
+  const cusApp = async (tid: string) => !!customers && (await customers.inApp(tid));
+  const cus = <T>(tid: string, name: string, body: unknown, uid: string) => customers!.op<T>(tid, name, body, uid);
+  /** A price list named for a customer or a group must exist (in the Products app, for a workspace whose customers are in the app). */
+  const needList = async (tid: string, id: string | null | undefined, uid: string) => {
+    if (!id) return;
+    const lists = await place!.op<{ data: { id: string }[] }>(tid, 'price_lists', {}, uid);
+    if (!lists.data.some((l) => l.id === id)) throw badRequest('Unknown price list');
+  };
   /**
-   * N2 step 2: for a workspace whose price lists are in the Products app, the price list of a customer or a group is
-   * kept there (core's column would point at core's own price list table); core's column stays empty. Returns the body
-   * for core and the assignment to make afterwards (undefined: nothing to assign there).
+   * N2 step 2: for a workspace whose price lists are in the Products app but whose customers are still in core, the price
+   * list of a customer or a group is kept there (core's column would point at core's own price list table); core's
+   * column stays empty. Returns the body for core and the assignment to make afterwards (undefined: nothing to assign there).
    */
   const splitList = async <T extends { priceListId?: string | null }>(tid: string, b: T): Promise<{ core: T; list?: string | null }> => {
     if (b.priceListId === undefined || !place || !(await place.inApp(tid))) return { core: b };
@@ -26,12 +36,17 @@ export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: P
     return list;
   };
   // ------------------------------------------------------------ customer groups
-  app.get('/v1/customer-groups', { preHandler: requirePerm('customer.read') }, async (req) => ({
-    data: await withTenant(pool, req.user.tid, async (c) => (await c.query('SELECT id, name, price_list_id FROM customer_groups ORDER BY name')).rows)
-  }));
+  app.get('/v1/customer-groups', { preHandler: requirePerm('customer.read') }, async (req) => {
+    if (await cusApp(req.user.tid)) return cus(req.user.tid, 'groups', {}, req.user.sub);
+    return { data: await withTenant(pool, req.user.tid, async (c) => (await c.query('SELECT id, name, price_list_id FROM customer_groups ORDER BY name')).rows) };
+  });
 
   app.post('/v1/customer-groups', { preHandler: requirePerm('customer.write') }, async (req, reply) => {
     const body = z.object({ name: z.string().trim().min(1).max(100), priceListId: uuid.nullable().optional() }).parse(req.body);
+    if (await cusApp(req.user.tid)) {
+      await needList(req.user.tid, body.priceListId, req.user.sub);
+      return reply.status(201).send(await cus(req.user.tid, 'group_create', body, req.user.sub));
+    }
     const { core: b, list } = await splitList(req.user.tid, body);
     const row = await withTenant(pool, req.user.tid, async (c) => {
       await assertInTenant(c, 'price_lists', b.priceListId, 'price list');
@@ -47,6 +62,10 @@ export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: P
   app.patch('/v1/customer-groups/:id', { preHandler: requirePerm('pricing.write') }, async (req) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
     const b = z.object({ priceListId: uuid.nullable() }).strict().parse(req.body);
+    if (await cusApp(req.user.tid)) {
+      await needList(req.user.tid, b.priceListId, req.user.sub);
+      return cus(req.user.tid, 'group_update', { id, patch: b }, req.user.sub);
+    }
     if (place && (await place.inApp(req.user.tid))) {
       const g = await withTenant(pool, req.user.tid, async (c) => {
         const r = found((await c.query('SELECT id, name FROM customer_groups WHERE id=$1', [id])).rows[0], 'Group');
@@ -63,27 +82,34 @@ export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: P
     });
   });
 
-  // ------------------------------------------------------------ customers (rules and events live in ./service.ts)
+  // ------------------------------------------------------------ customers (rules and events live in ./service.ts, or in the Customers app)
   const listQ = z.object({
     q: z.string().max(100).optional(), groupId: uuid.optional(),
     limit: z.coerce.number().int().min(1).max(100).default(25), offset: z.coerce.number().int().min(0).default(0)
   });
-  // record-level access: without 'customer.all' a user only sees customers assigned to them
+  // record-level access: without 'customer.all' a user only sees customers assigned to them (the Customers app applies
+  // the same rule itself, from the person's permissions core signs into the call)
   const own = (perms: string[], userId: string) => (hasPermission(perms, 'customer.all') ? undefined : userId);
 
   app.get('/v1/customers', { preHandler: requirePerm('customer.read') }, async (req) => {
     const q = listQ.parse(req.query);
+    if (await cusApp(req.user.tid)) return cus(req.user.tid, 'list', q, req.user.sub);
     return { data: await withTenant(pool, req.user.tid, (c) => listCustomers(c, { ...q, assignedTo: own(req.user.perms, req.user.sub) })) };
   });
 
   app.get('/v1/customers/:id', { preHandler: requirePerm('customer.read') }, async (req) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
+    if (await cusApp(req.user.tid)) return cus(req.user.tid, 'get', { id }, req.user.sub);
     return withTenant(pool, req.user.tid, (c) => getCustomer(c, id, own(req.user.perms, req.user.sub)));
   });
 
   app.post('/v1/customers', { preHandler: requirePerm('customer.write') }, async (req, reply) => {
     const b = createCustomerSchema.parse(req.body);
     await assertMemberOf(control, req.user.tid, b.assignedUserId);
+    if (await cusApp(req.user.tid)) {
+      await needList(req.user.tid, b.priceListId, req.user.sub);
+      return reply.status(201).send(await cus(req.user.tid, 'create', { input: b }, req.user.sub));
+    }
     const { core, list } = await splitList(req.user.tid, b);
     const row = await withTenant(pool, req.user.tid, (c) => createCustomer(c, req.user.tid, core, { userId: req.user.sub }));
     const assigned = await assign(req.user.tid, 'customer', row.id, list, req.user.sub);
@@ -96,6 +122,10 @@ export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: P
     await assertMemberOf(control, req.user.tid, b.assignedUserId);
     // price list assignment is sensitive: needs pricing.write
     if (b.priceListId !== undefined && !hasPermission(req.user.perms, 'pricing.write')) throw forbidden();
+    if (await cusApp(req.user.tid)) {
+      await needList(req.user.tid, b.priceListId, req.user.sub);
+      return cus(req.user.tid, 'update', { id, patch: b }, req.user.sub);
+    }
     const { core, list } = await splitList(req.user.tid, b);
     const row = Object.keys(core).length
       ? await withTenant(pool, req.user.tid, (c) => updateCustomer(c, req.user.tid, id, core, { userId: req.user.sub }))
@@ -106,6 +136,7 @@ export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: P
 
   app.delete('/v1/customers/:id', { preHandler: requirePerm('customer.write') }, async (req, reply) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
+    if (await cusApp(req.user.tid)) { await cus(req.user.tid, 'delete', { id }, req.user.sub); return reply.status(204).send(); }
     await withTenant(pool, req.user.tid, (c) => deleteCustomer(c, req.user.tid, id, { userId: req.user.sub }));
     return reply.status(204).send();
   });

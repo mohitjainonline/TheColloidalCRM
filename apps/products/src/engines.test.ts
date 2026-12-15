@@ -15,7 +15,8 @@ const keys = generateKeyPair();
 const cleanup: (() => Promise<void>)[] = [];
 after(async () => { for (const f of cleanup.reverse()) await f().catch(() => {}); });
 const { engines, storeOptions } = testEngines(cleanup);
-const GROUP = randomUUID(), SHARMA = randomUUID(), GUPTA = randomUUID();
+const GROUP = randomUUID(), SHARMA = randomUUID(), GUPTA = randomUUID(), AGARWAL = randomUUID();
+let agarwalGroupList: string | null = null;   // a customer of the Customers app: its group's price list comes with it
 
 test('similarity is pg_trgm\'s (same words -> 1, unrelated -> 0, typos in between)', () => {
   assert.equal(similarity('Blue Widget', 'blue widget'), 1);
@@ -35,6 +36,7 @@ for (const eng of engines) {
       customers: { get: async (_t: string, id: string) => {
         if (id === SHARMA) return { id, code: 'CUS-1', business_name: 'Sharma Stores', group_id: GROUP };
         if (id === GUPTA) return { id, code: 'CUS-2', business_name: 'Gupta Traders', group_id: null };
+        if (id === AGARWAL) return { id, code: 'CUS-3', business_name: 'Agarwal & Sons', group_id: randomUUID(), price_list_id: null, group_price_list_id: agarwalGroupList };
         throw new HttpError(404, 'not_found', 'Customer not found');
       } },
       workspace: { get: async () => ({ timezone: 'Asia/Kolkata', currency: 'INR' }) }
@@ -91,6 +93,11 @@ for (const eng of engines) {
     q = await quote(SHARMA, [{ productId: rice.id, qty: 1 }, { productId: rice.id, qty: 10 }]);
     assert.deepEqual(q.map((l: { unitPrice: string; priceSource: string }) => [l.unitPrice, l.priceSource]), [['470.00', 'group_list'], ['450.00', 'group_list']]);
     assert.equal((await quote(GUPTA, [{ productId: rice.id, qty: 1 }]))[0].priceSource, 'base');   // not in the group
+    // N2 step 3: customers in the Customers app bring their own and their group's price list (no assignment here)
+    agarwalGroupList = wholesale.id;
+    assert.deepEqual((await quote(AGARWAL, [{ productId: rice.id, qty: 1 }])).map((l: { unitPrice: string; priceSource: string }) => [l.unitPrice, l.priceSource]), [['470.00', 'group_list']]);
+    agarwalGroupList = null;
+    assert.equal((await quote(AGARWAL, [{ productId: rice.id, qty: 1 }]))[0].priceSource, 'base');
     const later = await ok('price_list_create', { name: 'Next year', type: 'customer', validFrom: '2099-01-01' });
     await ok('price_list_item_add', { id: later.id, item: { productId: rice.id, price: 1 } });
     await ok('assign_list', { subjectType: 'customer', subjectId: SHARMA, priceListId: later.id });

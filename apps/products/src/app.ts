@@ -57,7 +57,10 @@ export function buildProductsApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const b = body(req, z.object({ customerId: uuid, lines }));
         const tid = req.ctx.tenantId;
         const [cust, ws] = await Promise.all([core.customers.get(tid, b.customerId), core.workspace.get(tid)]);
-        const c = { customerId: cust.id, groupId: cust.group_id ?? null, today: todayIn(ws.timezone) };
+        // customers in the Customers app (N2 step 3) answer with their own and their group's price list: one place for them
+        const fromApp = cust as typeof cust & { group_price_list_id?: string | null };
+        const c = { customerId: cust.id, groupId: cust.group_id ?? null, today: todayIn(ws.timezone),
+          ...('group_price_list_id' in fromApp ? { lists: { customer: cust.price_list_id ?? null, group: fromApp.group_price_list_id ?? null } } : {}) };
         return { lines: await read(req, async (rec) => { const out = []; for (const l of b.lines) out.push({ productId: l.productId, qty: l.qty, ...(await quoteLine(rec, c, l.productId, l.qty)) }); return out; }) };
       },
       price_lists: async (req) => ({ data: await read(req, priceLists) }),

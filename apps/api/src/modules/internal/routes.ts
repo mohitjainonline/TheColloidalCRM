@@ -22,12 +22,15 @@ import { coreConnectionRoutes } from './core-connections.js';
 import { coreVaultRoutes } from './core-vault.js';
 import { memberPerms } from '../identity/perms.js';
 import type { ProductsPlace } from '../apps-clients/products.js';
+import type { CustomersPlace } from '../apps-clients/customers.js';
 
 export interface InternalDeps extends AppTarget {
   keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; hosted?: HostedStores; google?: GoogleSheets;
   bus: EventBus; signingKey?: KeyObject; devApps: readonly string[];
   /** N2: where each workspace's products are (core or the Products app) */
   products?: ProductsPlace;
+  /** N2 step 3: customers of a workspace with settings.customersIn = 'app' are in the Customers app */
+  customers?: CustomersPlace;
   /** public UPI payment pages: the key that signs their links, and the address they are served at */
   payLinks?: { key: Buffer; publicUrl: string };
   /** product photo addresses for apps (the WhatsApp catalog) */
@@ -54,7 +57,7 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
   };
 
   // P11: customers (master data in core) for apps
-  await coreCustomerRoutes(app, { data: d.data, control: d.control, gate: d.gate, caller: callerFor });
+  await coreCustomerRoutes(app, { data: d.data, control: d.control, gate: d.gate, caller: callerFor, place: d.customers, products: d.products });
   // P12: products and prices (master data in core) for apps
   await coreProductRoutes(app, { data: d.data, gate: d.gate, caller: callerFor, photos: d.photos, place: d.products });
   // P13a: business profile and order settings (for invoices and order rules in the Inventory app)

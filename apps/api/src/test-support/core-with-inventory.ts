@@ -20,10 +20,11 @@ const WHATSAPP_APP = fileURLToPath(new URL('../../../whatsapp/dist/app.js', impo
 const AI_APP = fileURLToPath(new URL('../../../ai/dist/app.js', import.meta.url));
 const WEBHOOKS_APP = fileURLToPath(new URL('../../../webhooks/dist/app.js', import.meta.url));
 const PRODUCTS_APP = fileURLToPath(new URL('../../../products/dist/app.js', import.meta.url));
+const CUSTOMERS_APP = fileURLToPath(new URL('../../../customers/dist/app.js', import.meta.url));
 export const inventoryTestsEnabled = !!process.env.DATABASE_URL && !!process.env.DATABASE_ADMIN_URL && !!process.env.DATABASE_OWNER_URL;
 
 export interface CoreWithInventory {
-  core: FastifyInstance; inv: FastifyInstance; pay: FastifyInstance; wa: FastifyInstance; ai: FastifyInstance; hooks: FastifyInstance; prd: FastifyInstance; bus: EventBus; admin: Pool; config: Deps['config']; close(): Promise<void>;
+  core: FastifyInstance; inv: FastifyInstance; pay: FastifyInstance; wa: FastifyInstance; ai: FastifyInstance; hooks: FastifyInstance; prd: FastifyInstance; cus: FastifyInstance; bus: EventBus; admin: Pool; config: Deps['config']; close(): Promise<void>;
   /** A person's request to the Inventory app as core's gateway forwards it (all permissions unless given). */
   invCall(method: 'GET' | 'POST' | 'PUT', url: string, tenantId: string, payload?: unknown, who?: { userId?: string; perms?: string[] }): Promise<LightMyRequestResponse>;
   /** A query in one workspace's hosted store database (where the apps keep their tables); [] when it does not exist yet. */
@@ -33,6 +34,10 @@ export interface CoreWithInventory {
   up(slug: string): void;
   /** The Products app's outbox sent to core's bus once (what its poller does every few seconds in production). */
   drainProducts(): Promise<number>;
+  /** The Customers app's outbox sent to core's bus once. */
+  drainCustomers(): Promise<number>;
+  /** An app's own client of core's internal API (signed with that app's key), e.g. to look a customer up as the WhatsApp app does. */
+  appClient(slug: 'inventory' | 'payments' | 'whatsapp' | 'ai' | 'webhooks' | 'products' | 'customers'): CoreClient;
   /** What core's worker uses to call apps (e.g. pokeWhatsAppFlush). */
   opDeps: AppOpDeps & { adminPool: Pool };
   /** The WhatsApp connections exactly as core hands them to the WhatsApp app (its own signed call). */
@@ -53,10 +58,10 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
   const base = loadConfig();
   const started = new Date();
   const admin = createPool(base.DATABASE_ADMIN_URL!, 4);
-  const coreKeys = generateKeyPair(), invKeys = generateKeyPair(), payKeys = generateKeyPair(), waKeys = generateKeyPair(), aiKeys = generateKeyPair(), whKeys = generateKeyPair(), prdKeys = generateKeyPair();
-  const config = { ...base, CORE_SIGNING_KEY: coreKeys.privateKey, APP_PUBLIC_KEYS: `inventory=${Buffer.from(invKeys.publicKey).toString('base64')},payments=${Buffer.from(payKeys.publicKey).toString('base64')},whatsapp=${Buffer.from(waKeys.publicKey).toString('base64')},ai=${Buffer.from(aiKeys.publicKey).toString('base64')},webhooks=${Buffer.from(whKeys.publicKey).toString('base64')},products=${Buffer.from(prdKeys.publicKey).toString('base64')}`,
+  const coreKeys = generateKeyPair(), invKeys = generateKeyPair(), payKeys = generateKeyPair(), waKeys = generateKeyPair(), aiKeys = generateKeyPair(), whKeys = generateKeyPair(), prdKeys = generateKeyPair(), cusKeys = generateKeyPair();
+  const config = { ...base, CORE_SIGNING_KEY: coreKeys.privateKey, APP_PUBLIC_KEYS: `inventory=${Buffer.from(invKeys.publicKey).toString('base64')},payments=${Buffer.from(payKeys.publicKey).toString('base64')},whatsapp=${Buffer.from(waKeys.publicKey).toString('base64')},ai=${Buffer.from(aiKeys.publicKey).toString('base64')},webhooks=${Buffer.from(whKeys.publicKey).toString('base64')},products=${Buffer.from(prdKeys.publicKey).toString('base64')},customers=${Buffer.from(cusKeys.publicKey).toString('base64')}`,
     HOSTED_DB_ENABLED: true, HOSTED_DB_HOST: '127.0.0.1', HOSTED_DB_PORT: Number(new URL(base.DATABASE_URL).port), ...extra.config };
-  let invUrl = '', payUrl = '', waUrl = '', aiUrl = '', whUrl = '', prdUrl = '';
+  let invUrl = '', payUrl = '', waUrl = '', aiUrl = '', whUrl = '', prdUrl = '', cusUrl = '';
   // tests can make an app unreachable (as while its container restarts), for every workspace or one
   const faults: { slug: string; tenantId?: string }[] = [];
   const appFetch: typeof fetch = (input, init) => {
@@ -65,7 +70,7 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
     if (faults.some((f) => u.startsWith(`http://app-${f.slug}:8080`) && (!f.tenantId || f.tenantId === tid))) return Promise.reject(new TypeError('fetch failed'));
     return realAppFetch(input, init);
   };
-  const realAppFetch: typeof fetch = (input, init) => fetch(String(input).replace('http://app-inventory:8080', invUrl).replace('http://app-payments:8080', payUrl).replace('http://app-whatsapp:8080', waUrl).replace('http://app-ai:8080', aiUrl).replace('http://app-webhooks:8080', whUrl).replace('http://app-products:8080', prdUrl), init);
+  const realAppFetch: typeof fetch = (input, init) => fetch(String(input).replace('http://app-inventory:8080', invUrl).replace('http://app-payments:8080', payUrl).replace('http://app-whatsapp:8080', waUrl).replace('http://app-ai:8080', aiUrl).replace('http://app-webhooks:8080', whUrl).replace('http://app-products:8080', prdUrl).replace('http://app-customers:8080', cusUrl), init);
   const { config: _c, payments: payOpts, whatsapp: waOpts, ai: aiOpts, webhooks: whOpts, ...deps } = extra;
   let bus: EventBus | undefined;
   const core = await buildApp({ otpSender: { async send() {} }, ...deps, config, pool: createPool(config.DATABASE_URL, 8), adminPool: admin, appFetch,
@@ -116,6 +121,14 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
   prdUrl = `http://127.0.0.1:${(prd.server.address() as AddressInfo).port}`;
   const prdPoller = new OutboxPoller({ stores: prdStores as never, send: (ev) => prdCore.publishEvents(ev) });
 
+  const cumod = await import(CUSTOMERS_APP) as { buildCustomersApp: (o: unknown) => Promise<FastifyInstance>; buildStores: (r: unknown) => { close(): Promise<void> } };
+  const cusCore = new CoreClient({ coreUrl, appSlug: 'customers', privateKey: cusKeys.privateKey });
+  const cusStores = cumod.buildStores(coreResolver(cusCore, 0));
+  const cus = await cumod.buildCustomersApp({ corePublicKey: coreKeys.publicKey, stores: cusStores });
+  await cus.listen({ port: 0, host: '127.0.0.1' });
+  cusUrl = `http://127.0.0.1:${(cus.server.address() as AddressInfo).port}`;
+  const cusPoller = new OutboxPoller({ stores: cusStores as never, send: (ev) => cusCore.publishEvents(ev) });
+
   const invCall: CoreWithInventory['invCall'] = (method, url, tenantId, payload, who = {}) => inv.inject({ method, url, payload: payload as object,
     headers: { [INTERNAL_HEADER]: userToken(coreKeys.privateKey, { app: 'inventory', tenantId, userId: who.userId, perms: who.perms ?? ['*'] }), ...(method === 'POST' && url === '/orders' ? { 'idempotency-key': `t-${Math.random().toString(36).slice(2)}-${Date.now()}` } : {}) } });
   const storePools = new Map<string, Pool>();
@@ -131,9 +144,10 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
   const waConnections: CoreWithInventory['waConnections'] = (tenantId) => waCore.connections.list(tenantId, 'whatsapp') as never;
   const down = (slug: string, tenantId?: string) => { faults.push({ slug, tenantId }); };
   const up = (slug: string) => { for (let i = faults.length - 1; i >= 0; i--) if (faults[i]!.slug === slug) faults.splice(i, 1); };
-  return { core, inv, pay, wa, ai, hooks, prd, drainProducts: () => prdPoller.runOnce(), bus: bus!, admin, config, invCall, storeQuery, opDeps, waConnections, down, up, async close() {
+  return { core, inv, pay, wa, ai, hooks, prd, cus, drainProducts: () => prdPoller.runOnce(), drainCustomers: () => cusPoller.runOnce(),
+    appClient: (slug) => ({ inventory: appCore, payments: payCore, whatsapp: waCore, ai: aiCore, webhooks: whCore, products: prdCore, customers: cusCore })[slug], bus: bus!, admin, config, invCall, storeQuery, opDeps, waConnections, down, up, async close() {
     for (const p of storePools.values()) await p.end().catch(() => {});
-    await prd.close(); await prdStores.close(); await hooks.close(); await whStores.close(); await ai.close(); await aiStores.close(); await wa.close(); await waStores.close(); await pay.close(); await payStores.close(); await inv.close(); await stores.close(); await core.close();
+    await cus.close(); await cusStores.close(); await prd.close(); await prdStores.close(); await hooks.close(); await whStores.close(); await ai.close(); await aiStores.close(); await wa.close(); await waStores.close(); await pay.close(); await payStores.close(); await inv.close(); await stores.close(); await core.close();
     // the hosted databases this run created
     const owner = createPool(config.DATABASE_OWNER_URL!, 1);
     const tenants = (await admin.query<{ tenant_id: string }>(`SELECT DISTINCT tenant_id FROM data_stores WHERE kind='hosted' AND created_at >= $1`, [started])).rows;

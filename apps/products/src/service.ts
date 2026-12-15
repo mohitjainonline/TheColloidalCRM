@@ -166,7 +166,12 @@ export async function assignedList(rec: Records, type: 'customer' | 'group', id:
  * THE price of a product for a customer (server-side, never a price from a browser or a message). The customer and its
  * group come from core (customers are core's); the rules from here. Precedence as in ./engine.ts.
  */
-export async function quoteLine(rec: Records, c: { customerId: string; groupId: string | null; today: string }, productId: string, q: string | number): Promise<PriceQuote | PriceRejection> {
+/**
+ * The customer's and its group's price list: from the Customers app's answer when the workspace's customers are there
+ * (N2 step 3: `lists` given; one place for them), else from this app's own assignments (customers still in core).
+ */
+export interface QuoteCustomer { customerId: string; groupId: string | null; today: string; lists?: { customer: string | null; group: string | null } }
+export async function quoteLine(rec: Records, c: QuoteCustomer, productId: string, q: string | number): Promise<PriceQuote | PriceRejection> {
   const p = await rec.get('products', productId);
   if (!p || p.deleted_at) throw notFound('Product');
   const product: ProductPricingInfo = { id: p.id as string, sku: p.sku as string, name: p.name as string, base_price: String(p.base_price), tax_rate: String(p.tax_rate),
@@ -180,8 +185,8 @@ export async function quoteLine(rec: Records, c: { customerId: string; groupId: 
     return (await rec.find('price_list_items', { price_list_id: listId, product_id: productId })).filter((r) => inWindow(r, c.today)).map((r) => rule(r));
   };
   return resolvePrice({ product, qty: q, today: c.today, customerProduct,
-    customerList: await listRules(await assignedList(rec, 'customer', c.customerId)),
-    groupList: await listRules(await assignedList(rec, 'group', c.groupId)) });
+    customerList: await listRules(c.lists ? c.lists.customer : await assignedList(rec, 'customer', c.customerId)),
+    groupList: await listRules(c.lists ? c.lists.group : await assignedList(rec, 'group', c.groupId)) });
 }
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
