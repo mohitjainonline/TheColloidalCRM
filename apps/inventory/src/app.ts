@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { HttpError, StoreManager, createAppServer, requirePerm, type CoreClient, type KeyInput, type StoreManagerOptions, type StoreResolver } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
 import { schema } from './schema.js';
-import { actorOf, businessDay, can, notFound, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
+import { actorOf, businessDay, can, notFound, seesAllCustomers, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
 import { customerSummary, invoicesFor } from './reports.js';
 import { changeStatus, createOrder, listOrders, loadOrder, outstanding } from './orders.js';
 import { createInvoiceForOrder, invoiceContext, listInvoices, loadInvoice, voidInvoice } from './invoices.js';
@@ -37,19 +37,19 @@ export function buildStores(resolver: StoreResolver, maxStores?: number, more: P
 export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; logger?: boolean }) {
   const { core, stores } = o;
 
-  /** Customers a person may see: all with customer.all, otherwise those assigned to them (from core). */
+  /** Customers a person may see (N1b: own / team / chain / all): asked of core for that person; null = all. */
   const visibleCustomers = async (a: Actor): Promise<Set<string> | null> => {
-    if (!a.userId || can(a, 'customer.all')) return null;
+    if (seesAllCustomers(a)) return null;
     const ids = new Set<string>();
     for (let offset = 0; offset < 2000; offset += 100) {
-      const batch = await core.customers.list(a.tenantId, { assignedTo: a.userId, limit: 100, offset });
+      const batch = await core.customers.list(a.tenantId, { limit: 100, offset }, { asUser: a.userId });
       batch.forEach((c) => ids.add(c.id));
       if (batch.length < 100) break;
     }
     return ids;
   };
   const customerVisible = async (a: Actor, customerId: string) => {
-    if (!a.userId || can(a, 'customer.all')) return true;
+    if (seesAllCustomers(a)) return true;
     const c = await core.customers.get(a.tenantId, customerId).catch(() => null);
     return !!c && seesCustomer(a, c.assigned_user_id);
   };
@@ -263,7 +263,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         requirePerm(req.ctx, 'order.read');
         const q = z.object({ q: z.string().trim().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
         const a = actorOf(req.ctx);
-        const rows = await core.customers.list(a.tenantId, { q: q.q || undefined, limit: q.limit, assignedTo: a.userId && !can(a, 'customer.all') ? a.userId : undefined });
+        const rows = await core.customers.list(a.tenantId, { q: q.q || undefined, limit: q.limit }, { asUser: seesAllCustomers(a) ? null : a.userId });
         return { data: rows.filter((c) => c.status !== 'archived').map((c) => ({ id: c.id, code: c.code, business_name: c.business_name })) };
       });
       // products with their stock: the order form (what can be sold) and the Stock screen (what is on hand)

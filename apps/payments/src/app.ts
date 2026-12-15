@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type KeyInput, type Row, type StoreManagerOptions, type StoreResolver, type TenantContext } from '@crm/app-sdk';
+import { HttpError, StoreManager, createAppServer, requirePerm, seesUser, uuidv7, type CoreClient, type KeyInput, type Row, type StoreManagerOptions, type StoreResolver, type TenantContext } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
 import { upiModule } from './upi.js';
 import { schema } from './schema.js';
@@ -41,9 +41,10 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
     const { id } = z.object({ id: uuid }).parse(req.params);
     const inv = await invoice(req.ctx.tenantId, id);
     if (!inv) throw notFound('Invoice');
-    if (req.ctx.userId && !can(req.ctx, 'customer.all')) {
+    // N1b: the customers they see (own / team / chain / all), as core signed it into this call
+    if (!seesUser(req.ctx, null)) {
       const c = await core.customers.get(req.ctx.tenantId, inv.customerId).catch(() => null);
-      if (!c || c.assigned_user_id !== req.ctx.userId) throw notFound('Invoice');
+      if (!c || !seesUser(req.ctx, c.assigned_user_id)) throw notFound('Invoice');
     }
     return inv;
   };
@@ -168,8 +169,8 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const q = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
         const rows = (await (await req.store()).records(({ rec }) => rec.find('requests', {}, { orderBy: [['created_at', 'desc']], limit: q.limit })))
           .map((r) => only(r, ['id', 'invoice_id', 'invoice_no', 'customer_id', 'amount', 'currency', 'status', 'short_url', 'error', 'created_at']) as { customer_id: string });
-        if (!req.ctx.userId || can(req.ctx, 'customer.all')) return { data: rows };
-        const mine = new Set((await core.customers.list(req.ctx.tenantId, { assignedTo: req.ctx.userId, limit: 100 })).map((c) => c.id));
+        if (seesUser(req.ctx, null)) return { data: rows };
+        const mine = new Set((await core.customers.list(req.ctx.tenantId, { limit: 100 }, { asUser: req.ctx.userId })).map((c) => c.id));
         return { data: rows.filter((r) => mine.has(r.customer_id)) };
       });
 

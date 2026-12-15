@@ -1,3 +1,4 @@
+import { customerScope } from '../identity/perms.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type DataPool, type Pool } from '@crm/db';
@@ -10,7 +11,7 @@ import type { CustomersPlace } from '../apps-clients/customers.js';
 
 const uuid = z.string().uuid();
 
-export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: Pool, place?: ProductsPlace, customers?: CustomersPlace): Promise<void> {
+export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: Pool, place?: ProductsPlace, customers?: CustomersPlace, admin?: Pool): Promise<void> {
   /** N2 step 3: this workspace's customers and groups are in the Customers app (then its products are in the Products app too). */
   const cusApp = async (tid: string) => !!customers && (await customers.inApp(tid));
   const cus = <T>(tid: string, name: string, body: unknown, uid: string) => customers!.op<T>(tid, name, body, uid);
@@ -89,18 +90,21 @@ export async function crmRoutes(app: FastifyInstance, pool: DataPool, control: P
   });
   // record-level access: without 'customer.all' a user only sees customers assigned to them (the Customers app applies
   // the same rule itself, from the person's permissions core signs into the call)
-  const own = (perms: string[], userId: string) => (hasPermission(perms, 'customer.all') ? undefined : userId);
+  // N1b: whose customers this person sees (own / team / chain / all, from their role and teams)
+  const own = (tid: string, userId: string) => customerScope(admin ?? control, tid, userId);   // platform tables: the admin pool
 
   app.get('/v1/customers', { preHandler: requirePerm('customer.read') }, async (req) => {
     const q = listQ.parse(req.query);
     if (await cusApp(req.user.tid)) return cus(req.user.tid, 'list', q, req.user.sub);
-    return { data: await withTenant(pool, req.user.tid, (c) => listCustomers(c, { ...q, assignedTo: own(req.user.perms, req.user.sub) })) };
+    const scope = await own(req.user.tid, req.user.sub);
+    return { data: await withTenant(pool, req.user.tid, (c) => listCustomers(c, { ...q, assignedTo: scope })) };
   });
 
   app.get('/v1/customers/:id', { preHandler: requirePerm('customer.read') }, async (req) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
     if (await cusApp(req.user.tid)) return cus(req.user.tid, 'get', { id }, req.user.sub);
-    return withTenant(pool, req.user.tid, (c) => getCustomer(c, id, own(req.user.perms, req.user.sub)));
+    const scope = await own(req.user.tid, req.user.sub);
+    return withTenant(pool, req.user.tid, (c) => getCustomer(c, id, scope));
   });
 
   app.post('/v1/customers', { preHandler: requirePerm('customer.write') }, async (req, reply) => {

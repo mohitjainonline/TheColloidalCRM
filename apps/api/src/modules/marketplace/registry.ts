@@ -25,6 +25,9 @@ export interface AppInfo {
   /** N1: the app's own permissions for people (Settings → Roles shows them under the app's name, for installed apps).
    *  `roles`: system roles that get it by default (custom roles tick it themselves). Same as the app's manifest. */
   userPermissions?: { key: string; label: string; roles?: string[] }[];
+  /** N1b: modules whose records follow a person (whose records one sees: own / team / chain / all, per role), with any
+   *  module-bound switches. Settings → Roles shows them for installed apps. Later Leads ('leads') and Email ('email'). */
+  visibility?: { key: string; label: string; switches?: { key: string; label: string }[] }[];
   emits?: string[];
   consumes?: string[];
   /** Container apps: the UI bundle the app serves (GET /v1/apps/<slug><bundle>) and its menu entries, shown in a sandboxed frame. */
@@ -38,6 +41,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // productsIn = 'app') keeps customers and groups there; the others stay in core's database until moved (step 4).
   // Core keeps the public addresses (/v1/customers, /v1/customer-groups, /internal/core/customers) and forwards.
   { slug: 'customers', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: [],
+    visibility: [{ key: 'customers', label: 'Customers, and their orders, invoices, payments and chats' }],
     emits: ['customer.created', 'customer.updated', 'customer.deleted'],
     // same as apps/customers/src/manifest.ts OPS (core calls them; people and other apps keep core's addresses)
     provides: [
@@ -183,4 +187,9 @@ export async function appOn(c: PoolClient, tenantId: string, slug: string): Prom
   const r = await c.query<{ settings: unknown }>('SELECT settings FROM tenants WHERE id=$1', [tenantId]);
   const list = (r.rows[0]?.settings as { plugins?: unknown } | null)?.plugins;
   return !Array.isArray(list) || list.includes(slug);
+}
+
+/** N1b: every visibility module the apps declare (or only those of the given installed apps), in registry order. */
+export function visibilityModules(installed?: ReadonlySet<string>): { key: string; label: string; app: string; switches: { key: string; label: string }[] }[] {
+  return APPS.filter((a) => !installed || installed.has(a.slug)).flatMap((a) => (a.visibility ?? []).map((m) => ({ key: m.key, label: m.label, app: a.slug, switches: m.switches ?? [] })));
 }

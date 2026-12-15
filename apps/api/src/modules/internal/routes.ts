@@ -20,7 +20,7 @@ import { coreWorkspaceRoutes } from './core-workspace.js';
 import { notificationRoutes } from '../notifications/routes.js';
 import { coreConnectionRoutes } from './core-connections.js';
 import { coreVaultRoutes } from './core-vault.js';
-import { memberPerms } from '../identity/perms.js';
+import { memberAccess } from '../identity/perms.js';
 import type { ProductsPlace } from '../apps-clients/products.js';
 import type { CustomersPlace } from '../apps-clients/customers.js';
 
@@ -57,7 +57,7 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
   };
 
   // P11: customers (master data in core) for apps
-  await coreCustomerRoutes(app, { data: d.data, control: d.control, gate: d.gate, caller: callerFor, place: d.customers, products: d.products });
+  await coreCustomerRoutes(app, { data: d.data, control: d.control, admin: d.adminPool, gate: d.gate, caller: callerFor, place: d.customers, products: d.products });
   // P12: products and prices (master data in core) for apps
   await coreProductRoutes(app, { data: d.data, gate: d.gate, caller: callerFor, photos: d.photos, place: d.products });
   // P13a: business profile and order settings (for invoices and order rules in the Inventory app)
@@ -109,13 +109,13 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
     if (access === 'read_only' && provided.write) throw new AppError(403, 'app_read_only', `${t.name} is read-only until its subscription is renewed`);
     if (!d.signingKey) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
     // made for a person: core reads their permissions in this business (never the caller's word) and passes them on
-    const who = caller.userId ? await memberPerms(d.adminPool, caller.tenantId, caller.userId) : null;
+    const who = caller.userId ? await memberAccess(d.adminPool, caller.tenantId, caller.userId) : null;
     if (caller.userId && !who) throw new AppError(403, 'user_inactive', 'This person is not active in this business.');
 
     const res = await callApp(d, target, `/_api/${op}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-request-id': String(req.id),
-        [INTERNAL_HEADER]: signToken(d.signingKey, { iss: 'core', aud: target, sub: `app:${caller.slug}`, tid: caller.tenantId, uid: caller.userId, ...(who ? { perms: who.perms } : {}), scopes: [provided.scope], mode: access }, 60) },
+        [INTERNAL_HEADER]: signToken(d.signingKey, { iss: 'core', aud: target, sub: `app:${caller.slug}`, tid: caller.tenantId, uid: caller.userId, ...(who ? { perms: who.perms, vis: who.vis, vsw: who.vsw } : {}), scopes: [provided.scope], mode: access }, 60) },
       body: new TextEncoder().encode(JSON.stringify(req.body ?? {}))
     });
     reply.code(res.status).header('content-type', res.headers.get('content-type') ?? 'application/json');

@@ -43,7 +43,7 @@ export const CUSTOMER_SELECT = `id, code, business_name, group_id, price_list_id
 /** Who made a change: a person (user id) or an app in its own container (no user, the app named in the audit). */
 export interface Actor { userId: string | null; app?: string }
 
-export interface ListQuery { q?: string; groupId?: string; ids?: string[]; whatsapp?: string; assignedTo?: string; limit: number; offset: number }
+export interface ListQuery { q?: string; groupId?: string; ids?: string[]; whatsapp?: string; assignedTo?: string | string[]; limit: number; offset: number }
 
 async function emit(c: PoolClient, tenantId: string, type: string, row: { id: string; code: string; business_name: string; group_id: string | null; status: string }, extra: object = {}) {
   await c.query(`INSERT INTO outbox_events (tenant_id, event_type, entity_id, payload) VALUES ($1,$2,$3,$4)`,
@@ -55,7 +55,8 @@ export async function listCustomers(c: PoolClient, q: ListQuery) {
   let extra = '';
   if (q.ids) { vals.push(q.ids); extra += ` AND id = ANY($${vals.length}::uuid[])`; }
   if (q.whatsapp) { vals.push(q.whatsapp); extra += ` AND whatsapp_number = $${vals.length}`; }
-  if (q.assignedTo) { vals.push(q.assignedTo); extra += ` AND assigned_user_id = $${vals.length}`; }
+  // one person, or the people whose customers someone sees (N1b: team / chain)
+  if (q.assignedTo) { vals.push(Array.isArray(q.assignedTo) ? q.assignedTo : [q.assignedTo]); extra += ` AND assigned_user_id = ANY($${vals.length}::uuid[])`; }
   return (await c.query(
     `SELECT ${CUSTOMER_SELECT} FROM customers
       WHERE deleted_at IS NULL AND ($1::text IS NULL OR business_name ILIKE '%' || $1 || '%' OR code ILIKE $1 || '%')
@@ -63,10 +64,10 @@ export async function listCustomers(c: PoolClient, q: ListQuery) {
       ORDER BY business_name LIMIT $3 OFFSET $4`, vals)).rows;
 }
 
-export async function getCustomer(c: PoolClient, id: string, assignedTo?: string) {
+export async function getCustomer(c: PoolClient, id: string, assignedTo?: string | string[]) {
   const vals: unknown[] = [id];
-  if (assignedTo) vals.push(assignedTo);
-  return found((await c.query(`SELECT ${CUSTOMER_SELECT} FROM customers WHERE id=$1 AND deleted_at IS NULL${assignedTo ? ' AND assigned_user_id=$2' : ''}`, vals)).rows[0], 'Customer');
+  if (assignedTo) vals.push(Array.isArray(assignedTo) ? assignedTo : [assignedTo]);
+  return found((await c.query(`SELECT ${CUSTOMER_SELECT} FROM customers WHERE id=$1 AND deleted_at IS NULL${assignedTo ? ' AND assigned_user_id = ANY($2::uuid[])' : ''}`, vals)).rows[0], 'Customer');
 }
 
 /** The caller has checked assignedUserId is a member of the workspace (users live on the platform). */

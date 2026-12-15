@@ -1,3 +1,4 @@
+import { customerScope, memberAccess } from '../identity/perms.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type Pool } from '@crm/db';
@@ -22,7 +23,9 @@ export const notifyBody = z.object({
   perm: PERM, allPerm: PERM.optional(), userId: z.string().uuid().optional(),
   groupKey: z.string().min(1).max(200).optional()
 }).strict();
-const visible = `($2::text[] @> ARRAY['*'] OR n.perm = ANY($2)) AND (n.all_perm IS NULL OR $2::text[] @> ARRAY['*'] OR n.all_perm = ANY($2) OR n.user_id = $1)`;
+// $1 the person, $2 their permissions, $V the people whose records they see (N1b: own / team / chain; themselves at least):
+// a notification about one person's customer reaches that person and everyone whose scope includes them
+const visibleAt = (v: number) => `($2::text[] @> ARRAY['*'] OR n.perm = ANY($2)) AND (n.all_perm IS NULL OR $2::text[] @> ARRAY['*'] OR n.all_perm = ANY($2) OR n.user_id = ANY($${v}::uuid[]))`;
 
 export async function notify(adminPool: Pool, tenantId: string, source: string, n: z.infer<typeof notifyBody>): Promise<string> {
   const c = await adminPool.connect();
@@ -58,17 +61,26 @@ export async function notificationRoutes(app: FastifyInstance, d: { pool: Pool; 
     return reply.status(201).send({ id });
   });
 
+  /** The person's current permissions and whose customers they see (null user list = everyone: customer.all is in perms). */
+  const whoSees = async (tid: string, sub: string, tokenPerms: string[]) => {
+    const a = await memberAccess(d.adminPool, tid, sub);
+    const scope = await customerScope(d.adminPool, tid, sub);
+    return { perms: a?.perms ?? tokenPerms, people: scope ?? [sub] };
+  };
+
   // people: the bell (newest first; unread = not read since its last update)
   app.get('/v1/notifications', { preHandler: authenticate }, async (req) => {
     const q = z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }).parse(req.query);
+    const { perms, people } = await whoSees(req.user.tid, req.user.sub, req.user.perms);
+    const visible = visibleAt(3);
     return withTenant(d.pool, req.user.tid, async (c) => {
       const rows = (await c.query(
         `SELECT n.id, n.source, n.kind, n.title, n.body, n.link, n.count, n.created_at, n.updated_at, (r.read_at IS NOT NULL AND r.read_at >= n.updated_at) AS read
            FROM notifications n LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = $1
-          WHERE ${visible} AND n.updated_at > now() - interval '30 days' ORDER BY n.updated_at DESC LIMIT ${q.limit}`, [req.user.sub, req.user.perms])).rows;
+          WHERE ${visible} AND n.updated_at > now() - interval '30 days' ORDER BY n.updated_at DESC LIMIT ${q.limit}`, [req.user.sub, perms, people])).rows;
       const unread = Number((await c.query<{ n: string }>(
         `SELECT count(*) AS n FROM notifications n LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = $1
-          WHERE ${visible} AND n.updated_at > now() - interval '30 days' AND (r.read_at IS NULL OR r.read_at < n.updated_at)`, [req.user.sub, req.user.perms])).rows[0]!.n);
+          WHERE ${visible} AND n.updated_at > now() - interval '30 days' AND (r.read_at IS NULL OR r.read_at < n.updated_at)`, [req.user.sub, perms, people])).rows[0]!.n);
       return { unread, data: rows };
     });
   });
@@ -76,11 +88,13 @@ export async function notificationRoutes(app: FastifyInstance, d: { pool: Pool; 
   // people: mark read (some, or all they can see)
   app.post('/v1/notifications/read', { preHandler: authenticate }, async (req) => {
     const b = z.object({ ids: z.array(z.string().uuid()).max(100).optional(), all: z.literal(true).optional() }).strict().refine((v) => v.ids || v.all, 'ids or all').parse(req.body);
+    const { perms, people } = await whoSees(req.user.tid, req.user.sub, req.user.perms);
+    const visible = visibleAt(4);
     return withTenant(d.pool, req.user.tid, async (c) => {
       const r = await c.query(
         `INSERT INTO notification_reads (notification_id, tenant_id, user_id, read_at)
          SELECT n.id, n.tenant_id, $1, now() FROM notifications n WHERE ${visible} AND ($3::uuid[] IS NULL OR n.id = ANY($3))
-         ON CONFLICT (notification_id, user_id) DO UPDATE SET read_at = now()`, [req.user.sub, req.user.perms, b.all ? null : b.ids]);
+         ON CONFLICT (notification_id, user_id) DO UPDATE SET read_at = now()`, [req.user.sub, perms, b.all ? null : b.ids, people]);
       return { marked: r.rowCount };
     });
   });

@@ -4,6 +4,7 @@ export { defineManifest, manifestSchema, type AppManifest, type AppManifestInput
 
 export { signToken, verifyToken, generateKeyPair, keyFromEnv, TokenError, type InternalClaims, type ClaimsInput, type KeyInput, type VerifyExpect } from './auth/tokens.js';
 export { contextFromClaims, requirePerm, type TenantContext } from './auth/context.js';
+export { visibleUsers, seesUser, switchOn, packId, unpackId, packVisible, unpackVisible, type VisSubject } from './auth/visibility.js';
 
 export type { Engine, StoreConfig, Db, EngineAdapter, StoreResolver, StoreHealth } from './store/types.js';
 export { PostgresAdapter, isConnectionError, type BreakerOptions } from './store/postgres.js';

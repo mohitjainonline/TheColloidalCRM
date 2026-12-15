@@ -5,6 +5,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { INTERNAL_HEADER, signToken } from '@crm/app-sdk';
 import { AppError } from '@crm/shared';
 import { authenticate } from '../identity/guards.js';
+import { memberAccess } from '../identity/perms.js';
+import type { Pool } from '@crm/db';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { appBySlug, isOffered } from '../marketplace/registry.js';
 
@@ -63,6 +65,8 @@ export interface GatewayDeps extends AppTarget {
   gate: EntitlementGate;
   signingKey?: KeyObject;
   devApps: readonly string[];
+  /** N1b: the person's fresh permissions and "who they see" in this business (memberAccess); without it, the login token's perms. */
+  adminPool?: Pool;
 }
 
 export async function gatewayRoutes(app: FastifyInstance, d: GatewayDeps): Promise<void> {
@@ -94,8 +98,12 @@ export async function gatewayRoutes(app: FastifyInstance, d: GatewayDeps): Promi
 
       const headers: Record<string, string> = {};
       for (const h of REQ_HEADERS) { const v = req.headers[h]; if (typeof v === 'string') headers[h] = v; }
+      // the person's permissions and whose records they see, as of now (a role or team change applies at once)
+      const who = d.adminPool ? await memberAccess(d.adminPool, req.user.tid, req.user.sub) : null;
+      if (d.adminPool && !who) throw new AppError(401, 'unauthenticated', 'Your access to this business has ended. Sign in again.');
       headers[INTERNAL_HEADER] = signToken(d.signingKey, {
-        iss: 'core', aud: slug, sub: `user:${req.user.sub}`, tid: req.user.tid, uid: req.user.sub, perms: req.user.perms, mode: access
+        iss: 'core', aud: slug, sub: `user:${req.user.sub}`, tid: req.user.tid, uid: req.user.sub,
+        perms: who?.perms ?? req.user.perms, ...(who ? { vis: who.vis, vsw: who.vsw } : {}), mode: access
       }, 60);
       headers['x-request-id'] = String(req.id);
       headers['x-forwarded-for'] = req.ip;

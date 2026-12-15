@@ -1,3 +1,4 @@
+import { visibleUsers } from '@crm/app-sdk';
 import { z } from 'zod';
 import { HttpError, RecordConflict, uuidv7, type Records, type RecordsTx, type Row } from '@crm/app-sdk';
 import { formatScaled, parseScaled } from './money.js';
@@ -50,15 +51,16 @@ async function audit(rec: Records, action: string, entityId: string | null, acto
  * The person a call is made for (core signs their user id and their permissions in this business into the call, N2
  * step 1). No person (a WhatsApp message, a webhook, another app on its own): the operation's scope alone decides.
  */
-export interface Scope { userId?: string | null; perms: string[] }
+export interface Scope { userId?: string | null; perms: string[]; vis?: Record<string, string> }
 /**
- * Which customers this person may see and change. Today: everything with `customer.all` (or `*`), else only the
- * customers assigned to them. N1b (teams: TL / AM / Manager) adds "my team" and "my chain" here and nowhere else.
+ * Which customers this person may see and change (N1b): core signs into the call whose customers they see, from the
+ * business's roles, teams and reporting chain (own / team / chain / all; Settings → Roles → "Kya dikhe"). Without that
+ * (an older core) the old rule: everything with `customer.all` (or `*`), else only their own.
  * Returns null when there is no limit.
  */
 export function scopeLimit(s: Scope): { assignedTo: string[] } | null {
-  if (!s.userId || s.perms.includes('*') || s.perms.includes('customer.all')) return null;
-  return { assignedTo: [s.userId] };
+  const v = visibleUsers(s, 'customers');
+  return v ? { assignedTo: [...v] } : null;
 }
 const sees = (s: Scope, row: Row) => { const l = scopeLimit(s); return !l || l.assignedTo.includes(row.assigned_user_id as string); };
 

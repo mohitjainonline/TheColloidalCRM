@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type KeyInput, type Records, type StoreManagerOptions, type StoreResolver, type TenantContext, type RecordsEventHandler } from '@crm/app-sdk';
+import { HttpError, StoreManager, createAppServer, requirePerm, seesUser, uuidv7, type CoreClient, type KeyInput, type Records, type StoreManagerOptions, type StoreResolver, type TenantContext, type RecordsEventHandler } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
 import { schema } from './schema.js';
 import { emptyState, placeOrder, runBot, type BotState } from './bot.js';
@@ -213,12 +213,12 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
     });
   };
 
-  /** Customers this person may see (null = all): without customer.all, only those assigned to them. */
+  /** Customers this person may see (null = all; N1b: own / team / chain / all, asked of core for that person). */
   const visibleCustomers = async (ctx: TenantContext): Promise<Set<string> | null> => {
-    if (!ctx.userId || can(ctx, 'customer.all')) return null;
+    if (seesUser(ctx, null)) return null;
     const ids = new Set<string>();
     for (let offset = 0; offset < 2000; offset += 100) {
-      const batch = await core.customers.list(ctx.tenantId, { assignedTo: ctx.userId, limit: 100, offset });
+      const batch = await core.customers.list(ctx.tenantId, { limit: 100, offset }, { asUser: ctx.userId });
       batch.forEach((c) => ids.add(c.id));
       if (batch.length < 100) break;
     }

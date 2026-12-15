@@ -5,7 +5,7 @@ import { callApp, type AppTarget } from '../gateway/gateway.js';
 import type { EntitlementGate } from '../marketplace/entitlements.js';
 import { appBySlug } from '../marketplace/registry.js';
 import type { Pool } from '@crm/db';
-import { memberPerms } from '../identity/perms.js';
+import { memberAccess } from '../identity/perms.js';
 
 export type AppOpDeps = AppTarget & { gate: EntitlementGate; signingKey?: KeyObject; adminPool?: Pool };
 
@@ -22,11 +22,11 @@ export async function callAppOp<T>(d: AppOpDeps, slug: string, name: string, ten
   const access = await d.gate.access(tenantId, slug);
   if (!access) throw new AppError(403, 'app_not_subscribed', `Add the "${app.name}" app first (App Store).`);
   // for a person: their permissions in this business go along, so the app applies their scope (N2 step 1)
-  const who = userId && d.adminPool ? await memberPerms(d.adminPool, tenantId, userId) : null;
+  const who = userId && d.adminPool ? await memberAccess(d.adminPool, tenantId, userId) : null;
   if (userId && d.adminPool && !who) throw new AppError(403, 'user_inactive', 'This person is not active in this business.');
   const res = await callApp(d, slug, `/_api/${name}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', [INTERNAL_HEADER]: signToken(d.signingKey, { iss: 'core', aud: slug, sub: 'core', tid: tenantId, uid: userId, ...(who ? { perms: who.perms } : {}), scopes: [scope], mode: access }, 60) },
+    headers: { 'content-type': 'application/json', [INTERNAL_HEADER]: signToken(d.signingKey, { iss: 'core', aud: slug, sub: 'core', tid: tenantId, uid: userId, ...(who ? { perms: who.perms, vis: who.vis, vsw: who.vsw } : {}), scopes: [scope], mode: access }, 60) },
     body: new TextEncoder().encode(JSON.stringify(body ?? {}))
   });
   const data = await res.json().catch(() => ({})) as T & { error?: { code?: string; message?: string } };

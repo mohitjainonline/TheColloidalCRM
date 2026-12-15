@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import qrcode from 'qrcode-generator';
-import { HttpError, requirePerm, uuidv7, type CoreClient, type Records, type Row, type StoreManager, type TenantContext } from '@crm/app-sdk';
+import { HttpError, requirePerm, seesUser, uuidv7, type CoreClient, type Records, type Row, type StoreManager, type TenantContext } from '@crm/app-sdk';
 import { formatScaled, parseScaled } from './money.js';
 
 /**
@@ -136,9 +136,9 @@ export function upiModule(d: UpiDeps) {
 
   /** The person may see this customer's money (salespeople: only their customers, as everywhere). */
   const visible = async (ctx: TenantContext, customerId: string) => {
-    if (!ctx.userId || can(ctx, 'customer.all')) return true;
+    if (seesUser(ctx, null)) return true;   // N1b: they see every customer
     const c = await core.customers.get(ctx.tenantId, customerId).catch(() => null);
-    return !!c && c.assigned_user_id === ctx.userId;
+    return !!c && seesUser(ctx, c.assigned_user_id);
   };
   const txnFor = async (req: FastifyRequest) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
@@ -423,8 +423,8 @@ export function upiModule(d: UpiDeps) {
         return Promise.all(found.map((r) => fresh(rec, r)));
       });
       let out = rows;
-      if (req.ctx.userId && !can(req.ctx, 'customer.all')) {
-        const mine = new Set((await core.customers.list(req.ctx.tenantId, { assignedTo: req.ctx.userId, limit: 100 })).map((c) => c.id));
+      if (!seesUser(req.ctx, null)) {
+        const mine = new Set((await core.customers.list(req.ctx.tenantId, { limit: 100 }, { asUser: req.ctx.userId })).map((c) => c.id));
         out = rows.filter((r) => mine.has(r.customer_id as string));
       }
       return { data: out.map(pub) };
@@ -526,8 +526,8 @@ export function upiModule(d: UpiDeps) {
       const today = day0(now());
       const month = (() => { const t = new Date(now().getTime() + 330 * 60_000); return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 1) - 330 * 60_000); })();
       const range: Record<string, unknown> = { ...(q.accountId ? { upi_account_id: q.accountId } : {}), ...(q.from || q.to ? { created_at: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+05:30`).getTime() + 86_400_000) } : {}) } } : {}) };
-      const mine = req.ctx.userId && !can(req.ctx, 'customer.all')
-        ? new Set((await core.customers.list(req.ctx.tenantId, { assignedTo: req.ctx.userId, limit: 100 })).map((c) => c.id)) : null;
+      const mine = !seesUser(req.ctx, null)
+        ? new Set((await core.customers.list(req.ctx.tenantId, { limit: 100 }, { asUser: req.ctx.userId })).map((c) => c.id)) : null;
       return (await req.store()).records(async ({ rec }) => {
         const all = await rec.find('transactions', range as never, { orderBy: [['created_at', 'desc']], limit: 5000 });
         const rows = (await Promise.all(all.map((r) => fresh(rec, r)))).filter((r) => !mine || mine.has(r.customer_id as string));

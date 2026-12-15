@@ -1,3 +1,4 @@
+import { customerScope } from '../identity/perms.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type DataPool, type Pool } from '@crm/db';
@@ -13,7 +14,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const price = z.coerce.number().min(0).max(999_999_999_999);
 const qty = z.coerce.number().positive().max(999_999_999);
 
-export async function pricingRoutes(app: FastifyInstance, pool: DataPool, place?: ProductsPlace, customers?: CustomersPlace): Promise<void> {
+export async function pricingRoutes(app: FastifyInstance, pool: DataPool, place?: ProductsPlace, customers?: CustomersPlace, control?: Pool): Promise<void> {
   // N2 step 2: a workspace whose products are in the Products app keeps its price lists and prices there too
   const inApp = async (tid: string) => !!place && (await place.inApp(tid));
   const op = <T>(tid: string, name: string, body: unknown, uid: string) => place!.op<T>(tid, name, body, uid);
@@ -123,11 +124,13 @@ export async function pricingRoutes(app: FastifyInstance, pool: DataPool, place?
       const { priceSource: _s, priceRuleId: _r, calcDetails: _c, ...safe } = quote;
       return safe;
     }
+    // N1b: whose customers this person sees (own / team / chain / all); without the control pool, the old rule
+    const scope = control ? await customerScope(control, req.user.tid, req.user.sub) : (hasPermission(req.user.perms, 'customer.all') ? undefined : [req.user.sub]);
     return withTenant(pool, req.user.tid, async (c) => {
       // the caller must be allowed to see THIS customer (record-level access)
-      const visible = hasPermission(req.user.perms, 'customer.all')
+      const visible = !scope
         ? await c.query('SELECT 1 FROM customers WHERE id=$1 AND deleted_at IS NULL', [id])
-        : await c.query('SELECT 1 FROM customers WHERE id=$1 AND deleted_at IS NULL AND assigned_user_id=$2', [id, req.user.sub]);
+        : await c.query('SELECT 1 FROM customers WHERE id=$1 AND deleted_at IS NULL AND assigned_user_id = ANY($2::uuid[])', [id, scope]);
       if (!visible.rowCount) throw notFound('Customer not found');
       const quote = (await inApp(req.user.tid))
         ? await op<{ lines: (Awaited<ReturnType<typeof quoteLine>> & { productId?: string; qty?: number })[] }>(req.user.tid, 'quote', { customerId: id, lines: [{ productId: q.productId, qty: q.qty }] }, req.user.sub)

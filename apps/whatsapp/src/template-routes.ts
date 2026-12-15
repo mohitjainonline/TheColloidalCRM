@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { HttpError, requirePerm, uuidv7, type CoreClient, type Records, type Row, type StoreManager, type TenantContext } from '@crm/app-sdk';
+import { HttpError, requirePerm, seesUser, uuidv7, type CoreClient, type Records, type Row, type StoreManager, type TenantContext } from '@crm/app-sdk';
 import { catalogPrice } from './catalog.js';
 import {
   FIELDS, LANGUAGES, REJECTION, STARTERS, STATUS_TEXT, TemplateApiError, checkTemplate, fromComponents, render, sendComponents, slots, starterDraft, toComponents,
@@ -347,8 +347,8 @@ export function templatesModule(d: TemplateDeps) {
     app.get('/templates/customers', async (req) => {
       requirePerm(req.ctx, 'comms.send');
       const { q } = z.object({ q: z.string().trim().max(100).default('') }).parse(req.query);
-      const mine = req.ctx.userId && !can(req.ctx, 'customer.all') ? { assignedTo: req.ctx.userId } : {};
-      const rows = await core.customers.list(req.ctx.tenantId, { ...(q ? { q } : {}), ...mine, limit: 20 });
+      // N1b: only the customers this person sees (core decides for the person)
+      const rows = await core.customers.list(req.ctx.tenantId, { ...(q ? { q } : {}), limit: 20 }, { asUser: seesUser(req.ctx, null) ? null : req.ctx.userId });
       return { data: rows.map((c) => ({ id: c.id, name: c.business_name, code: c.code, whatsapp: c.whatsapp_number ?? null })) };
     });
     // one customer, for the "Send template" buttons on the customer / order pages (deep link /send/<customerId>/...)

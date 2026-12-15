@@ -188,19 +188,19 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const products = new ProductsPlace({ gate, signingKey, adminPool, ...appTarget });
   // N2 step 3: customers and groups of a workspace with settings.customersIn = 'app' (and productsIn = 'app') are in the Customers app
   const customers = new CustomersPlace({ gate, signingKey, adminPool, ...appTarget });
-  await crmRoutes(app, router, pool, products, customers);
+  await crmRoutes(app, router, pool, products, customers, adminPool);
   const photos = { key: mediaKey(config.MASTER_KEY), publicUrl: config.PUBLIC_APP_URL };
   await catalogRoutes(app, router, photos, products);
   // product photos live in the workspace's own Google Drive (One keeps none); the same Google sign-in as Sheets
   const drive = new DrivePhotos({ adminPool, vault, google });
   await productPhotoRoutes(app, { pool: router, drive, googleStart: (tid, uid) => google.start(tid, uid, 'products', 'drive_photos'), place: products, ...photos });
-  await pricingRoutes(app, router, products, customers);
+  await pricingRoutes(app, router, products, customers, adminPool);
   await goneRoutes(app);   // old order / invoice / payment / stock routes: 410, they live in the Inventory app (13f)
   await connectionRoutes(app, pool, vault, gate, openRouterFetch);
   await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory, products, customers });
   await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
-  await gatewayRoutes(app, { gate, devApps, signingKey, ...appTarget });
+  await gatewayRoutes(app, { gate, devApps, signingKey, adminPool, ...appTarget });
   await marketplaceRoutes(app, { pool, marketplace, gate, signingKey, ...appTarget });
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);

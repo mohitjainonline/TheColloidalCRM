@@ -11,6 +11,8 @@ export interface InternalClaims {
   tid: string;                       // tenant (workspace) id; the only source of tenant identity inside an app
   uid?: string; roles?: string[];
   perms?: string[];                  // the person's permissions in this workspace (e.g. 'order.create'), set by core
+  vis?: Record<string, string>;      // N1b: whose records the person sees, per module ('*' or packed user ids; auth/visibility.ts)
+  vsw?: string[];                    // N1b: switches that are on for the person (e.g. 'export')
   mode?: 'full' | 'read_only';       // entitlement decided by core (read_only = subscription lapsed)
   scopes?: string[];
   iat: number; exp: number; jti: string;

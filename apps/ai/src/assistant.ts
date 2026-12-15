@@ -3,14 +3,16 @@
 //  - the model only PROPOSES; names are matched to real records by core; every write waits for a person to confirm
 //  - permissions are checked for the tool at proposal time AND again at confirm time
 import { z } from 'zod';
-import { HttpError, uuidv7, type CoreClient, type Records, type Row as RecRow } from '@crm/app-sdk';
+import { HttpError, seesUser, uuidv7, type CoreClient, type Records, type Row as RecRow } from '@crm/app-sdk';
 import { formatScaled, parseScaled } from './money.js';
 import type { AiGateway } from './gateway.js';
 import { AiError } from './types.js';
 
-export interface User { tid: string; sub: string; perms: string[] }
+export interface User { tid: string; sub: string; perms: string[]; vis?: Record<string, string> }
 const has = (u: User, p: string) => u.perms.includes('*') || u.perms.includes(p);
-const scoped = (u: User) => !has(u, 'customer.all');
+/** N1b: does this person see this customer's records (own / team / chain / all, as core signed it into the call)? */
+const sees = (u: User, assignedUserId: string | null | undefined) => seesUser({ userId: u.sub || null, perms: u.perms, ...(u.vis ? { vis: u.vis } : {}) }, assignedUserId);
+const scoped = (u: User) => !sees(u, null);
 const forbidden = (m: string) => new HttpError(403, 'forbidden', m);
 const notFound = (m: string) => new HttpError(404, 'not_found', m);
 
@@ -44,7 +46,7 @@ function decide(cands: Cand[], exact: boolean): { status: 'matched' | 'ambiguous
 }
 
 export async function resolveCustomer(core: CoreClient, u: User, q: string) {
-  const rows = await core.customers.match(u.tid, q, { assignedTo: scoped(u) ? u.sub : undefined, limit: 4 });
+  const rows = await core.customers.match(u.tid, q, { limit: 4, asUser: scoped(u) ? u.sub : null });   // only the customers this person sees
   const d = decide(rows.map((r) => ({ id: r.id, sim: r.exact ? 1 : Number(r.sim) })), rows[0]?.exact === true && rows.filter((r) => r.exact).length === 1);
   return { ...d, candidates: rows.map((r) => ({ id: r.id, code: r.code, name: r.business_name })) };
 }
@@ -52,7 +54,7 @@ export async function resolveCustomer(core: CoreClient, u: User, q: string) {
 /** A customer this person may see (record-level access), or undefined. */
 export async function visibleCustomer(core: CoreClient, u: User, id: string) {
   const c = await core.customers.get(u.tid, id).catch((e) => { if (e instanceof HttpError && (e.status === 404 || e.status === 400)) return undefined; throw e; });
-  if (!c || (scoped(u) && c.assigned_user_id !== u.sub)) return undefined;
+  if (!c || !sees(u, c.assigned_user_id)) return undefined;
   return c;
 }
 
@@ -231,11 +233,11 @@ export const TOOLS: Record<string, Tool> = {
     perms: ['invoice.read'], confirm: false, describe: '{"limit": number (optional, max 20)} — most overdue unpaid invoices',
     args: z.object({ limit: z.coerce.number().int().min(1).max(20).default(10) }).strict(),
     async run({ core, u }, a) {
-      // most overdue first; a person without customer.all sees only their customers' invoices
+      // most overdue first; a person sees only the invoices of the customers they see (N1b)
       const all = (await core.call<{ data: { invoice_no: string; customer_id: string; due_date: string; due: string }[] }>('inventory', '/list_invoices', { tenantId: u.tid, method: 'POST', body: { status: 'overdue', limit: 100 } })).data;
       const ids = [...new Set(all.map((i) => i.customer_id))];
       const custs = ids.length ? await core.customers.list(u.tid, { ids, limit: 100 }) : [];
-      const names = new Map(custs.filter((c) => !scoped(u) || c.assigned_user_id === u.sub).map((c) => [c.id, c.business_name]));
+      const names = new Map(custs.filter((c) => sees(u, c.assigned_user_id)).map((c) => [c.id, c.business_name]));
       const rows = all.filter((i) => names.has(i.customer_id)).sort((x, y) => String(x.due_date).localeCompare(String(y.due_date))).slice(0, a.limit);
       return { type: 'answer', tool: 'overdue_invoices', data: rows.map((r) => ({ invoiceNo: r.invoice_no, customer: names.get(r.customer_id), dueDate: String(r.due_date).slice(0, 10), amountDue: money(r.due) })) };
     }

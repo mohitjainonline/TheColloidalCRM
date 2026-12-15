@@ -1,11 +1,13 @@
-import { HttpError, uuidv7, type Records, type TenantContext } from '@crm/app-sdk';
+import { HttpError, seesUser, uuidv7, type Records, type TenantContext } from '@crm/app-sdk';
 
 /** Who is acting: a person (via the gateway) or another app / a channel (userId null). */
-export interface Actor { tenantId: string; userId: string | null; perms: string[] }
-export const actorOf = (ctx: TenantContext): Actor => ({ tenantId: ctx.tenantId, userId: ctx.userId ?? null, perms: ctx.perms });
+export interface Actor { tenantId: string; userId: string | null; perms: string[]; vis?: Record<string, string> }
+export const actorOf = (ctx: TenantContext): Actor => ({ tenantId: ctx.tenantId, userId: ctx.userId ?? null, perms: ctx.perms, ...(ctx.vis ? { vis: ctx.vis } : {}) });
 export const can = (a: Actor, perm: string) => a.perms.includes('*') || a.perms.includes(perm);
-/** Record-level access: without customer.all a person works only with customers assigned to them. */
-export const seesCustomer = (a: Actor, assignedUserId: string | null) => !a.userId || can(a, 'customer.all') || assignedUserId === a.userId;
+/** Record-level access (N1b): a person works with the customers they see (own / team / chain / all, decided by core). */
+export const seesCustomer = (a: Actor, assignedUserId: string | null) => seesUser(a, assignedUserId, 'customers');
+/** Does this person see every customer (no limit)? */
+export const seesAllCustomers = (a: Actor) => seesUser(a, null, 'customers');
 
 export const notFound = (what: string) => new HttpError(404, 'not_found', `${what} not found`);
 export const badRequest = (msg: string) => new HttpError(400, 'bad_request', msg);

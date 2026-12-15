@@ -38,7 +38,7 @@ const DATA_SHARED = ['business name and customer code', 'customer group name', '
 export function buildAiApp(o: { corePublicKey: KeyInput; stores: StoreManager; core: CoreClient; aiFetch?: FetchLike; aiSleep?: (ms: number) => Promise<void>; logger?: boolean }) {
   const { core, stores } = o;
   const gateway = new AiGateway({ core, stores, fetchImpl: o.aiFetch, sleep: o.aiSleep });
-  const user = (req: FastifyRequest): User => ({ tid: req.ctx.tenantId, sub: req.ctx.userId ?? '', perms: req.ctx.perms });
+  const user = (req: FastifyRequest): User => ({ tid: req.ctx.tenantId, sub: req.ctx.userId ?? '', perms: req.ctx.perms, ...(req.ctx.vis ? { vis: req.ctx.vis } : {}) });
   const need = (req: FastifyRequest, perm: string) => { requirePerm(req.ctx, perm); if (!req.ctx.userId) throw new HttpError(403, 'forbidden', 'A person must ask'); };
   const ai = async <T>(fn: () => Promise<T>): Promise<T> => { try { return await fn(); } catch (e) { return aiHttpError(e); } };
 

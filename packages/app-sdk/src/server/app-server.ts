@@ -53,7 +53,8 @@ export interface AppServerOptions {
  */
 export async function createAppServer(o: AppServerOptions): Promise<FastifyInstance> {
   const { manifest } = o;
-  const app = Fastify({ logger: o.logger ?? false, bodyLimit: 5 * 1024 * 1024 });
+  // headers up to 64 KB: core's token can carry who a person sees (N1b, packed user ids; ~11 KB for 500 people)
+  const app = Fastify({ logger: o.logger ?? false, bodyLimit: 5 * 1024 * 1024, http: { maxHeaderSize: 64 * 1024 } });
 
   app.decorateRequest('ctx', null as unknown as TenantContext);
   app.decorateRequest('store', function (this: FastifyRequest) { return o.stores.forTenant(this.ctx.tenantId); });

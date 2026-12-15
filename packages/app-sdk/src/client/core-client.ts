@@ -67,18 +67,20 @@ export class CoreClient {
    * Changes are announced as customer.created / customer.updated events (consume them to keep a local copy current).
    */
   readonly customers = {
-    list: (tenantId: string, q: { q?: string; groupId?: string; ids?: string[]; whatsapp?: string; assignedTo?: string; limit?: number; offset?: number } = {}) => {
+    /** `asUser`: made for this person, so only the customers they see come back (N1b: own / team / chain / all, by core). */
+    list: (tenantId: string, q: { q?: string; groupId?: string; ids?: string[]; whatsapp?: string; assignedTo?: string; limit?: number; offset?: number } = {}, o: { asUser?: string | null } = {}) => {
       const p = new URLSearchParams();
       for (const [k, v] of Object.entries(q)) if (v !== undefined) p.set(k, Array.isArray(v) ? v.join(',') : String(v));
-      return this.request<{ data: CoreCustomer[] }>(`/internal/core/customers${p.size ? `?${p}` : ''}`, tenantId, 'GET').then((r) => r.data);
+      return this.request<{ data: CoreCustomer[] }>(`/internal/core/customers${p.size ? `?${p}` : ''}`, tenantId, 'GET', undefined, o.asUser ?? undefined).then((r) => r.data);
     },
-    get: (tenantId: string, id: string) => this.request<CoreCustomer & { group_name?: string | null }>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'GET'),
+    /** `asUser`: made for this person: a customer they do not see answers 404. */
+    get: (tenantId: string, id: string, o: { asUser?: string | null } = {}) => this.request<CoreCustomer & { group_name?: string | null }>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'GET', undefined, o.asUser ?? undefined),
     /** Customers by a name or code as people type it, best first (core's similarity search). assignedTo limits to one person's customers. */
-    match: (tenantId: string, q: string, o: { assignedTo?: string; limit?: number } = {}) => {
+    match: (tenantId: string, q: string, o: { assignedTo?: string; limit?: number; asUser?: string | null } = {}) => {
       const p = new URLSearchParams({ q });
       if (o.assignedTo) p.set('assignedTo', o.assignedTo);
       if (o.limit) p.set('limit', String(o.limit));
-      return this.request<{ data: (CoreMatch & { code: string; business_name: string })[] }>(`/internal/core/customers/match?${p}`, tenantId, 'GET').then((r) => r.data);
+      return this.request<{ data: (CoreMatch & { code: string; business_name: string })[] }>(`/internal/core/customers/match?${p}`, tenantId, 'GET', undefined, o.asUser ?? undefined).then((r) => r.data);
     },
     create: (tenantId: string, input: CustomerInput, userId?: string) => this.request<CoreCustomer>('/internal/core/customers', tenantId, 'POST', input, userId),
     update: (tenantId: string, id: string, patch: Partial<CustomerInput>, userId?: string) => this.request<CoreCustomer>(`/internal/core/customers/${encodeURIComponent(id)}`, tenantId, 'PATCH', patch, userId)

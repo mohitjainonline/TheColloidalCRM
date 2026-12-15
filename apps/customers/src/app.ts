@@ -28,7 +28,7 @@ const listQ = z.object({
  * changes only their own customers (another's: 404).
  */
 export function buildCustomersApp(o: { corePublicKey: KeyInput; stores: StoreManager; logger?: boolean }) {
-  const scope = (req: FastifyRequest): Scope => ({ userId: req.ctx.userId ?? null, perms: req.ctx.perms ?? [] });
+  const scope = (req: FastifyRequest): Scope => ({ userId: req.ctx.userId ?? null, perms: req.ctx.perms ?? [], ...(req.ctx.vis ? { vis: req.ctx.vis } : {}) });
   const actor = (req: FastifyRequest): Actor => ({ userId: req.ctx.userId ?? null, ...(typeof (req.body as { app?: unknown })?.app === 'string' ? { app: (req.body as { app: string }).app } : {}) });
   const store = (req: FastifyRequest) => req.store();
   const read = async <T>(req: FastifyRequest, fn: (rec: Records) => Promise<T>) => (await store(req)).records(({ rec }) => fn(rec));

@@ -7,6 +7,9 @@ import { newShortCode, type IdentityService, type RequestCtx, type Tokens } from
 import type { OtpSender } from '../identity/otp.js';
 import type { GoogleLogin } from '../identity/google-login.js';
 import { APPS } from '../marketplace/registry.js';
+import { forgetAccess } from '../identity/perms.js';
+import { HierarchyService } from './hierarchy.js';
+import type { VisibilitySetting } from '@crm/shared';
 
 /**
  * Team & roles (N1, owner's rules 2026-12-12, changed the same day). Core, optional: a lone owner never sees any of it.
@@ -42,7 +45,11 @@ const ecodeAllowed = (r: { name: string; is_system: boolean; permissions: string
 const within = (actorPerms: string[], rolePerms: string[]) => actorPerms.includes('*') || rolePerms.every((p) => p !== '*' && actorPerms.includes(p));
 
 export class TeamService {
-  constructor(private d: { admin: Pool; identity: IdentityService; otp: OtpSender; publicUrl?: string; google?: GoogleLogin; installed: (tid: string) => Promise<string[]> }) {}
+  /** N1b: reporting line, teams and "who sees what" (team/hierarchy.ts). */
+  readonly hierarchy: HierarchyService;
+  constructor(private d: { admin: Pool; identity: IdentityService; otp: OtpSender; publicUrl?: string; google?: GoogleLogin; installed: (tid: string) => Promise<string[]> }) {
+    this.hierarchy = new HierarchyService({ admin: d.admin, installed: d.installed });
+  }
 
   // ---------------------------------------------------------------- reading
   private memberSql = `
@@ -60,7 +67,9 @@ export class TeamService {
     const t = (await this.d.admin.query<{ short_code: string | null }>('SELECT short_code FROM tenants WHERE id=$1', [a.tid])).rows[0];
     const roles = (await this.d.admin.query<{ id: string; name: string; is_system: boolean; permissions: string[] }>(
       'SELECT id, name, is_system, permissions FROM roles WHERE tenant_id=$1 ORDER BY is_system DESC, name', [a.tid])).rows;
-    return { members: rows.map(this.view), shortCode: t?.short_code ?? null,
+    const st = await this.hierarchy.structure(a.tid);
+    const members = rows.map((m) => ({ ...this.view(m), reportsTo: st.get(m.user_id)?.reportsTo ?? null, teams: st.get(m.user_id)?.teams ?? [], visibility: st.get(m.user_id)?.visibility ?? null }));
+    return { members, shortCode: t?.short_code ?? null, teams: await this.hierarchy.teams(a.tid), visibility: await this.hierarchy.catalog(a.tid),
       roles: roles.filter((r) => !(r.is_system && r.name === 'owner')).map((r) => ({ id: r.id, name: r.name, isSystem: r.is_system, ecodeAllowed: ecodeAllowed(r), assignable: within(a.perms, r.permissions) })) };
   }
 
@@ -217,10 +226,13 @@ export class TeamService {
   }
 
   // ---------------------------------------------------------------- change
-  async update(a: Actor, userId: string, b: { roleId?: string; method?: Method; email?: string; name?: string }) {
+  async update(a: Actor, userId: string, b: { roleId?: string; method?: Method; email?: string; name?: string; reportsTo?: string | null; visibility?: VisibilitySetting | null }) {
     const r = await withTx(this.d.admin, async (c) => {
       const m = await this.member(c, a.tid, userId);
       this.guard(a, m);
+      const isOwner = m.is_system && m.role === 'owner';
+      if (b.reportsTo !== undefined) await this.hierarchy.setReportsTo(c, a, userId, isOwner, b.reportsTo);
+      if (b.visibility !== undefined) await this.hierarchy.setOverride(c, a, userId, isOwner, b.visibility);
       const method = b.method ?? m.login_method;
       const role = b.roleId ? await this.role(c, a.tid, b.roleId) : { id: m.role_id, name: m.role, is_system: m.is_system, permissions: m.permissions };
       if (b.roleId || b.method) this.assignable(a, role, method);
@@ -228,6 +240,7 @@ export class TeamService {
         if (userId === a.sub) throw new AppError(403, 'own_role', 'Apna role khud nahi badal sakte.');
         await c.query('UPDATE memberships SET role_id=$3 WHERE tenant_id=$1 AND user_id=$2', [a.tid, userId, role.id]);
         await this.audit(c, a, 'team.role_changed', 'user', userId, { from: m.role, to: role.name });
+        forgetAccess(a.tid);
       }
       if (b.name?.trim() && b.name.trim() !== m.name) {
         if (m.login_method !== 'ecode') throw new AppError(400, 'name_by_member', 'Email wale member apna naam khud rakhte hain.');
@@ -277,12 +290,14 @@ export class TeamService {
         // back with the same role; one who never joined this business goes back to "invited"
         await c.query(`UPDATE memberships SET status = CASE WHEN joined_at IS NOT NULL THEN 'active' ELSE 'invited' END WHERE tenant_id=$1 AND user_id=$2`, [a.tid, userId]);
         await this.audit(c, a, 'team.member_activated', 'user', userId);
+        forgetAccess(a.tid);
       } else {
         if (m.status === 'deactivated') return this.view(m);
         await c.query(`UPDATE memberships SET status='deactivated' WHERE tenant_id=$1 AND user_id=$2`, [a.tid, userId]);
         await this.revokeSessions(c, userId, a.tid);   // only this business; the account keeps its other businesses
         await c.query('UPDATE team_invites SET used_at=now() WHERE user_id=$1 AND tenant_id=$2 AND used_at IS NULL', [userId, a.tid]);
         await this.audit(c, a, 'team.member_deactivated', 'user', userId);
+        forgetAccess(a.tid);
       }
       return this.view(await this.member(c, a.tid, userId));
     });
@@ -324,11 +339,14 @@ export class TeamService {
     return [...core, ...apps];
   }
   async roles(a: Actor) {
-    const rows = (await this.d.admin.query<{ id: string; name: string; is_system: boolean; permissions: string[]; members: string }>(
-      `SELECT r.id, r.name, r.is_system, r.permissions, (SELECT count(*) FROM memberships m WHERE m.role_id=r.id AND m.status<>'deactivated')::text AS members
+    const rows = (await this.d.admin.query<{ id: string; name: string; is_system: boolean; permissions: string[]; members: string; visibility: VisibilitySetting | null }>(
+      `SELECT r.id, r.name, r.is_system, r.permissions, r.visibility, (SELECT count(*) FROM memberships m WHERE m.role_id=r.id AND m.status<>'deactivated')::text AS members
          FROM roles r WHERE r.tenant_id=$1 ORDER BY r.is_system DESC, r.name`, [a.tid])).rows;
-    return { roles: rows.map((r) => ({ id: r.id, name: r.name, isSystem: r.is_system, permissions: r.permissions, members: Number(r.members), editable: !r.is_system && within(a.perms, r.permissions) })),
-      catalog: await this.catalog(a.tid) };
+    const vcat = await this.hierarchy.catalog(a.tid);
+    return { roles: rows.map((r) => ({ id: r.id, name: r.name, isSystem: r.is_system, permissions: r.permissions, members: Number(r.members), editable: !r.is_system && within(a.perms, r.permissions),
+        // N1b: "Kya dikhe" can be set for every role but the owner's (ready-made roles too: only their visibility)
+        visibility: this.hierarchy.view(r.permissions, r.visibility, vcat), visibilityEditable: !r.permissions.includes('*') && within(a.perms, r.permissions) })),
+      catalog: await this.catalog(a.tid), visibilityCatalog: vcat };
   }
   private async checkPerms(a: Actor, perms: string[]) {
     const known = new Set<string>([...PERMISSIONS, ...(await this.catalog(a.tid)).flatMap((g) => g.items.map((i) => i.key))]);
@@ -336,7 +354,7 @@ export class TeamService {
     if (bad.length) throw badRequest(`Unknown permission: ${bad.join(', ')}`);
     if (!within(a.perms, perms)) throw new AppError(403, 'role_above_you', 'Aap apne se zyada adhikar wala role nahi bana sakte.');
   }
-  async createRole(a: Actor, b: { name: string; permissions: string[] }) {
+  async createRole(a: Actor, b: { name: string; permissions: string[]; visibility?: VisibilitySetting }) {
     const perms = [...new Set(b.permissions)];
     await this.checkPerms(a, perms);
     return withTx(this.d.admin, async (c) => {
@@ -344,15 +362,22 @@ export class TeamService {
       if ((await c.query('SELECT 1 FROM roles WHERE tenant_id=$1 AND lower(name)=lower($2)', [a.tid, name])).rowCount) throw new AppError(409, 'role_exists', 'Is naam ka role pehle se hai.');
       const id = (await c.query<{ id: string }>('INSERT INTO roles (tenant_id, name, is_system, permissions) VALUES ($1,$2,false,$3) RETURNING id', [a.tid, name, perms])).rows[0]!.id;
       await this.audit(c, a, 'role.created', 'role', id, { name, permissions: perms });
+      if (b.visibility) await this.hierarchy.setRoleVisibility(c, a, { id, name, is_system: false, permissions: perms }, b.visibility);
       return { id, name, isSystem: false, permissions: perms, members: 0, editable: true };
     });
   }
-  async updateRole(a: Actor, id: string, b: { name?: string; permissions?: string[] }) {
+  async updateRole(a: Actor, id: string, b: { name?: string; permissions?: string[]; visibility?: VisibilitySetting }) {
     if (b.permissions) await this.checkPerms(a, [...new Set(b.permissions)]);
-    return withTx(this.d.admin, async (c) => {
+    const out = await withTx(this.d.admin, async (c) => {
       const r = (await c.query<{ id: string; name: string; is_system: boolean; permissions: string[] }>('SELECT id, name, is_system, permissions FROM roles WHERE id=$1 AND tenant_id=$2 FOR UPDATE', [id, a.tid])).rows[0];
       if (!r) throw notFound('Role not found');
-      if (r.is_system) throw new AppError(403, 'system_role', 'Bane-banaye roles badle nahi ja sakte. Inki copy bana kar badlein.');
+      // N1b: a ready-made role keeps its permissions, but its "Kya dikhe" (visibility) is the subscriber's to choose
+      if (b.visibility) {
+        if (!within(a.perms, r.permissions)) throw new AppError(403, 'role_above_you', 'Is role me aapse zyada adhikar hain.');
+        await this.hierarchy.setRoleVisibility(c, a, r, b.visibility);
+      }
+      if (r.is_system && (b.name !== undefined || b.permissions !== undefined)) throw new AppError(403, 'system_role', 'Bane-banaye roles badle nahi ja sakte. Inki copy bana kar badlein.');
+      if (b.name === undefined && b.permissions === undefined) return { id, name: r.name, isSystem: r.is_system, permissions: r.permissions };
       if (!within(a.perms, r.permissions)) throw new AppError(403, 'role_above_you', 'Is role me aapse zyada adhikar hain.');
       const name = b.name?.trim() || r.name;
       if (name.toLowerCase() !== r.name.toLowerCase() && (await c.query('SELECT 1 FROM roles WHERE tenant_id=$1 AND lower(name)=lower($2)', [a.tid, name])).rowCount) throw new AppError(409, 'role_exists', 'Is naam ka role pehle se hai.');
@@ -364,6 +389,8 @@ export class TeamService {
       await this.audit(c, a, 'role.updated', 'role', id, { name, permissions: perms });
       return { id, name, isSystem: false, permissions: perms };
     });
+    forgetAccess(a.tid);
+    return out;
   }
   async deleteRole(a: Actor, id: string) {
     return withTx(this.d.admin, async (c) => {
