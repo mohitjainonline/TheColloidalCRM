@@ -4,6 +4,7 @@ import { api, can, errText } from '../../../lib/api';
 import { Field, PageHead, useToast, useWorkspace } from '../../ui';
 import { DatabasePanel } from '../integrations/panels';
 import { RolesPanel, TeamPanel } from './team';
+import { TeamsPanel } from './hierarchy';
 import { addBusiness, switchTo, type Biz } from '../switcher';
 
 /** A subscriber's businesses (N1): one account can run several; "Add another business" makes a new one in the same account. */
@@ -55,10 +56,10 @@ function Business() {
 }
 
 const noop = () => {}; // stable reference: the panel reloads whenever this changes
-type Tab = 'business' | 'data' | 'team' | 'roles';
+type Tab = 'business' | 'data' | 'team' | 'teams' | 'roles';
 export default function Settings() {
   const [tab, setTab] = useState<Tab>('business');
-  useEffect(() => { const h = window.location.hash.slice(1); if (h === 'data' || ((h === 'team' || h === 'roles') && can('team.manage'))) setTab(h as Tab); }, []);
+  useEffect(() => { const h = window.location.hash.slice(1); if (h === 'data' || ((h === 'team' || h === 'teams' || h === 'roles') && can('team.manage'))) setTab(h as Tab); }, []);
   return (<>
     <PageHead title="Settings" />
     <div className="row" style={{ marginBottom: 16 }}>
@@ -66,8 +67,9 @@ export default function Settings() {
       {can('integration.manage') && <button className={tab === 'data' ? 'primary small' : 'ghost small'} onClick={() => setTab('data')}>Where my data is kept</button>}
       {/* Team & roles (N1): only here in Settings, only for people who manage the team; nothing new in the menu */}
       {can('team.manage') && <button className={tab === 'team' ? 'primary small' : 'ghost small'} onClick={() => setTab('team')}>Team</button>}
+      {can('team.manage') && <button className={tab === 'teams' ? 'primary small' : 'ghost small'} onClick={() => setTab('teams')}>Teams</button>}
       {can('team.manage') && <button className={tab === 'roles' ? 'primary small' : 'ghost small'} onClick={() => setTab('roles')}>Roles</button>}
     </div>
-    {tab === 'business' ? <><Business /><Businesses /></> : tab === 'data' ? <DatabasePanel onChange={noop} /> : tab === 'team' ? <TeamPanel /> : <RolesPanel />}
+    {tab === 'business' ? <><Business /><Businesses /></> : tab === 'data' ? <DatabasePanel onChange={noop} /> : tab === 'team' ? <TeamPanel /> : tab === 'teams' ? <TeamsPanel /> : <RolesPanel />}
   </>);
 }
