@@ -1,0 +1,15 @@
+{
+  "name": "@crm/app-customers",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Customers app (N2): customers, groups, contacts, addresses, notes, consents and vendors, with the role scope (without customer.all a person sees only their own customers); data in the workspace's chosen store.",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@crm/app-sdk": "*",
+    "zod": "^3.23.8"
+  }
+}
