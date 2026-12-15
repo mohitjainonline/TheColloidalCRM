@@ -219,7 +219,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
     const ids = new Set<string>();
     for (let offset = 0; offset < 2000; offset += 100) {
       const batch = await core.customers.list(ctx.tenantId, { limit: 100, offset }, { asUser: ctx.userId });
-      batch.forEach((c) => ids.add(c.id));
+      batch.forEach((c) => { if (seesUser(ctx, c.assigned_user_id)) ids.add(c.id); });   // core scoped it; checked here too
       if (batch.length < 100) break;
     }
     return ids;

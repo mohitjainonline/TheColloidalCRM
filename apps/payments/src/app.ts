@@ -170,7 +170,7 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const rows = (await (await req.store()).records(({ rec }) => rec.find('requests', {}, { orderBy: [['created_at', 'desc']], limit: q.limit })))
           .map((r) => only(r, ['id', 'invoice_id', 'invoice_no', 'customer_id', 'amount', 'currency', 'status', 'short_url', 'error', 'created_at']) as { customer_id: string });
         if (seesUser(req.ctx, null)) return { data: rows };
-        const mine = new Set((await core.customers.list(req.ctx.tenantId, { limit: 100 }, { asUser: req.ctx.userId })).map((c) => c.id));
+        const mine = new Set((await core.customers.list(req.ctx.tenantId, { limit: 100 }, { asUser: req.ctx.userId })).filter((c) => seesUser(req.ctx, c.assigned_user_id)).map((c) => c.id));
         return { data: rows.filter((r) => mine.has(r.customer_id)) };
       });
 

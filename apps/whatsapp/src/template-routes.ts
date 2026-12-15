@@ -349,7 +349,7 @@ export function templatesModule(d: TemplateDeps) {
       const { q } = z.object({ q: z.string().trim().max(100).default('') }).parse(req.query);
       // N1b: only the customers this person sees (core decides for the person)
       const rows = await core.customers.list(req.ctx.tenantId, { ...(q ? { q } : {}), limit: 20 }, { asUser: seesUser(req.ctx, null) ? null : req.ctx.userId });
-      return { data: rows.map((c) => ({ id: c.id, name: c.business_name, code: c.code, whatsapp: c.whatsapp_number ?? null })) };
+      return { data: rows.filter((c) => seesUser(req.ctx, c.assigned_user_id)).map((c) => ({ id: c.id, name: c.business_name, code: c.code, whatsapp: c.whatsapp_number ?? null })) };
     });
     // one customer, for the "Send template" buttons on the customer / order pages (deep link /send/<customerId>/...)
     app.get('/templates/customers/:customerId', async (req) => {

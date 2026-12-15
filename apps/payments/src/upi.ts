@@ -424,7 +424,7 @@ export function upiModule(d: UpiDeps) {
       });
       let out = rows;
       if (!seesUser(req.ctx, null)) {
-        const mine = new Set((await core.customers.list(req.ctx.tenantId, { limit: 100 }, { asUser: req.ctx.userId })).map((c) => c.id));
+        const mine = new Set((await core.customers.list(req.ctx.tenantId, { limit: 100 }, { asUser: req.ctx.userId })).filter((c) => seesUser(req.ctx, c.assigned_user_id)).map((c) => c.id));
         out = rows.filter((r) => mine.has(r.customer_id as string));
       }
       return { data: out.map(pub) };
@@ -527,7 +527,7 @@ export function upiModule(d: UpiDeps) {
       const month = (() => { const t = new Date(now().getTime() + 330 * 60_000); return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 1) - 330 * 60_000); })();
       const range: Record<string, unknown> = { ...(q.accountId ? { upi_account_id: q.accountId } : {}), ...(q.from || q.to ? { created_at: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+05:30`).getTime() + 86_400_000) } : {}) } } : {}) };
       const mine = !seesUser(req.ctx, null)
-        ? new Set((await core.customers.list(req.ctx.tenantId, { limit: 100 }, { asUser: req.ctx.userId })).map((c) => c.id)) : null;
+        ? new Set((await core.customers.list(req.ctx.tenantId, { limit: 100 }, { asUser: req.ctx.userId })).filter((c) => seesUser(req.ctx, c.assigned_user_id)).map((c) => c.id)) : null;
       return (await req.store()).records(async ({ rec }) => {
         const all = await rec.find('transactions', range as never, { orderBy: [['created_at', 'desc']], limit: 5000 });
         const rows = (await Promise.all(all.map((r) => fresh(rec, r)))).filter((r) => !mine || mine.has(r.customer_id as string));

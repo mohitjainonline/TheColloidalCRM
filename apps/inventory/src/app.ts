@@ -43,7 +43,8 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
     const ids = new Set<string>();
     for (let offset = 0; offset < 2000; offset += 100) {
       const batch = await core.customers.list(a.tenantId, { limit: 100, offset }, { asUser: a.userId });
-      batch.forEach((c) => ids.add(c.id));
+      // core answers within the person's scope; checked here too (a second line, also when talking to an older core)
+      batch.forEach((c) => { if (seesCustomer(a, c.assigned_user_id)) ids.add(c.id); });
       if (batch.length < 100) break;
     }
     return ids;
@@ -264,7 +265,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const q = z.object({ q: z.string().trim().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
         const a = actorOf(req.ctx);
         const rows = await core.customers.list(a.tenantId, { q: q.q || undefined, limit: q.limit }, { asUser: seesAllCustomers(a) ? null : a.userId });
-        return { data: rows.filter((c) => c.status !== 'archived').map((c) => ({ id: c.id, code: c.code, business_name: c.business_name })) };
+        return { data: rows.filter((c) => c.status !== 'archived' && seesCustomer(a, c.assigned_user_id)).map((c) => ({ id: c.id, code: c.code, business_name: c.business_name })) };
       });
       // products with their stock: the order form (what can be sold) and the Stock screen (what is on hand)
       app.get('/lookup/products', async (req) => {
