@@ -14,7 +14,8 @@ export const manifest = defineManifest({
   engines: ['postgres', 'mysql', 'sheets'],
   // keys from core's vault; customers/products matched by core; balances and orders are the Inventory app's
   permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
-  provides: [],
+  // N7: the Email app's AI help (drafts, summaries, templates, order drafts) for the person who asks
+  provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }],
   events: { emits: [], consumes: [] },
   needsConnection: 'ai',
   guide: { setupSteps: [

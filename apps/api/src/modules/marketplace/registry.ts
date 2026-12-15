@@ -96,9 +96,24 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here', 'Message templates (English + Hindi ready-made): approved by Meta, sent any time'] },
   // its own container (apps/ai, P18); the AI connections (keys) stay in core's vault
   { slug: 'ai', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
+    provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }],   // N7: the Email app's AI help, for the person who asks
     name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
     description: 'Your own AI account: one "Connect with OpenRouter" button (Claude, Gemini, OpenAI), or your own OpenAI / Claude / Gemini / Azure key. Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
+  // its own container (apps/email, N7): the business's own mailbox (IMAP / SMTP; password sealed by core's vault); only an
+  // index is kept in the business's store, full mail is read from the mail server when opened
+  { slug: 'email', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist'],
+    provides: [{ name: 'sync', scope: 'email:sync', write: true }],
+    userPermissions: [
+      { key: 'email.read', label: 'Read email (whose mail: "Kya dikhe" → Email)', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support', 'read_only'] },
+      { key: 'email.send', label: 'Send email and use templates', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support'] },
+      { key: 'email.manage', label: 'Connect the mailbox, give mail to people, link mail to customers', roles: ['admin'] }],
+    visibility: [{ key: 'email', label: 'Email (mail of their customers, and mail given to them)', switches: [
+      { key: 'email_unknown', label: 'See mail from unknown senders (not a customer)' }, { key: 'email_private', label: 'See mail marked private' }] }],
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'Email', path: '/', icon: '✉️' }, { label: 'Email templates', path: '/templates', icon: '🧩' }] },
+    name: 'Email', icon: '✉️', tagline: 'Your business mailbox in One, with AI replies.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 199, trialDays: 14,
+    description: 'Connect your business mailbox (Gmail, Zoho, Outlook, Hostinger, GoDaddy or any IMAP/SMTP) and read, reply and send from One. Mail is linked to your customers; each salesperson sees their customers\' mail, the owner the whole mailbox. AI drafts replies and templates with your own AI key; templates fill in names, invoices and UPI payment links.',
+    adds: ['Email inbox: folders, threads, search, attachments', 'Reply, forward, send later, signature', 'Templates with variables ({{customer.name}}, {{pay_link}} …)', 'AI reply drafts, summaries and templates (with the AI assistant)', 'Mail on each customer'] },
   // its own container (apps/webhooks, P19): consumes every public event from the bus; secrets sealed by core's vault
   { slug: 'webhooks', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault'],
     provides: [{ name: 'deliver', scope: 'webhooks:deliver', write: true }, { name: 'counts', scope: 'webhooks:read' }],
@@ -139,6 +154,10 @@ const GUIDES: Record<string, string[]> = {
     'Add a little credit at openrouter.ai → Credits. OpenRouter bills you directly; we add nothing. (Already have an OpenAI, Claude, Gemini or Azure key? Use "Advanced" instead.)',
     'Optional: add a second provider as "fallback"; it is used only when the first one fails.',
     'Open the Assistant page: ask a question or paste a customer message to get an order draft. Nothing happens until you confirm.'],
+  email: ['Use a business mailbox (sales@yourdomain.com or a separate business Gmail), not a personal one: your team sees the mail of their customers.',
+    'Gmail / Google Workspace: turn on 2-Step Verification and make an App password (myaccount.google.com/apppasswords). Other providers: the mailbox password or an app password.',
+    'In One: Email → Connect your mailbox: choose the provider, enter the address and the (app) password. One tests reading (IMAP) and sending (SMTP), then reads the last 90 days.',
+    'Who sees what: Settings → Roles → "Kya dikhe" → Email. The owner sees the whole mailbox; others see the mail of their customers.'],
   webhooks: ['Add the web address of your Zapier, Make or n8n hook, or your own server.', 'Choose the events to send. Every message is signed so the receiver can check it came from us.'],
   hello: ['Nothing to set up. Open Hello from the menu and say hi.']
 };

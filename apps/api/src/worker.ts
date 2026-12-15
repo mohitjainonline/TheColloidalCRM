@@ -93,6 +93,13 @@ const lifecycleTimer = setInterval(() => { billing.runLifecycle().catch((e) => c
 // webhook deliveries (Connect other tools, P19): the app sends what is due for each workspace that has it
 const webhookTimer = setInterval(() => { pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'webhooks', 'deliver').catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 10000);
 
+// Email (N7): new mail into each business's index and scheduled mail sent; the app reads a mailbox at most every 2 minutes
+let emailBusy = false;
+const emailTimer = setInterval(() => {
+  if (emailBusy) return; emailBusy = true;
+  pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'email', 'sync').catch((e) => console.error('email sync failed', (e as Error).message)).finally(() => { emailBusy = false; });
+}, 60_000);
+
 // events from WhatsApp / payment gateways that an app could not take right away (P28): handed over in order
 let inboundBusy = false;
 const inboundTimer = setInterval(() => {
@@ -107,6 +114,7 @@ const shutdown = async () => {
   clearInterval(flushTimer);
   clearInterval(inboundTimer);
   clearInterval(webhookTimer);
+  clearInterval(emailTimer);
   clearInterval(lifecycleTimer);
   clearInterval(busTimer);
   await boss.stop({ graceful: true });

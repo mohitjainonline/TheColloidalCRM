@@ -1,0 +1,24 @@
+{
+  "name": "@crm/app-email",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Email: the business's own mailbox (IMAP + SMTP) inside One, with AI replies and templates with variables.",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@crm/app-sdk": "*",
+    "imapflow": "^2.15.0",
+    "mailparser": "^3.7.0",
+    "nodemailer": "^7.0.13",
+    "sanitize-html": "^2.13.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.4.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/sanitize-html": "^2.13.0"
+  }
+}
