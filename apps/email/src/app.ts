@@ -109,7 +109,18 @@ export function buildEmailApp(o: EmailAppOptions) {
   };
 
   // ------------------------------------------------------------ sync: the server's folders and new mail into the index
-  async function syncMailbox(tid: string, m: Row, o: { force?: boolean } = {}) {
+  // one sync per mailbox at a time: a second call (the worker's timer, "Refresh", the sync right after connecting) waits for
+  // the running one and then runs itself, so the same mail is never indexed twice at once
+  const running = new Map<string, Promise<unknown>>();
+  function syncMailbox(tid: string, m: Row, o: { force?: boolean } = {}): ReturnType<typeof syncOnce> {
+    const k = `${tid}:${String(m.id)}`;
+    const prev = running.get(k) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(() => syncOnce(tid, m, o));
+    running.set(k, next);
+    void next.finally(() => { if (running.get(k) === next) running.delete(k); }).catch(() => {});
+    return next;
+  }
+  async function syncOnce(tid: string, m: Row, o: { force?: boolean } = {}) {
     if (!o.force && m.last_sync_at && Date.now() - new Date(m.last_sync_at as Date).getTime() < SYNC_EVERY_MS) return { skipped: true };
     const store = await stores.forTenant(tid);
     const first = !m.last_sync_at;
@@ -153,7 +164,6 @@ export function buildEmailApp(o: EmailAppOptions) {
       await store.records(({ rec }) => rec.update('mailboxes', { id: m.id as string }, { status: 'connected', last_error: null, last_sync_at: now(), updated_at: now() }));
     } catch (e) {
       dropSession(tid, m.id);
-      console.error('DBGSYNC', (e as { code?: string }).code, String((e as Error).message).slice(0, 300));
       await store.records(({ rec }) => rec.update('mailboxes', { id: m.id as string }, { status: 'error', last_error: `Could not read the mailbox: ${serverReason(e)}`, updated_at: now() }));
       return { error: serverReason(e), added };
     }
