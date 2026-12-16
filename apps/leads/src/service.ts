@@ -135,7 +135,7 @@ export function ruleMatches(cond: Record<string, unknown>, l: { source: string; 
   if (c.field) { const v = l.custom?.[c.field.key]; const vals = Array.isArray(v) ? v.map(String) : [String(v ?? '')]; if (!vals.some((x) => c.field!.values.includes(x))) return false; }
   return true;
 }
-/** People a rule hands leads to: its own list, else its team's active members (and the TL). Sorted, so round-robin is stable. */
+/** People a rule hands leads to: its own list, else its team's active members except the TL. Sorted, so round-robin is stable. */
 export function poolOf(rule: { team_id?: unknown; user_ids?: unknown }, team: TeamInfo): string[] {
   const own = arr<string>(rule.user_ids);
   const active = new Set(team.members.filter((m) => m.active).map((m) => m.userId));
@@ -143,8 +143,10 @@ export function poolOf(rule: { team_id?: unknown; user_ids?: unknown }, team: Te
   const tid = typeof rule.team_id === 'string' ? rule.team_id : null;
   if (!tid) return [];
   const t = team.teams.find((x) => x.id === tid);
-  const ids = team.members.filter((m) => m.active && m.teamIds.includes(tid)).map((m) => m.userId);
-  if (t?.leadUserId && active.has(t.leadUserId) && !ids.length) ids.push(t.leadUserId);
+  // the team lead (TL) hands out and checks; leads go to the other members (the TL only when nobody else is there)
+  const all = team.members.filter((m) => m.active && m.teamIds.includes(tid)).map((m) => m.userId);
+  const ids = all.filter((u) => u !== t?.leadUserId);
+  if (!ids.length && t?.leadUserId && active.has(t.leadUserId)) ids.push(t.leadUserId);
   return [...new Set(ids)].sort();
 }
 async function openLoad(rec: Records, users: string[]): Promise<Map<string, number>> {
