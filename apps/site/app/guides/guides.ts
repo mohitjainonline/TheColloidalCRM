@@ -13,6 +13,8 @@ export const GUIDES = [
   { slug: 'online-payments', icon: '💳', short: 'Free UPI to your own UPI ID (QR, pay page, UTR check) or Razorpay payment links' },
   { slug: 'ai-assistant', icon: '✨', short: 'Bring your own AI key: questions, order drafts' },
   { slug: 'connect-other-tools', icon: '🔌', short: 'Zapier, Make, n8n or your own server: signed webhooks' },
+  { slug: 'leads', icon: '🎯', short: 'Enquiries from every source: webhook, website form, CSV, WhatsApp, email, IndiaMART; rules and follow-ups' },
+  { slug: 'email', icon: '✉️', short: 'Connect your business mailbox; replies, templates and AI drafts next to your customers' },
   { slug: 'team', icon: '👥', short: 'Add your staff: email or employee code + PIN, roles, inactive when they leave' }
 ] as const;
 
