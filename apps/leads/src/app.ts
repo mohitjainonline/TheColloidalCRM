@@ -433,7 +433,10 @@ export function buildLeadsApp(o: LeadsAppOptions) {
           results.push({ number: String(r.lead.number), duplicate: r.duplicate });
         }
         // a call without a caller number / a provider ping is answered quietly (the provider must not keep retrying)
-        if (!results.length && (s.kind === 'call' || s.kind === 'indiamart_push')) return { received: 0, leads: [], code: 200 };
+        if (!results.length && (s.kind === 'call' || s.kind === 'indiamart_push')) {
+          if (!parsed.leads.length) await store.records(({ rec }) => rec.update('sources', { id: s.id as string }, { last_error: s.kind === 'call' ? 'A call came without the caller\'s number (tell One which field has it: Settings on the source)' : 'IndiaMART sent a request without a lead' }));
+          return { received: 0, leads: [], code: 200 };
+        }
         if (!results.length) throw new HttpError(400, 'empty_lead', 'No lead in the request: send at least a name, phone or email');
         return { received: results.length, leads: results, ...(s.kind === 'webhook' ? {} : { code: 200 }) };
       },

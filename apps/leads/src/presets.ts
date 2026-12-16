@@ -93,13 +93,9 @@ const CALL_STATUS = ['DialCallStatus', 'Status', 'CallStatus', 'call_status', '_
 const firstOf = (o: Record<string, unknown>, keys: string[]) => { for (const k of keys) { const v = str(o[k], 120); if (v) return v; } return null; };
 export function callHook(raw: string, ct: string | null, query: Record<string, string> = {}, provider = 'other', callerField?: string | null): PresetResult {
   let o: Record<string, unknown> = { ...query };
-  if (raw.trim()) {
-    if (isJson(raw, ct)) {
-      const j = json(raw) as Record<string, unknown>;
-      const inner = j && typeof j === 'object' ? (typeof j.myoperator === 'string' ? (() => { try { return JSON.parse(j.myoperator as string); } catch { return {}; } })() : j) : {};
-      o = { ...o, ...(inner as Record<string, unknown>) };
-    } else o = { ...o, ...form(raw) };
-  }
+  if (raw.trim()) o = { ...o, ...(isJson(raw, ct) ? (json(raw) as Record<string, unknown>) : form(raw)) };
+  // MyOperator's older webhooks put the call as JSON inside a "myoperator" field
+  if (typeof o.myoperator === 'string') { try { o = { ...o, ...(JSON.parse(o.myoperator) as Record<string, unknown>) }; } catch { /* keep the fields as they are */ } }
   const phone = normPhone(callerField ? o[callerField] : firstOf(o, CALLER));
   if (!phone) return { leads: [] };
   const called = firstOf(o, CALLED);
