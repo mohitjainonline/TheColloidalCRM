@@ -77,6 +77,13 @@ test('LEADS DOORS: the webhook link and the public form reach the Leads app of t
   assert.deepEqual([appCalls[0]!.op, appCalls[0]!.body.sourceId, appCalls[0]!.body.token, appCalls[0]!.body.body, appCalls[0]!.body.signature], ['hook', SRC, 'tok-123', raw, 't=1,v1=abc']);
   const form = await app.inject({ method: 'POST', url: `/public/leads/${b.tenantId}/hook/${SRC}`, payload: 'name=A&phone=1', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   assert.equal(appCalls.at(-1)!.body.body, 'name=A&phone=1'); assert.equal(form.statusCode, 201);
+  // GET (Exotel Passthru, JustDial): the query (without the token) is the request; a provider-shaped source answers 200
+  appAnswer = () => ({ status: 200, json: { received: 1, leads: [{ number: 'LD-00002', duplicate: false }], code: 200 } });
+  const get = await app.inject({ method: 'GET', url: `/public/leads/${b.tenantId}/hook/${SRC}?token=tok-9&CallSid=c1&CallFrom=09876543210` });
+  assert.equal(get.statusCode, 200, get.body);
+  assert.equal(get.json().code, undefined);
+  assert.deepEqual([appCalls.at(-1)!.body.token, appCalls.at(-1)!.body.body, appCalls.at(-1)!.body.query], ['tok-9', '', { CallSid: 'c1', CallFrom: '09876543210' }]);
+  appAnswer = (op) => op === 'hook' ? { status: 200, json: { received: 1, leads: [{ number: 'LD-00001', duplicate: false }] } } : { status: 200, json: { ok: true } };
   // unknown business / not a uuid: 404, the app is not asked
   const n = appCalls.length;
   assert.equal((await app.inject({ method: 'POST', url: `/public/leads/0190d6a0-0000-7000-8000-00000000dead/hook/${SRC}?token=x`, payload: raw, headers: { 'content-type': 'application/json' } })).statusCode, 404);

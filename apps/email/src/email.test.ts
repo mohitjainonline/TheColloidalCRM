@@ -8,7 +8,7 @@ import { checkMailHost, isPublicIp } from './safety.js';
 import { fill, missingIn, unknownVariables, variablesIn } from './templates.js';
 import { seesAll, seesThread } from './visibility.js';
 import { PRESETS } from './presets.js';
-import { serverReason } from './app.js';
+import { mailRuleHit, serverReason } from './app.js';
 import { compose, parseHead, serverSavesSent, snippetOf } from './mail.js';
 
 test('SAFE HTML: scripts, styles, forms, frames and event handlers go; links open safely; remote images wait for "Show images"', () => {
@@ -95,4 +95,13 @@ test('SNIPPET: image links (trackers) from an HTML mail\'s text form stay out of
   const s = snippetOf((await parseHead(raw)).text);
   assert.equal(s, 'Hello, please share your December rate list.');
   assert.equal(snippetOf('See [cid:logo123] and [https://a.example.com/x] ok'), 'See and ok');
+});
+
+test('LEAD EMAILS: which new mails go to the Leads app (a portal by its sending domain, sender / subject words; an empty rule never)', () => {
+  assert.equal(mailRuleHit([{ provider: 'indiamart' }], 'buyleads@indiamart.com', 'Enquiry'), true);
+  assert.equal(mailRuleHit([{ provider: 'indiamart' }], 'x@indiamart.com.evil.example', 'Enquiry'), false);
+  assert.equal(mailRuleHit([{ provider: '99acres' }], 'alerts@mail.99acres.com', 'x'), true);
+  assert.equal(mailRuleHit([{ subject: 'site visit' }], 'a@b.example', 'Site Visit request'), true);
+  assert.equal(mailRuleHit([{ from: 'dealer' }, { provider: 'justdial' }], 'friend@b.example', 'hello'), false);
+  assert.equal(mailRuleHit([{}], 'a@b.example', 'anything'), false);
 });

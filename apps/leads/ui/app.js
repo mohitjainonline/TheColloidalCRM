@@ -36,7 +36,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
 .col h4{margin:2px 4px 8px;display:flex;justify-content:space-between}.lc{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px;cursor:pointer}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form label{display:block;margin-top:10px;font-weight:600;font-size:.9rem}.form input,.form select,.form textarea{width:100%;box-sizing:border-box}
 textarea{font:inherit;min-height:70px}.tl{border-left:2px solid var(--line);margin-left:6px;padding-left:12px}.tl .it{margin-bottom:10px}.tl .k{font-size:.78rem;color:var(--muted)}
-.wrap{word-break:break-all}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.sc{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface)}.sc h4{margin:0 0 6px}
+.wrap{word-break:break-all}.srcs .row{flex-wrap:wrap;gap:6px}.srcs .row button{white-space:nowrap}@media(max-width:760px){.srcs td:first-child{min-width:110px}.srcs .row button{padding:6px 10px;min-height:34px}}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.sc{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface)}.sc h4{margin:0 0 6px}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:flex-start;justify-content:center;padding:20px 8px;overflow:auto;z-index:10}.dialog{background:var(--surface);border-radius:14px;padding:16px;width:min(640px,100%)}
 code,.mono{font-family:ui-monospace,monospace;font-size:.82rem;word-break:break-all}.tabs button.on{background:var(--accent-soft)}.hot{color:#dc2626}.warm{color:#d97706}.cold{color:#2563eb}
 @media(max-width:760px){.grid2{grid-template-columns:1fr}.hide-sm{display:none}th,td{padding:6px 4px}.kanban{grid-auto-columns:80%}}`));
@@ -262,11 +262,11 @@ async function renderSources() {
         c.kind === 'form' ? h('button', { onclick: () => go('/settings') }, 'Forms') : null,
         c.status === 'guide' && meta.me.canManage ? h('button', { onclick: () => addSource(r.catalog.find((x) => x.kind === (/email/.test(c.via || '') ? 'email_rules' : 'webhook'))) }, /email/.test(c.via || '') ? 'Set up lead emails' : 'Make a webhook link') : null));
   };
-  const list = r.sources.length ? h('div', { class: 'card', style: 'padding:0;overflow:auto' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Source'), h('th', {}, 'Status'), h('th', { class: 'hide-sm' }, 'Last lead'), h('th', {}, 'Leads'), h('th', {}))),
+  const list = r.sources.length ? h('div', { class: 'card', style: 'padding:0;overflow:auto' }, h('table', { class: 'srcs' }, h('thead', {}, h('tr', {}, h('th', {}, 'Source'), h('th', {}, 'Status'), h('th', { class: 'hide-sm' }, 'Last lead'), h('th', { class: 'hide-sm' }, 'Leads'), h('th', {}))),
     h('tbody', {}, r.sources.map((s) => h('tr', {}, h('td', {}, h('b', {}, s.name), h('div', { class: 'muted', style: 'font-size:.8rem' }, SRC[s.kind] || s.kind), s.url ? h('div', { class: 'mono muted wrap' }, s.url, '?token=•••') : null),
       h('td', {}, s.enabled ? (s.lastError ? h('span', { class: 'hot' }, '⚠ ', s.lastError) : h('span', { style: 'color:#16a34a' }, '● On')) : h('span', { class: 'muted' }, 'Off'),
         s.lastTestAt ? h('div', { class: 'muted', style: 'font-size:.8rem' }, `Test received ${day(s.lastTestAt)}`) : null),
-      h('td', { class: 'hide-sm' }, day(s.lastLeadAt) || '—'), h('td', {}, String(s.leads)),
+      h('td', { class: 'hide-sm' }, day(s.lastLeadAt) || '—'), h('td', { class: 'hide-sm' }, String(s.leads)),
       h('td', {}, meta.me.canManage ? h('div', { class: 'row' },
         h('button', { onclick: safe(async () => { await api(`/sources/${s.id}`, { method: 'PATCH', body: { enabled: !s.enabled } }); renderSources(); }) }, s.enabled ? 'Turn off' : 'Turn on'),
         h('button', { onclick: () => (s.kind === 'email_rules' ? mailRules(s) : sourceSettings(s)) }, s.kind === 'email_rules' ? 'Rules' : 'Settings'),
@@ -458,7 +458,7 @@ function ruleText(r) {
 function editRule(r) {
   const c = r?.conditions || {};
   const name = h('input', { value: r?.name || '' });
-  const sources = h('input', { value: (c.sources || []).join(', '), placeholder: 'indiamart, facebook, webhook, form, whatsapp, csv, email, manual' });
+  const sources = h('input', { value: (c.sources || []).join(', '), placeholder: 'indiamart, indiamart_push, facebook, google_ads, justdial, call, typeform, webhook, form, whatsapp, csv, email, email_rules, manual' });
   const words = h('input', { value: (c.productWords || []).join(', '), placeholder: 'paint, primer' });
   const cities = h('input', { value: (c.cities || []).join(', '), placeholder: 'Delhi, Noida' });
   const team = h('select', {}, h('option', { value: '' }, '— or pick people below —'), meta.teams.map((t) => h('option', { value: t.id }, t.name))); team.value = r?.teamId || '';
