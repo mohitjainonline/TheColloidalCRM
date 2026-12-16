@@ -24,6 +24,6 @@ export { bookkeepingTables, withBookkeeping } from './records/bookkeeping.js';
 export { writeOutbox, drainOutbox, OutboxPoller, type OutgoingEvent, type OutboxPollerOptions } from './events/outbox.js';
 export { consumeOnce, consumeOnceRecords, type IncomingEvent, type EventHandler, type RecordsEventHandler } from './events/consumer.js';
 
-export { CoreClient, coreResolver, type CoreClientOptions, type CallOptions, type CoreCustomer, type CustomerInput, type CoreProduct, type ProductInput, type QuoteLine, type CoreWorkspace, type CoreConnection, type CoreMatch } from './client/core-client.js';
+export { CoreClient, coreResolver, type CoreClientOptions, type CallOptions, type CoreCustomer, type CustomerInput, type CoreProduct, type ProductInput, type QuoteLine, type CoreWorkspace, type CoreConnection, type CoreMatch, type CoreTeam } from './client/core-client.js';
 export { createAppServer, INTERNAL_HEADER, type AppServerOptions } from './server/app-server.js';
 export { startSaga, SagaRunner, SagaFail, isPermanent, type SagaDefinition, type SagaStep, type SagaContext, type SagaStatus, type SagaRunnerOptions } from './saga/saga.js';

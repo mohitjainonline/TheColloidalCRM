@@ -1,0 +1,52 @@
+import { defineManifest } from '@crm/app-sdk';
+
+/**
+ * Leads (N4, owner 2026-12-14 / 16): new enquiries from every source in one place, the business's own pipeline,
+ * assignment rules (product / source / city / own field → team, round-robin or least-loaded), follow-ups with
+ * escalation up the reporting line, dynamic forms (the business's own fields + a public web form), and the Lead
+ * Sources page (webhook, CSV, public form, WhatsApp unknown numbers, email, IndiaMART, Facebook / Instagram lead ads).
+ * Won → a customer in the Customers app. Who sees which lead: "Kya dikhe" → Leads (own / team / chain / all, N1b).
+ */
+export const OPS = [
+  // core's public endpoints hand these over (webhook URL, public form, Meta lead ads); the worker ticks every minute
+  { name: 'hook', scope: 'leads:inbound', write: true },
+  { name: 'form_page', scope: 'leads:inbound', write: false },
+  { name: 'form_submit', scope: 'leads:inbound', write: true },
+  { name: 'facebook_lead', scope: 'leads:inbound', write: true },
+  { name: 'tick', scope: 'leads:tick', write: true },
+  // other apps: a lead from a mail thread (Email app), counts for the home page
+  { name: 'from_email', scope: 'leads:create', write: true },
+  { name: 'count', scope: 'leads:read', write: false }
+];
+
+export const manifest = defineManifest({
+  slug: 'leads',
+  name: 'Leads',
+  tagline: 'Every enquiry, from every source, followed up.',
+  icon: '🎯',
+  version: '0.1.0',
+  priceMonthlyInr: 299,
+  trialDays: 14,
+  dependsOn: ['customers'],
+  tablePrefix: 'ld_',
+  engines: ['postgres', 'mysql', 'sheets'],
+  // sealed secrets (webhook / IndiaMART keys); Won → customer; products asked about; the team for routing and escalation;
+  // the bell; AI help with the person's own AI key
+  permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'ai:lead_assist'],
+  userPermissions: [
+    { key: 'leads.read', label: 'See leads (whose: "Kya dikhe" → Leads)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'read_only'] },
+    { key: 'leads.write', label: 'Add and update leads, log calls and follow-ups', roles: ['admin', 'sales_manager', 'salesperson', 'support'] },
+    { key: 'leads.assign', label: 'Give leads to people (within their team)', roles: ['admin', 'sales_manager'] },
+    { key: 'leads.manage', label: 'Lead sources, assignment rules, stages and forms', roles: ['admin'] },
+    { key: 'leads.export', label: 'Download leads (CSV)', roles: ['admin'] }
+  ],
+  provides: OPS,
+  events: { emits: ['lead.created', 'lead.updated', 'lead.won'], consumes: ['whatsapp.unknown_contact'] },
+  ui: { bundle: '/ui/app.js', nav: [{ label: 'Leads', path: '/', icon: '🎯' }, { label: 'Lead sources', path: '/sources', icon: '🔌' }] },
+  guide: { setupSteps: [
+    'Open Leads → Lead sources and connect where your enquiries come from: a webhook link (website, Pabbly, Zapier, Make), a CSV file, your own public form, WhatsApp messages from new numbers, IndiaMART (your Pull API key), Facebook / Instagram lead ads.',
+    'Leads → Settings: your stages, your own fields (form builder), and the assignment rules (which team gets which product / source, round-robin or least-loaded).',
+    'Who sees which lead: Settings → Roles → "Kya dikhe" → Leads (own, team, everyone below them, all).',
+    'When a lead buys: press Won → it becomes a customer, ready for orders.'
+  ] }
+});

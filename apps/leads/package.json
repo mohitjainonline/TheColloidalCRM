@@ -1,0 +1,15 @@
+{
+  "name": "@crm/app-leads",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Leads app (N4): leads from every source (webhook, CSV, public form, WhatsApp, email, IndiaMART, Facebook / Instagram lead ads), pipeline, assignment rules, follow-ups, dynamic forms; data in the business's chosen store.",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@crm/app-sdk": "*",
+    "zod": "^3.23.8"
+  }
+}

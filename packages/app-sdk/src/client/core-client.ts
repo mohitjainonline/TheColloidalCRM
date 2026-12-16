@@ -50,6 +50,10 @@ export interface CoreConnection { id: string; provider: string; label: string | 
 /** A fuzzy match from core (similarity 0..1; exact = the code/SKU or the whole name matched). */
 export interface CoreMatch { id: string; sim: number; exact: boolean }
 
+export interface CoreTeam {
+  members: { userId: string; name: string; role: string; reportsTo: string | null; teamIds: string[]; active: boolean }[];
+  teams: { id: string; name: string; kind: string; leadUserId: string | null }[];
+}
 export interface CustomerInput {
   businessName: string; code?: string; groupId?: string | null; priceListId?: string | null; assignedUserId?: string | null; whatsappNumber?: string | null;
   email?: string | null; gstin?: string | null; creditLimit?: number | null; creditPolicy?: 'block' | 'approval' | 'flag' | null; paymentTermsDays?: number | null;
@@ -146,6 +150,25 @@ export class CoreClient {
   readonly notifications = {
     notify: (tenantId: string, n: { kind: string; title: string; body?: string; link?: string; perm: string; allPerm?: string; userId?: string; groupKey?: string }) =>
       this.request<{ id: string }>('/internal/core/notifications', tenantId, 'POST', n)
+  };
+
+  /**
+   * The business's team (scope core:team_read, N4): active members with their reporting line and teams, and the teams.
+   * For routing leads to a team and escalating up the reporting line. Never anything about other businesses.
+   */
+  readonly team = {
+    list: (tenantId: string) => this.request<CoreTeam>('/internal/core/team', tenantId, 'GET')
+  };
+
+  /**
+   * Facebook / Instagram lead ads (scope core:facebook_pages, N4): the business connects its Pages with Facebook's own
+   * window (core keeps the Page tokens in its vault and receives the lead webhooks); the app asks for the window's link
+   * and the list of connected Pages.
+   */
+  readonly facebookPages = {
+    connectUrl: (tenantId: string, userId: string) => this.request<{ url: string | null; available: boolean }>('/internal/core/facebook-pages/connect-url', tenantId, 'GET', undefined, userId),
+    list: (tenantId: string) => this.request<{ data: { pageId: string; name: string; status: string; connectedAt: string }[] }>('/internal/core/facebook-pages', tenantId, 'GET'),
+    disconnect: (tenantId: string, pageId: string, userId: string) => this.request<{ ok: true }>(`/internal/core/facebook-pages/${encodeURIComponent(pageId)}`, tenantId, 'DELETE', undefined, userId)
   };
 
   /**
