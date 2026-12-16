@@ -153,6 +153,7 @@ export function buildEmailApp(o: EmailAppOptions) {
       await store.records(({ rec }) => rec.update('mailboxes', { id: m.id as string }, { status: 'connected', last_error: null, last_sync_at: now(), updated_at: now() }));
     } catch (e) {
       dropSession(tid, m.id);
+      console.error('DBGSYNC', (e as { code?: string }).code, String((e as Error).message).slice(0, 300));
       await store.records(({ rec }) => rec.update('mailboxes', { id: m.id as string }, { status: 'error', last_error: `Could not read the mailbox: ${serverReason(e)}`, updated_at: now() }));
       return { error: serverReason(e), added };
     }
@@ -255,9 +256,13 @@ export function buildEmailApp(o: EmailAppOptions) {
     if (sentFolder && !serverSavesSent(String(m.smtp_host))) await onServer(tid, m, (s) => s.append(sentFolder, raw, ['\\Seen'])).catch(() => {});
     // into the index right away (the server's copy in Sent replaces this row when it is read)
     const cust = await customers(tid);
-    const h: HeaderMsg = { uid: -Date.now(), messageId, inReplyTo, references, from, to: b.to, cc: b.cc, subject: b.subject, date: now(), seen: true, flagged: false,
+    const h: HeaderMsg = { uid: 0, messageId, inReplyTo, references, from, to: b.to, cc: b.cc, subject: b.subject, date: now(), seen: true, flagged: false,
       snippet: b.text.replace(/\s+/g, ' ').trim().slice(0, 200), attachments: attachments.map((x, i) => ({ part: String(i + 2), filename: x.filename, size: x.content.length, type: x.contentType ?? 'application/octet-stream' })) };
     const r = await store.records(async ({ rec }) => {
+      // mail sent from One gets its own negative uids in the "(sent)" index folder (the server's copy has a real uid);
+      // they count down from -1, so they always fit an int column (a timestamp did not, on Postgres / MySQL)
+      const lowest = (await rec.find('messages', { mailbox_id: m.id as string, folder: '(sent)' }, { orderBy: [['uid', 'asc']], limit: 1 }))[0]?.uid as number | undefined;
+      h.uid = Math.min(-1, (lowest ?? 0) - 1);
       const out = await indexMessage(rec, m, '(sent)', true, h, cust.byEmail);
       // a reply joins its thread even when the original had no message id to match
       if (threadId && out.threadId && out.threadId !== threadId) {
@@ -562,8 +567,9 @@ export function buildEmailApp(o: EmailAppOptions) {
           for (const [f, uids] of byFolder) if (f !== dest && !folders.find((x) => x.path === f && x.special_use === '\\Sent')) await onServer(req.ctx.tenantId, m, (s) => s.move(f, uids, dest));
           // the moved mail gets new numbers in the new folder: it waits there without a number until the next refresh
           await store.records(async ({ rec }) => {
-            let n = 0;
-            for (const x of msgs) if (x.folder !== dest && !folders.find((f) => f.path === x.folder && f.special_use === '\\Sent')) await rec.update('messages', { id: x.id as string }, { folder: dest, uid: -(Date.now() * 100 + n++) });
+            // negative uids below the lowest one in that folder: unique there and always within an int column
+            let low = Math.min(0, Number((await rec.find('messages', { mailbox_id: m.id as string, folder: dest }, { orderBy: [['uid', 'asc']], limit: 1 }))[0]?.uid ?? 0));
+            for (const x of msgs) if (x.folder !== dest && !folders.find((f) => f.path === x.folder && f.special_use === '\\Sent')) await rec.update('messages', { id: x.id as string }, { folder: dest, uid: --low });
             await rec.update('threads', { id }, { folders: [...new Set([...arr<string>(t.folders).filter((f) => folders.find((x) => x.path === f && x.special_use === '\\Sent') || f === '(sent)'), dest])], updated_at: now() });
           });
           void syncMailbox(req.ctx.tenantId, m, { force: true }).catch(() => {});
