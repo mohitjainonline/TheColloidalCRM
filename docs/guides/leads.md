@@ -23,6 +23,29 @@ Leads → **Lead sources**. Each card says how to set it up.
 - **IndiaMART** (paid IndiaMART seller plan): IndiaMART seller panel → Lead Manager → ⋮ → Import/Export Leads → Pull API →
   generate the key (it comes to your email). Paste it in One. New leads come in within about 5 minutes.
 - **Facebook / Instagram lead ads**: press **Connect with Facebook**, sign in and choose the Page your ads run from.
+- **IndiaMART (real time)** (paid seller plan): press Add, copy the link. IndiaMART seller panel → Lead Manager → CRM
+  Integration → Push API → choose "Other", paste the link as the Webhook Listener URL and confirm with the OTP. Each
+  enquiry arrives within seconds. (The 5-minute Pull API above also works; use one of the two.)
+- **Google Ads lead forms**: press Add: One shows a link **and a key**. Google Ads → your lead form asset → lead
+  delivery (webhook): paste the link and the key, then press "Send test data". The test is checked and shown on the
+  source ("Test received"), but not saved as a lead.
+- **Calls (Exotel, MyOperator, Knowlarity, Servetel)**: press Add, choose your provider, copy the link. Exotel: add a
+  Passthru applet with the link in your call flow. MyOperator: add the link as an after-call webhook. Others: add it as
+  the call webhook; if One cannot find the caller's number, write the field's name in the source's Settings. Every call
+  (or missed call) becomes a lead; a caller who is already a lead is added to it.
+- **JustDial**: press Add, copy the link and send it to your JustDial account manager (JustDial switches it on; there is
+  no screen for it). Check the fields when the first lead arrives.
+- **Typeform**: press Add, copy the link. Typeform → your form → Connect → Webhooks → add the link.
+- **Lead emails (rules)**: connect your mailbox in the Email app, then add this source. Choose which mails count: a
+  portal (IndiaMART, JustDial, TradeIndia, 99acres, MagicBricks, Housing.com, NoBroker, Square Yards, Sulekha,
+  ExportersIndia), a sender, or words in the subject. One reads the name, phone, email, city and requirement from each
+  new matching mail. A mail without a phone or email waits in **To check** (on Lead sources): fill in the details and
+  press Make lead, or Not a lead.
+- **No direct connector yet** (TradeIndia, LinkedIn, property portals' own systems, WordPress forms, Google Forms,
+  Jotform): their cards show how to bring the leads in with lead emails, the webhook link, or Pabbly / Zapier / Make.
+
+Every link source has a **Test** button: it runs that provider's sample request through your field mapping and shows the
+lead it would make. Nothing is saved.
 
 The same person coming again (same phone or email) is added to their existing lead ("came again"), not made twice.
 
