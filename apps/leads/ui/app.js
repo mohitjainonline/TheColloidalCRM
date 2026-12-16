@@ -27,7 +27,7 @@ const localDT = (v) => { if (!v) return ''; const d = new Date(v); d.setMinutes(
 const SRC = { manual: 'By hand', webhook: 'Webhook', csv: 'CSV', form: 'Web form', whatsapp: 'WhatsApp', email: 'Email', indiamart: 'IndiaMART', facebook: 'Facebook / Instagram' };
 
 document.head.append(h('style', {}, `h2{margin:0 0 4px}.sub{color:var(--muted);margin:0 0 14px}.muted{color:var(--muted)}.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.right{margin-left:auto}.badge{display:inline-block;padding:2px 8px;border-radius:9px;font-size:.78rem;color:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.right{margin-left:auto}.badge{display:inline-block;padding:2px 8px;border-radius:9px;font-size:.78rem;color:#fff;white-space:nowrap}th{white-space:nowrap}
 .tag{display:inline-block;font-size:.75rem;padding:1px 7px;border-radius:9px;background:var(--soft);margin:2px 4px 0 0}.notice{background:var(--warn-soft);border-radius:10px;padding:10px 14px;margin:8px 0}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}tr.click{cursor:pointer}tr.click:hover{background:var(--soft)}
 .kanban{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,1fr);gap:10px;overflow-x:auto;padding-bottom:8px}.col{background:var(--soft);border-radius:12px;padding:8px;min-height:200px}
