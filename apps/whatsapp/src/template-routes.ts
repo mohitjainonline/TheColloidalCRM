@@ -118,13 +118,13 @@ export function templatesModule(d: TemplateDeps) {
       quality: t.quality ?? null, reason: t.reason ?? null, reasonText: t.reason ? (REJECTION[t.reason as string] ?? null) : null, detail: t.detail ?? null,
       updatedAt: iso(t.updated_at), editable: EDITABLE.includes(status), draft, slots: slots(draft), fields };
   };
-  const templateFor = async (req: FastifyRequest) => {
-    const { id } = z.object({ id: z.string().regex(/^\d{1,30}$/) }).parse(req.params);
-    const store = await req.store();
+  const templateById = async (tenantId: string, id: string) => {
+    const store = await stores.forTenant(tenantId);
     const t = await store.records(({ rec }) => rec.get('templates', id));
-    if (!t || !(await accounts(req.ctx.tenantId)).some((a) => a.wabaId === t.waba_id)) throw new HttpError(404, 'not_found', 'Template not found');
+    if (!t || !(await accounts(tenantId)).some((a) => a.wabaId === t.waba_id)) throw new HttpError(404, 'not_found', 'Template not found');
     return { store, t };
   };
+  const templateFor = async (req: FastifyRequest) => templateById(req.ctx.tenantId, z.object({ id: z.string().regex(/^\d{1,30}$/) }).parse(req.params).id);
 
   /** An example address for templates with a payment link: the subscriber's real payment page address (the Online payments app gives it). */
   const samplePayLink = async (tenantId: string) => {
@@ -202,6 +202,61 @@ export function templatesModule(d: TemplateDeps) {
     if (unknown) setImmediate(() => { void refresh(tenantId).catch(() => { /* next open refreshes */ }); });
   }
 
+  /** A new template, sent to Meta for review (the person's form, or the Marketing app's AI draft, N5). */
+  async function createTemplate(tenantId: string, raw: unknown) {
+    const b = z.object({ draft: draftBody, wabaId: z.string().regex(/^\d{5,25}$/).optional(), fields: fieldsBody }).strict().parse(raw);
+    const draft = b.draft as Draft;
+      const problems = checkTemplate(draft);
+      if (problems.length) throw new HttpError(422, 'template_invalid', problems[0]!.message, { problems });
+      const a = await accountFor(tenantId, b.wabaId);
+      const r = await api.create({ accessToken: a.token, wabaId: a.wabaId, name: draft.name, language: draft.language, category: draft.category, components: toComponents(draft) }).catch((e) => { throw asApiError(e); });
+      const at = new Date();
+      const store = await stores.forTenant(tenantId);
+      const row = await store.records(async ({ rec }) => {
+        const row = { id: r.id, waba_id: a.wabaId, name: draft.name, language: draft.language, category: r.category, status: r.status, quality: null, reason: null, detail: null,
+          components: toComponents(draft) as unknown as Record<string, unknown>, updated_at: at, synced_at: at };
+        if (await rec.get('templates', r.id, { forUpdate: true })) await rec.update('templates', { id: r.id }, row); else await rec.insert('templates', row);
+        await saveFields(rec, a.wabaId, draft.name, draft.language, b.fields);
+        return row;
+      });
+    return out(row as unknown as Row, b.fields);
+  }
+
+  /** One approved template to one customer (a person in a chat, or a Marketing campaign through core, N5). */
+  async function sendTemplate(ctx: TenantContext, templateId: string, raw: unknown, onSendError: (e: unknown) => void = () => {}) {
+    const { store, t } = await templateById(ctx.tenantId, templateId);
+    const b = contextBody.parse(raw);
+      if (t.status !== 'APPROVED') throw new HttpError(409, 'template_not_approved', `This template is not approved by Meta yet (${STATUS_TEXT[t.status as string] ?? t.status}).`);
+      const fields = await store.records(({ rec }) => fieldsOf(rec, t));
+      const r = await resolve(ctx, t, fields, b);
+      if (r.missing.length) throw new HttpError(422, 'template_values_missing', `Fill in: ${r.missing.join(', ')}.`);
+      const digits = String(r.customer.whatsapp_number ?? '').replace(/\D/g, '');
+      if (digits.length < 8) throw new HttpError(422, 'no_whatsapp_number', 'Save this customer\'s WhatsApp number first (Customers).');
+      const a = await accountFor(ctx.tenantId, t.waba_id as string);
+      const phone = `+${digits}`;
+      const id = uuidv7();
+      await store.records(async ({ rec }) => {
+        const consent = await latestConsent(rec, b.customerId);
+        if (consent === 'opted_out') throw new HttpError(422, 'customer_opted_out', 'This customer asked for no messages (STOP).');
+        if (t.category === 'MARKETING' && consent !== 'opted_in') throw new HttpError(422, 'no_marketing_consent', 'Offers (MARKETING templates) go only to customers who have written to you on WhatsApp, as WhatsApp\'s rules ask. Use a UTILITY template, or wait until the customer writes.');
+        await rec.lock(`wa-conv:${a.waAccountId}:${phone}`);
+        let conv = (await rec.find('conversations', { wa_account_id: a.waAccountId, contact_address: phone }, { limit: 1, forUpdate: true }))[0];
+        const now = d.tick();
+        if (!conv) {
+          // the first message to this customer: a chat is opened (the 24-hour window opens only when they reply)
+          conv = { id: uuidv7(), wa_account_id: a.waAccountId, contact_address: phone, customer_id: b.customerId, customer_name: r.customer.business_name, state: {}, window_expires_at: null, last_message_at: now, created_at: now };
+          await rec.insert('conversations', conv);
+        } else await rec.update('conversations', { id: conv.id as string }, { last_message_at: now, customer_id: b.customerId, customer_name: r.customer.business_name });
+        await rec.insert('messages', { id, conversation_id: conv.id as string, direction: 'out', type: 'template', body: r.preview, status: 'queued', provider_message_id: null, error: null,
+          attempts: 0, force_send: false, sent_by: ctx.userId ?? null, created_at: now,
+          template: { name: t.name, language: t.language, category: t.category, components: sendComponents(r.draft, r.values) } as unknown as Record<string, unknown> });
+      });
+      await d.sendNow(ctx.tenantId).catch(onSendError);
+      const row = (await store.records(({ rec }) => rec.get('messages', id)))!;
+      const conversationId = row.conversation_id as string;
+    return { id, conversationId, status: row.status, error: row.error ?? null, preview: r.preview };
+  }
+
   const routes = (app: FastifyInstance) => {
     app.get('/templates', async (req) => {
       requirePerm(req.ctx, 'comms.read');
@@ -238,22 +293,7 @@ export function templatesModule(d: TemplateDeps) {
     });
     app.post('/templates', async (req, reply) => {
       requirePerm(req.ctx, 'integration.manage');
-      const b = z.object({ draft: draftBody, wabaId: z.string().regex(/^\d{5,25}$/).optional(), fields: fieldsBody }).strict().parse(req.body);
-      const draft = b.draft as Draft;
-      const problems = checkTemplate(draft);
-      if (problems.length) throw new HttpError(422, 'template_invalid', problems[0]!.message, { problems });
-      const a = await accountFor(req.ctx.tenantId, b.wabaId);
-      const r = await api.create({ accessToken: a.token, wabaId: a.wabaId, name: draft.name, language: draft.language, category: draft.category, components: toComponents(draft) }).catch((e) => { throw asApiError(e); });
-      const at = new Date();
-      const store = await req.store();
-      const row = await store.records(async ({ rec }) => {
-        const row = { id: r.id, waba_id: a.wabaId, name: draft.name, language: draft.language, category: r.category, status: r.status, quality: null, reason: null, detail: null,
-          components: toComponents(draft) as unknown as Record<string, unknown>, updated_at: at, synced_at: at };
-        if (await rec.get('templates', r.id, { forUpdate: true })) await rec.update('templates', { id: r.id }, row); else await rec.insert('templates', row);
-        await saveFields(rec, a.wabaId, draft.name, draft.language, b.fields);
-        return row;
-      });
-      return reply.code(201).send(out(row as unknown as Row, b.fields));
+      return reply.code(201).send(await createTemplate(req.ctx.tenantId, req.body));
     });
     app.put('/templates/:id', async (req) => {
       requirePerm(req.ctx, 'integration.manage');
@@ -385,39 +425,22 @@ export function templatesModule(d: TemplateDeps) {
     });
     app.post('/templates/:id/send', async (req, reply) => {
       requirePerm(req.ctx, 'comms.send');
-      const { store, t } = await templateFor(req);
-      const b = contextBody.parse(req.body);
-      if (t.status !== 'APPROVED') throw new HttpError(409, 'template_not_approved', `This template is not approved by Meta yet (${STATUS_TEXT[t.status as string] ?? t.status}).`);
-      const fields = await store.records(({ rec }) => fieldsOf(rec, t));
-      const r = await resolve(req.ctx, t, fields, b);
-      if (r.missing.length) throw new HttpError(422, 'template_values_missing', `Fill in: ${r.missing.join(', ')}.`);
-      const digits = String(r.customer.whatsapp_number ?? '').replace(/\D/g, '');
-      if (digits.length < 8) throw new HttpError(422, 'no_whatsapp_number', 'Save this customer\'s WhatsApp number first (Customers).');
-      const a = await accountFor(req.ctx.tenantId, t.waba_id as string);
-      const phone = `+${digits}`;
-      const id = uuidv7();
-      await store.records(async ({ rec }) => {
-        const consent = await latestConsent(rec, b.customerId);
-        if (consent === 'opted_out') throw new HttpError(422, 'customer_opted_out', 'This customer asked for no messages (STOP).');
-        if (t.category === 'MARKETING' && consent !== 'opted_in') throw new HttpError(422, 'no_marketing_consent', 'Offers (MARKETING templates) go only to customers who have written to you on WhatsApp, as WhatsApp\'s rules ask. Use a UTILITY template, or wait until the customer writes.');
-        await rec.lock(`wa-conv:${a.waAccountId}:${phone}`);
-        let conv = (await rec.find('conversations', { wa_account_id: a.waAccountId, contact_address: phone }, { limit: 1, forUpdate: true }))[0];
-        const now = d.tick();
-        if (!conv) {
-          // the first message to this customer: a chat is opened (the 24-hour window opens only when they reply)
-          conv = { id: uuidv7(), wa_account_id: a.waAccountId, contact_address: phone, customer_id: b.customerId, customer_name: r.customer.business_name, state: {}, window_expires_at: null, last_message_at: now, created_at: now };
-          await rec.insert('conversations', conv);
-        } else await rec.update('conversations', { id: conv.id as string }, { last_message_at: now, customer_id: b.customerId, customer_name: r.customer.business_name });
-        await rec.insert('messages', { id, conversation_id: conv.id as string, direction: 'out', type: 'template', body: r.preview, status: 'queued', provider_message_id: null, error: null,
-          attempts: 0, force_send: false, sent_by: req.ctx.userId ?? null, created_at: now,
-          template: { name: t.name, language: t.language, category: t.category, components: sendComponents(r.draft, r.values) } as unknown as Record<string, unknown> });
-      });
-      await d.sendNow(req.ctx.tenantId).catch((e) => req.log.error({ err: e }, 'whatsapp send failed'));
-      const row = (await store.records(({ rec }) => rec.get('messages', id)))!;
-      const conversationId = row.conversation_id as string;
-      return reply.code(202).send({ id, conversationId, status: row.status, error: row.error ?? null, preview: r.preview });
+      const { t } = await templateFor(req);
+      return reply.code(202).send(await sendTemplate(req.ctx, t.id as string, req.body, (e) => req.log.error({ err: e }, 'whatsapp send failed')));
     });
   };
 
-  return { routes, refresh, applyEvents };
+  /** For the Marketing app (N5): the approved templates with their variable slots and what One fills in. */
+  async function approved(tenantId: string) {
+    const accs = await accounts(tenantId);
+    const store = await stores.forTenant(tenantId);
+    return store.records(async ({ rec }) => {
+      const all = (await rec.find('templates', { status: 'APPROVED' }, { orderBy: [['name', 'asc'], ['language', 'asc']] })).filter((t) => accs.some((a) => a.wabaId === t.waba_id));
+      const res = [];
+      for (const t of all) res.push(out(t, await fieldsOf(rec, t)));
+      return res;
+    });
+  }
+
+  return { routes, refresh, applyEvents, createTemplate, sendTemplate, approved, latestConsent };
 }
