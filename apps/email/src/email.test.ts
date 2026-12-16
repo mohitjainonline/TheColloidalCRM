@@ -9,7 +9,7 @@ import { fill, missingIn, unknownVariables, variablesIn } from './templates.js';
 import { seesAll, seesThread } from './visibility.js';
 import { PRESETS } from './presets.js';
 import { serverReason } from './app.js';
-import { compose, parseHead, serverSavesSent } from './mail.js';
+import { compose, parseHead, serverSavesSent, snippetOf } from './mail.js';
 
 test('SAFE HTML: scripts, styles, forms, frames and event handlers go; links open safely; remote images wait for "Show images"', () => {
   const evil = `<div onclick="steal()">Hi <b>there</b><script>alert(1)</script><style>body{display:none}</style>
@@ -87,4 +87,12 @@ test('MAIL BITS: a composed reply carries In-Reply-To / References; Gmail keeps 
   assert.equal(serverReason(Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' })), 'the server name was not found');
   assert.equal(serverReason(new Error('self signed certificate')), 'the server\'s security certificate is not valid');
   assert.equal(serverReason(new Error('pass=hunter2 something odd')), 'connection problem');   // never the server's own text
+});
+
+test('SNIPPET: image links (trackers) from an HTML mail\'s text form stay out of the list', async () => {
+  const { raw } = await compose({ from: { address: 'g@x.example.com', name: '' }, to: [{ address: 's@x.example.com', name: '' }], cc: [], bcc: [], subject: 'Rates', text: '',
+    html: '<p>Hello, please share your <b>December rate list</b>.</p><img src="https://track.example.com/p.gif">' }, 'x.example.com');
+  const s = snippetOf((await parseHead(raw)).text);
+  assert.equal(s, 'Hello, please share your December rate list.');
+  assert.equal(snippetOf('See [cid:logo123] and [https://a.example.com/x] ok'), 'See and ok');
 });

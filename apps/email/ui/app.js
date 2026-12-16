@@ -6,6 +6,11 @@ const ctx = await crm.ready;
 const perms = new Set(ctx.perms || []);
 const can = (p) => perms.has('*') || perms.has(p);
 
+// append / replaceChildren turn a null into the text "null": in this frame they skip empty parts, like h() does
+for (const fn of ['append', 'prepend', 'replaceChildren']) {
+  const orig = Element.prototype[fn];
+  Element.prototype[fn] = function (...kids) { return orig.apply(this, kids.flat().filter((k) => k != null && k !== false)); };
+}
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -30,9 +35,9 @@ document.head.append(h('style', {}, `h2{margin:0 0 4px}.sub{color:var(--muted);m
 .msg .bd img{max-width:100%;height:auto}.msg .bd table{max-width:100%}.att{display:inline-block;margin:6px 6px 0 0;padding:5px 9px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-size:.85rem}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.right{margin-left:auto}.notice{background:var(--warn-soft);border-radius:10px;padding:10px 14px;margin:8px 0}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:flex-start;justify-content:center;padding:20px 8px;overflow:auto;z-index:10}.dialog{background:var(--surface);border-radius:14px;padding:16px;width:min(680px,100%)}
-.dialog label{display:block;margin-top:10px;font-weight:600}.dialog input,.dialog select,.dialog textarea{width:100%;box-sizing:border-box}.dialog textarea{min-height:200px;font:inherit}
-.back{display:none}.pager{display:flex;justify-content:space-between;padding:8px}
-@media(max-width:760px){.mail,.mail.no-folders{grid-template-columns:1fr;min-height:0}.mail .folders{display:none}.mail.reading .list{display:none}.mail:not(.reading) .reader{display:none}.back{display:inline-block}.mail.show-folders .folders{display:block}}`));
+.dialog label,.form label{display:block;margin-top:10px;font-weight:600}.dialog input,.dialog select,.dialog textarea,.form input,.form select{width:100%;max-width:100%;box-sizing:border-box}.dialog textarea{min-height:200px;font:inherit}
+.back{display:none}.searchrow{flex-wrap:nowrap}.pager{display:flex;justify-content:space-between;padding:8px}
+@media(max-width:760px){.msg .hd{flex-wrap:wrap}.msg .hd>span{font-size:.8rem}.mail,.mail.no-folders{grid-template-columns:1fr;min-height:0}.mail .folders{display:none}.mail.reading .list{display:none}.mail:not(.reading) .reader{display:none}.back{display:inline-block}.mail.show-folders .folders{display:block}}`));
 
 let mailbox = null; let folders = []; let folder = 'INBOX'; let page = 1; let query = ''; let threads = []; let total = 0; let current = null; let templates = null;
 
@@ -58,7 +63,7 @@ async function renderConnect() {
   if (!mailbox?.canManage) { root.replaceChildren(...head, h('div', { class: 'card' }, 'Your mailbox is not connected yet. Ask your owner or admin to connect it (Email → Connect).')); return; }
   const { data: presets, firstSyncDays } = await api('/presets');
   const st = { provider: 'gmail' };
-  const box = h('div', { class: 'card' });
+  const box = h('div', { class: 'card form' });
   const draw = () => {
     const p = presets.find((x) => x.key === st.provider);
     const f = {};
@@ -96,13 +101,13 @@ layout.append(foldersEl, listEl, readerEl);
 
 async function renderInbox() {
   const status = mailbox.status === 'error' ? h('div', { class: 'notice' }, `⚠️ ${mailbox.lastError || 'The mailbox could not be read.'} `, can('email.manage') ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); crm.navigate('/settings'); render('/settings'); } }, 'Check the settings') : '') : null;
-  const search = h('input', { placeholder: 'Search mail (subject, people, customers, text)', value: query, style: 'flex:1;min-width:160px', onkeydown: (e) => { if (e.key === 'Enter') { query = e.target.value.trim(); page = 1; loadThreads(); } } });
+  const search = h('input', { placeholder: 'Search mail (subject, people, customers, text)', value: query, style: 'flex:1;min-width:0;width:100%', onkeydown: (e) => { if (e.key === 'Enter') { query = e.target.value.trim(); page = 1; loadThreads(); } } });
   root.replaceChildren(
     h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, '✉️ Email'), h('span', { class: 'muted' }, mailbox.email),
       h('span', { class: 'right' }), can('email.send') ? h('button', { class: 'primary', onclick: () => compose({}) }, '✏️ New mail') : null,
       h('button', { onclick: safe(async () => { await api('/mailbox/sync', { method: 'POST', body: {} }); await loadFolders(); await loadThreads(); crm.toast('Up to date'); }) }, '↻ Refresh'),
       can('email.manage') ? h('button', { onclick: () => { crm.navigate('/settings'); render('/settings'); } }, '⚙️') : null),
-    status, h('div', { class: 'row' }, h('button', { class: 'back', onclick: () => layout.classList.toggle('show-folders') }, '📁 Folders'), search), layout);
+    status, h('div', { class: 'row searchrow' }, h('button', { class: 'back', onclick: () => layout.classList.toggle('show-folders') }, '📁 Folders'), search), layout);
   await loadFolders(); await loadThreads();
 }
 async function loadFolders() {

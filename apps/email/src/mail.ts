@@ -65,7 +65,8 @@ export async function compose(m: Outgoing, domain: string): Promise<{ raw: Buffe
 // ---------------------------------------------------------------- helpers shared by the real driver and tests
 const addrs = (v: AddressObject | AddressObject[] | undefined): Addr[] =>
   (Array.isArray(v) ? v : v ? [v] : []).flatMap((o) => o.value).filter((x) => x.address).map((x) => ({ address: x.address!.toLowerCase(), name: x.name ?? '' }));
-export const snippetOf = (text: string | undefined) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+// the text form of an HTML mail carries image links as "[https://…]" (often trackers): not in the snippet
+export const snippetOf = (text: string | undefined) => (text ?? '').replace(/\[(?:https?:|cid:|data:)[^\]\s]*\]/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
 export const refsOf = (v: unknown): string[] => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\s+/) : []).map(String).filter((x) => /^<[^<>\s]+>$/.test(x)).slice(-30);
 
 /** Index fields from a (possibly partial) raw message: used for what the envelope does not give (snippet, references). */
