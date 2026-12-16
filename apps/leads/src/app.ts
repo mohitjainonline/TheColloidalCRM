@@ -7,8 +7,9 @@ import {
   BUILTIN_FORM_FIELDS, activityBody, addActivity, createLead, createManual, deleteField, deleteLead, fieldBody, formBody, getLead, leadInput, leadPatch, listFields, listLeads,
   need, overLimit, ruleBody, saveField, saveForm, saveSettings, saveStages, seesLead, settings, settingsBody, shape, stages, stagesBody, updateLead, type Ctx, type TeamInfo
 } from './service.js';
-import { CATALOG, csvCell, facebookLead, hashToken, indiamartPull, mapFields, newToken, normEmail, normPhone, parseBody, parseCsv, sameHash, verifySignature, type IncomingLead } from './sources.js';
+import { CATALOG, GROUPS, csvCell, facebookLead, hashToken, indiamartPull, mapFields, newToken, normEmail, normPhone, parseBody, parseCsv, sameHash, verifySignature, type IncomingLead } from './sources.js';
 import { formPage, thanksPage } from './form-page.js';
+import { HOOK_KINDS, SAMPLES, callHook, googleAds, indiamartPush, isHookKind, justdial, leadFromMail, mailMatches, typeform, type MailRule, type PresetResult } from './presets.js';
 
 export function buildStores(resolver: StoreResolver, maxStores?: number, more: Partial<StoreManagerOptions> = {}): StoreManager {
   return new StoreManager({ manifest, schema, resolver, migrationsDir: '/nonexistent', maxStores, ...more });
@@ -125,7 +126,26 @@ export function buildLeadsApp(o: LeadsAppOptions) {
   };
 
   const sourceOut = (s: Row) => ({ id: s.id, kind: s.kind, name: s.name, enabled: !!s.enabled, config: obj(s.config), hasSecret: !!s.secret_sealed, lastRunAt: s.last_run_at ?? null, lastLeadAt: s.last_lead_at ?? null, lastError: s.last_error ?? null, leads: Number(s.leads_count ?? 0), createdAt: s.created_at,
-    ...(s.kind === 'webhook' ? { url: null } : {}) });
+    lastTestAt: s.last_test_at ?? null, ...(isHookKind(s.kind) ? { url: null } : {}) });
+  const hookUrl = (tid: string, id: string) => `${publicUrl}/api/public/leads/${tid}/hook/${id}`;
+  /** A provider's request in its own shape → leads (the "Webhook link" reads any flat JSON / form; the others their provider's layout). */
+  const parsePreset = (kind: string, body: string, contentType: string | null, query: Record<string, string>, cfg: Record<string, unknown>, keys: string[]): PresetResult => {
+    const mapping = obj(cfg.mapping) as Record<string, string>;
+    if (kind === 'google_ads') { const r = googleAds(body); r.leads = r.leads.map((l) => ({ ...l, ...remap(l, mapping, keys) })); return r; }
+    if (kind === 'indiamart_push') return indiamartPush(body);
+    if (kind === 'call') return callHook(body, contentType, query, String(cfg.provider ?? 'other'), (cfg.callerField as string) ?? null);
+    if (kind === 'justdial') return justdial(body, contentType, query, mapping, keys);
+    if (kind === 'typeform') return typeform(body, mapping, keys);
+    const items = body.trim() ? parseBody(body, contentType ?? undefined) : [query];
+    return { leads: items.map((it) => mapFields(it, mapping, keys)) };
+  };
+  /** A source's mapping applied to the "extra" fields a provider sent (e.g. a Google Ads custom question → one of the business's own fields). */
+  const remap = (l: IncomingLead, mapping: Record<string, string>, keys: string[]): Partial<IncomingLead> => {
+    const extra = obj(l.custom?._extra);
+    if (!Object.keys(mapping).length || !Object.keys(extra).length) return {};
+    const m = mapFields(extra, mapping, keys);
+    return { custom: { ...(l.custom ?? {}), ...(m.custom ?? {}) }, ...(m.productName && !l.productName ? { productName: m.productName } : {}), ...(m.city && !l.city ? { city: m.city } : {}), ...(m.message && !l.message ? { message: m.message } : {}) };
+  };
 
   return createAppServer({
     manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: new URL('../ui', import.meta.url).pathname,
@@ -261,17 +281,18 @@ export function buildLeadsApp(o: LeadsAppOptions) {
         need(person(req), 'leads.read');
         const mine = await read(req, (rec) => rec.find('sources', {}, { orderBy: [['created_at', 'asc']] }));
         const fb = await core.facebookPages.list(req.ctx.tenantId).catch(() => ({ data: [] }));
-        return { catalog: CATALOG, sources: mine.map((s) => ({ ...sourceOut(s), ...(s.kind === 'webhook' ? { url: `${publicUrl}/api/public/leads/${req.ctx.tenantId}/hook/${s.id}` } : {}) })), facebookPages: fb.data };
+        const review = await read(req, (rec) => rec.count('mail_review', { status: 'open' }));
+        return { catalog: CATALOG, groups: GROUPS, sources: mine.map((s) => ({ ...sourceOut(s), ...(isHookKind(s.kind) ? { url: hookUrl(req.ctx.tenantId, s.id as string) } : {}) })), facebookPages: fb.data, toCheck: review };
       });
       app.post('/sources', async (req, reply) => {
         const c = manage(req);
         const b = z.object({ kind: z.string().max(30), name: z.string().trim().min(1).max(80).optional(), signed: z.boolean().default(false),
-          config: z.object({ mapping: z.record(z.string().max(60), z.string().max(60)).optional(), defaults: z.object({ teamId: uuid.nullable().optional(), userId: uuid.nullable().optional(), productId: uuid.nullable().optional(), stage: z.string().max(40).nullable().optional() }).optional() }).default({}) }).parse(req.body);
+          config: z.object({ mapping: z.record(z.string().max(60), z.string().max(60)).optional(), defaults: z.object({ teamId: uuid.nullable().optional(), userId: uuid.nullable().optional(), productId: uuid.nullable().optional(), stage: z.string().max(40).nullable().optional() }).optional(), provider: z.enum(['exotel', 'myoperator', 'knowlarity', 'servetel', 'other']).optional(), callerField: z.string().max(60).nullable().optional(), rules: z.array(z.object({ provider: z.string().max(30).nullable().optional(), from: z.string().max(120).nullable().optional(), subject: z.string().max(120).nullable().optional() })).max(30).optional() }).default({}) }).parse(req.body);
         if (!ADDABLE.has(b.kind)) throw new HttpError(400, 'not_addable', 'This source is connected through a webhook link or email for now (see its card)');
-        const one = ['whatsapp', 'email', 'facebook'];
+        const one = ['whatsapp', 'email', 'facebook', 'email_rules'];
         if (one.includes(b.kind) && (await read(req, (rec) => rec.count('sources', { kind: b.kind })))) throw new HttpError(409, 'already_added', 'This source is already added');
         const id = uuidv7(); const card = CATALOG.find((x) => x.kind === b.kind)!;
-        const token = b.kind === 'webhook' ? newToken() : null;
+        const token = isHookKind(b.kind) ? newToken() : null;
         const secret = b.kind === 'webhook' && b.signed ? newToken() : null;
         const sealed = secret ? await core.vault.seal(req.ctx.tenantId, `ld-src:${id}`, secret) : null;
         await read(req, async (rec) => {
@@ -279,12 +300,13 @@ export function buildLeadsApp(o: LeadsAppOptions) {
           await rec.insert('audit', { id: uuidv7(), action: 'source.add', entity_id: id, actor: c.userId ?? null, detail: { kind: b.kind } as Row[string], created_at: new Date() });
         });
         // the webhook's token and signing secret are shown ONCE (only a hash / the vault's seal is kept)
-        return reply.code(201).send({ id, kind: b.kind, ...(token ? { url: `${publicUrl}/api/public/leads/${req.ctx.tenantId}/hook/${id}?token=${token}`, token } : {}), ...(secret ? { signingSecret: secret } : {}) });
+        // Google Ads: the same secret is the link's token and the "key" typed in Google Ads (checked in every request's google_key)
+        return reply.code(201).send({ id, kind: b.kind, ...(token ? { url: `${hookUrl(req.ctx.tenantId, id)}?token=${token}`, token } : {}), ...(secret ? { signingSecret: secret } : {}), ...(b.kind === 'google_ads' && token ? { key: token } : {}) });
       });
       app.patch('/sources/:id', async (req) => {
         manage(req); const { id } = z.object({ id: uuid }).parse(req.params);
         const b = z.object({ name: z.string().trim().min(1).max(80).optional(), enabled: z.boolean().optional(),
-          config: z.object({ mapping: z.record(z.string().max(60), z.string().max(60)).optional(), defaults: z.object({ teamId: uuid.nullable().optional(), userId: uuid.nullable().optional(), productId: uuid.nullable().optional(), stage: z.string().max(40).nullable().optional() }).optional() }).optional() }).strict().parse(req.body);
+          config: z.object({ mapping: z.record(z.string().max(60), z.string().max(60)).optional(), defaults: z.object({ teamId: uuid.nullable().optional(), userId: uuid.nullable().optional(), productId: uuid.nullable().optional(), stage: z.string().max(40).nullable().optional() }).optional(), provider: z.enum(['exotel', 'myoperator', 'knowlarity', 'servetel', 'other']).optional(), callerField: z.string().max(60).nullable().optional(), rules: z.array(z.object({ provider: z.string().max(30).nullable().optional(), from: z.string().max(120).nullable().optional(), subject: z.string().max(120).nullable().optional() })).max(30).optional() }).optional() }).strict().parse(req.body);
         const n = await read(req, (rec) => rec.update('sources', { id }, { ...(b.name ? { name: b.name } : {}), ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...(b.config ? { config: b.config as Row[string] } : {}) }));
         if (!n) throw new HttpError(404, 'not_found', 'Source not found');
         return { ok: true };
@@ -292,10 +314,40 @@ export function buildLeadsApp(o: LeadsAppOptions) {
       app.post('/sources/:id/rotate', async (req) => {
         manage(req); const { id } = z.object({ id: uuid }).parse(req.params);
         const s = await read(req, (rec) => rec.get('sources', id));
-        if (!s || s.kind !== 'webhook') throw new HttpError(404, 'not_found', 'Webhook source not found');
+        if (!s || !isHookKind(s.kind)) throw new HttpError(404, 'not_found', 'Link source not found');
         const token = newToken();
         await read(req, (rec) => rec.update('sources', { id }, { token_hash: hashToken(token) }));
-        return { url: `${publicUrl}/api/public/leads/${req.ctx.tenantId}/hook/${id}?token=${token}`, token };
+        return { url: `${hookUrl(req.ctx.tenantId, id)}?token=${token}`, token, ...(s.kind === 'google_ads' ? { key: token } : {}) };
+      });
+      // the "Test" button: the provider's sample request through this source's reader and mapping — nothing is saved
+      app.post('/sources/:id/test', async (req) => {
+        manage(req); const { id } = z.object({ id: uuid }).parse(req.params);
+        const s = await read(req, (rec) => rec.get('sources', id));
+        if (!s || !isHookKind(s.kind)) throw new HttpError(404, 'not_found', 'Link source not found');
+        const sample = SAMPLES[s.kind]!;
+        const keys = await read(req, (rec) => customKeys(rec));
+        const r = parsePreset(s.kind, sample.body, sample.contentType, sample.query ?? {}, obj(s.config), keys);
+        return { sample: { contentType: sample.contentType, body: sample.body ? JSON.parse(sample.contentType.includes('json') ? sample.body : '{}') : null, query: sample.query ?? null }, leads: r.leads, test: !!r.test };
+      });
+      // lead emails that could not be read: a person checks them (make a lead with the right details, or dismiss)
+      app.get('/mail-review', async (req) => {
+        manage(req);
+        return { data: (await read(req, (rec) => rec.find('mail_review', { status: 'open' }, { orderBy: [['created_at', 'desc']], limit: 100 }))).map((r) => ({ id: r.id, from: r.from_addr, fromName: r.from_name, subject: r.subject, text: r.text, provider: r.provider, reason: r.reason, createdAt: r.created_at })) };
+      });
+      app.post('/mail-review/:id', async (req) => {
+        const c = manage(req); const { id } = z.object({ id: uuid }).parse(req.params);
+        const b = z.object({ action: z.enum(['lead', 'dismiss']), name: z.string().trim().max(160).optional(), phone: z.string().max(40).optional(), email: z.string().max(254).optional(), city: z.string().max(80).optional(), message: z.string().max(2000).optional() }).parse(req.body);
+        const store = await req.store();
+        const r = await store.records(({ rec }) => rec.get('mail_review', id));
+        if (!r || r.status !== 'open') throw new HttpError(404, 'not_found', 'Nothing to check here');
+        if (b.action === 'dismiss') { await store.records(({ rec }) => rec.update('mail_review', { id }, { status: 'dismissed', handled_at: now(), handled_by: c.userId ?? null })); return { ok: true }; }
+        const phone = normPhone(b.phone), email = normEmail(b.email);
+        if (!phone && !email) throw new HttpError(400, 'need_contact', 'Give a phone number or an email');
+        const src = await store.records(({ rec }) => rec.get('sources', r.source_id as string));
+        const x = await ingest(req.ctx.tenantId, store, { kind: 'email_rules', id: r.source_id as string, config: src?.config ?? {} },
+          { name: b.name || phone || email, phone, email, city: b.city ?? null, message: b.message ?? (r.subject as string), sourceRef: r.message_id ? `mail:${r.message_id}` : null, tags: [String(r.provider ?? 'Email')] }, `Email: ${String(r.subject).slice(0, 60)}`);
+        await store.records(({ rec }) => rec.update('mail_review', { id }, { status: 'done', lead_id: x.lead.id as string, handled_at: now(), handled_by: c.userId ?? null }));
+        return { lead: { id: x.lead.id, number: x.lead.number }, duplicate: x.duplicate };
       });
       app.post('/sources/:id/key', async (req) => {
         manage(req); const { id } = z.object({ id: uuid }).parse(req.params);
@@ -352,30 +404,41 @@ export function buildLeadsApp(o: LeadsAppOptions) {
     api: {
       // ---------------------------------------------------- core's public endpoints hand these over
       hook: async (req) => {
-        const b = z.object({ sourceId: uuid, token: z.string().max(200).nullable().default(null), signature: z.string().max(300).nullable().default(null), contentType: z.string().max(200).nullable().default(null), body: z.string().max(262_144), ip: z.string().max(64).nullable().default(null) }).parse(req.body);
+        const b = z.object({ sourceId: uuid, token: z.string().max(200).nullable().default(null), signature: z.string().max(300).nullable().default(null), contentType: z.string().max(200).nullable().default(null), body: z.string().max(262_144),
+          query: z.record(z.string().max(60), z.string().max(2000)).default({}), ip: z.string().max(64).nullable().default(null) }).parse(req.body);
         const store = await req.store();
         const s = await store.records(({ rec }) => rec.get('sources', b.sourceId));
-        if (!s || s.kind !== 'webhook' || !s.token_hash || !b.token || !sameHash(b.token, s.token_hash as string)) throw new HttpError(404, 'not_found', 'Unknown webhook link');
+        if (!s || !isHookKind(s.kind) || !s.token_hash) throw new HttpError(404, 'not_found', 'Unknown webhook link');
+        // the link's token; for Google Ads also (or instead) the key Google puts in every request (google_key)
+        let googleKey: string | null = null;
+        if (s.kind === 'google_ads' && !b.token) { try { googleKey = googleAds(b.body).providerKey ?? null; } catch { googleKey = null; } }
+        if (!(b.token && sameHash(b.token, s.token_hash as string)) && !(googleKey && sameHash(googleKey, s.token_hash as string))) throw new HttpError(404, 'not_found', 'Unknown webhook link');
         if (!s.enabled) throw new HttpError(403, 'source_off', 'This webhook is switched off');
         if (s.secret_sealed) {
           const secret = await core.vault.open(req.ctx.tenantId, `ld-src:${s.id}`, s.secret_sealed as string);
           if (!verifySignature(b.body, b.signature ?? undefined, secret, now().getTime())) throw new HttpError(401, 'bad_signature', 'Signature missing, wrong or older than 5 minutes (X-One-Signature)');
         }
         if (await store.records(({ rec }) => overLimit(rec, `hook:${s.id}`, HOOK_PER_MINUTE, now()))) throw new HttpError(429, 'rate_limited', `At most ${HOOK_PER_MINUTE} leads a minute on one link`);
-        let items: Record<string, unknown>[];
-        try { items = parseBody(b.body, b.contentType ?? undefined); }
-        catch { await store.records(({ rec }) => rec.update('sources', { id: s.id as string }, { last_error: 'A request was not valid JSON / form data' })); throw new HttpError(400, 'bad_body', 'Send JSON (an object or a list) or form data'); }
         const keys = await store.records(({ rec }) => customKeys(rec));
         const cfg = obj(s.config);
+        let parsed: PresetResult;
+        try { parsed = parsePreset(s.kind as string, b.body, b.contentType, b.query, cfg, keys); }
+        catch { await store.records(({ rec }) => rec.update('sources', { id: s.id as string }, { last_error: 'A request was not valid JSON / form data' })); throw new HttpError(400, 'bad_body', 'Send JSON (an object or a list) or form data'); }
+        // a provider's own test (Google Ads "Send test data"): the link and key are right; nothing is saved
+        if (parsed.test) { await store.records(({ rec }) => rec.update('sources', { id: s.id as string }, { last_test_at: now(), last_error: null })); return { received: 0, test: true, leads: [], code: 200 }; }
         const results: { number: string; duplicate: boolean }[] = [];
-        for (const it of items) {
-          const m = mapFields(it, obj(cfg.mapping) as Record<string, string>, keys);
-          if (!m.name && !m.phone && !m.email) { await store.records(({ rec }) => rec.update('sources', { id: s.id as string }, { last_error: 'A request had no name, phone or email (check the field names / mapping)' })); continue; }
-          const r = await ingest(req.ctx.tenantId, store, { kind: 'webhook', id: s.id as string, config: s.config }, m, `${s.name}`);
+        for (const m of parsed.leads) {
+          if (!m.name && !m.phone && !m.email) { await store.records(({ rec }) => rec.update('sources', { id: s.id as string }, { last_error: s.kind === 'call' ? 'A call came without the caller\'s number (tell One which field has it: Settings on the source)' : 'A request had no name, phone or email (check the field names / mapping)' })); continue; }
+          const r = await ingest(req.ctx.tenantId, store, { kind: s.kind as string, id: s.id as string, config: s.config }, m, `${s.name}`);
           results.push({ number: String(r.lead.number), duplicate: r.duplicate });
         }
+        // a call without a caller number / a provider ping is answered quietly (the provider must not keep retrying)
+        if (!results.length && (s.kind === 'call' || s.kind === 'indiamart_push')) {
+          if (!parsed.leads.length) await store.records(({ rec }) => rec.update('sources', { id: s.id as string }, { last_error: s.kind === 'call' ? 'A call came without the caller\'s number (tell One which field has it: Settings on the source)' : 'IndiaMART sent a request without a lead' }));
+          return { received: 0, leads: [], code: 200 };
+        }
         if (!results.length) throw new HttpError(400, 'empty_lead', 'No lead in the request: send at least a name, phone or email');
-        return { received: results.length, leads: results };
+        return { received: results.length, leads: results, ...(s.kind === 'webhook' ? {} : { code: 200 }) };
       },
       form_page: async (req) => {
         const b = z.object({ formId: uuid, action: z.string().max(500) }).parse(req.body);
@@ -443,6 +506,31 @@ export function buildLeadsApp(o: LeadsAppOptions) {
         const email = normEmail(b.from.address);
         const r = await ingest(req.ctx.tenantId, store, { kind: 'email', id: src.id as string, config: src.config }, { name: b.from.name || email, email, message: [b.subject, b.text].filter(Boolean).join('\n').slice(0, 2000), sourceRef: b.threadId ? `mail:${b.threadId}` : null }, `Email: ${b.subject.slice(0, 60)}`);
         return { lead: { id: r.lead.id, number: r.lead.number }, duplicate: r.duplicate };
+      },
+      // the Email app asks which mails count (its rules), then hands over each matching mail
+      mail_rules: async (req) => {
+        const src = (await (await req.store()).records(({ rec }) => rec.find('sources', { kind: 'email_rules', enabled: true }, { limit: 1 })))[0];
+        return src ? { enabled: true, rules: arr<MailRule>(obj(src.config).rules) } : { enabled: false, rules: [] };
+      },
+      mail_in: async (req) => {
+        const b = z.object({ from: z.object({ address: z.string().max(254), name: z.string().max(200).default('') }), subject: z.string().max(300).default(''), text: z.string().max(20_000).default(''), messageId: z.string().max(300).nullable().default(null) }).parse(req.body);
+        const store = await req.store();
+        const src = (await store.records(({ rec }) => rec.find('sources', { kind: 'email_rules', enabled: true }, { limit: 1 })))[0];
+        if (!src) return { status: 'off' };
+        if (!mailMatches(arr<MailRule>(obj(src.config).rules), { from: b.from.address, subject: b.subject })) return { status: 'no_rule' };
+        // the same mail twice (another sync, another folder) is one lead
+        if (b.messageId && (await store.records(({ rec }) => rec.find('mail_review', { message_id: b.messageId }, { limit: 1 }))).length) return { status: 'seen' };
+        const r = leadFromMail({ from: b.from.address, fromName: b.from.name, subject: b.subject, text: b.text, messageId: b.messageId });
+        if (!r.lead) {
+          await store.records(({ rec }) => rec.insert('mail_review', { id: uuidv7(), source_id: src.id as string, message_id: b.messageId, from_addr: b.from.address.toLowerCase(), from_name: b.from.name || null, subject: b.subject || '(no subject)', text: b.text.slice(0, 8000),
+            provider: r.provider, reason: r.reason ?? 'Could not read the mail', status: 'open', lead_id: null, created_at: now(), handled_at: null, handled_by: null }));
+          await store.records(({ rec }) => rec.update('sources', { id: src.id as string }, { last_error: 'A lead email could not be read: see "To check" on Lead sources' }));
+          return { status: 'review' };
+        }
+        const x = await ingest(req.ctx.tenantId, store, { kind: 'email_rules', id: src.id as string, config: src.config }, r.lead, `Email: ${b.subject.slice(0, 60)}`);
+        if (b.messageId) await store.records(({ rec }) => rec.insert('mail_review', { id: uuidv7(), source_id: src.id as string, message_id: b.messageId, from_addr: b.from.address.toLowerCase(), from_name: b.from.name || null, subject: b.subject || '(no subject)', text: '',
+          provider: r.provider, reason: 'read', status: 'done', lead_id: x.lead.id as string, created_at: now(), handled_at: now(), handled_by: null }));
+        return { status: x.duplicate ? 'duplicate' : 'created', number: x.lead.number };
       },
       count: async (req) => ({ leads: await (await req.store()).records(async ({ rec }) => (await rec.find('leads', { deleted_at: null })).filter((l) => seesLead(ctxOf(req), l)).length) })
     }

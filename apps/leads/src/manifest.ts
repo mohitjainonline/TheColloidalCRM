@@ -16,7 +16,10 @@ export const OPS = [
   { name: 'tick', scope: 'leads:tick', write: true },
   // other apps: a lead from a mail thread (Email app), counts for the home page
   { name: 'from_email', scope: 'leads:create', write: true },
-  { name: 'count', scope: 'leads:read', write: false }
+  { name: 'count', scope: 'leads:read', write: false },
+  // the Email app: which mails count (the business's rules) and each matching lead email
+  { name: 'mail_rules', scope: 'leads:mail', write: false },
+  { name: 'mail_in', scope: 'leads:mail', write: true }
 ];
 
 export const manifest = defineManifest({

@@ -12,6 +12,22 @@ import { VARIABLES, dateText, fill, missingIn, money, unknownVariables, variable
 import { seesAll, seesThread, type CustomerOwners } from './visibility.js';
 
 /** The app's stores: tables (or Sheet tabs) come from the records schema, so any engine works. */
+
+/** The Leads app's rule shape for lead emails, and the same match it applies (a portal by its sending domain, or words). */
+interface LeadMailRule { provider?: string | null; from?: string | null; subject?: string | null }
+const PORTAL_DOMAINS: Record<string, string[]> = { indiamart: ['indiamart.com'], justdial: ['justdial.com'], tradeindia: ['tradeindia.com'], '99acres': ['99acres.com'], magicbricks: ['magicbricks.com'],
+  housing: ['housing.com'], nobroker: ['nobroker.in', 'nobroker.com'], squareyards: ['squareyards.com'], sulekha: ['sulekha.com'], exportersindia: ['exportersindia.com'] };
+export function mailRuleHit(rules: LeadMailRule[], from: string, subject: string): boolean {
+  const f = from.toLowerCase(), sj = subject.toLowerCase(), dom = f.split('@')[1] ?? '';
+  return rules.some((r) => {
+    if (!r.provider && !r.from && !r.subject) return false;
+    if (r.provider && r.provider !== 'any' && !(PORTAL_DOMAINS[r.provider] ?? []).some((d) => dom === d || dom.endsWith(`.${d}`))) return false;
+    if (r.from && !f.includes(r.from.toLowerCase())) return false;
+    if (r.subject && !sj.includes(r.subject.toLowerCase())) return false;
+    return true;
+  });
+}
+
 export function buildStores(resolver: StoreResolver, maxStores?: number, more: Partial<StoreManagerOptions> = {}): StoreManager {
   return new StoreManager({ manifest, schema, resolver, migrationsDir: '/nonexistent', maxStores, ...more });
 }
@@ -126,7 +142,7 @@ export function buildEmailApp(o: EmailAppOptions) {
     const first = !m.last_sync_at;
     const cust = await customers(tid);
     let added = 0;
-    const fresh: { thread: string; from: string; subject: string; customers: string[] }[] = [];
+    const fresh: { thread: string; from: string; subject: string; customers: string[]; folder: string; uid: number; fromAddr: string; messageId: string | null; seen: boolean }[] = [];
     try {
       const s = await session(tid, m);
       const remote = (await s.folders()).slice(0, MAX_FOLDERS);
@@ -153,7 +169,7 @@ export function buildEmailApp(o: EmailAppOptions) {
           const r = await store.records(({ rec }) => indexMessage(rec, m, f.path, sent, h, cust.byEmail));
           if (r.added) {
             added++;
-            if (!first && !sent && !h.seen && f.specialUse === '\\Inbox') fresh.push({ thread: r.threadId, from: h.from?.name || h.from?.address || 'Someone', subject: h.subject, customers: r.customers });
+            if (!first && !sent && f.specialUse === '\\Inbox') fresh.push({ thread: r.threadId, from: h.from?.name || h.from?.address || 'Someone', subject: h.subject, customers: r.customers, folder: f.path, uid: h.uid, fromAddr: (h.from?.address ?? '').toLowerCase(), messageId: h.messageId ?? null, seen: !!h.seen });
           }
         }
         // after reading by date (the first time), everything up to now counts as read: older mail is not picked up later
@@ -162,6 +178,7 @@ export function buildEmailApp(o: EmailAppOptions) {
         await store.records(({ rec }) => rec.update('folders', { id: row!.id as string }, { last_uid: top, total: st.messages, unread: st.unseen, updated_at: now() }));
       }
       await store.records(({ rec }) => rec.update('mailboxes', { id: m.id as string }, { status: 'connected', last_error: null, last_sync_at: now(), updated_at: now() }));
+      await leadMails(tid, s, fresh).catch(() => {});   // never stops the mailbox's sync
     } catch (e) {
       dropSession(tid, m.id);
       await store.records(({ rec }) => rec.update('mailboxes', { id: m.id as string }, { status: 'error', last_error: `Could not read the mailbox: ${serverReason(e)}`, updated_at: now() }));
@@ -169,7 +186,7 @@ export function buildEmailApp(o: EmailAppOptions) {
     }
     // the bell: new mail, for those who may see it (a customer's mail: their salesperson and those who see all customers;
     // an unknown sender's: those who manage the mailbox). One notification per thread per day.
-    for (const n of fresh.slice(0, 20)) {
+    for (const n of fresh.filter((x) => x.thread && !x.seen).slice(0, 20)) {
       const owner = n.customers.map((c) => cust.owners.get(c)).find(Boolean) ?? undefined;
       await core.notifications.notify(tid, {
         kind: 'email.new', title: `✉️ ${n.from.slice(0, 60)}`, body: n.subject.slice(0, 200), link: `/app/x/email/t/${n.thread}`,
@@ -177,6 +194,33 @@ export function buildEmailApp(o: EmailAppOptions) {
       }).catch(() => {});
     }
     return { added };
+  }
+
+  /**
+   * Lead emails (Leads app → Lead sources → "Lead emails (rules)"): new inbox mails that match the business's rules (a
+   * portal by its sending domain, or words in the sender / subject) are read once and handed to the Leads app, which
+   * makes the lead or keeps the mail in "To check". The rules are asked from the Leads app (a minute's cache); a
+   * business without the Leads app, or with the source off, costs nothing.
+   */
+  async function leadMails(tid: string, s: MailSession, fresh: { folder: string; uid: number; fromAddr: string; subject: string; messageId: string | null; from: string }[]) {
+    if (!fresh.length) return;
+    const rules = await leadRules(tid);
+    if (!rules.length) return;
+    for (const f of fresh.filter((x) => mailRuleHit(rules, x.fromAddr, x.subject)).slice(0, 20)) {
+      const raw = await s.source(f.folder, f.uid).catch(() => null);
+      let text = '';
+      if (raw) { try { const p = await simpleParser(raw); text = (p.text ?? '').slice(0, 20_000); } catch { text = ''; } }
+      await core.call('leads', '/mail_in', { tenantId: tid, method: 'POST', body: { from: { address: f.fromAddr, name: f.from === f.fromAddr ? '' : f.from.slice(0, 200) }, subject: f.subject.slice(0, 300), text, messageId: f.messageId } }).catch(() => {});
+    }
+  }
+  const rulesCache = new Map<string, { at: number; rules: LeadMailRule[] }>();
+  async function leadRules(tid: string): Promise<LeadMailRule[]> {
+    const hit = rulesCache.get(tid);
+    if (hit && Date.now() - hit.at < 60_000) return hit.rules;
+    const r = await core.call<{ enabled: boolean; rules: LeadMailRule[] }>('leads', '/mail_rules', { tenantId: tid, method: 'POST', body: {} }).catch(() => ({ enabled: false, rules: [] }));
+    const rules = r.enabled ? r.rules : [];
+    rulesCache.set(tid, { at: Date.now(), rules });
+    return rules;
   }
 
   /** One message into the index: its thread (by References / In-Reply-To), its customers, the thread's counters. */

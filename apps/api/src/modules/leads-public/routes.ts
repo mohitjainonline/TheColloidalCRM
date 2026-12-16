@@ -124,16 +124,23 @@ export async function leadsPublicRoutes(app: FastifyInstance, d: LeadsPublicDeps
       scope.addContentTypeParser(ct, { parseAs: 'string', bodyLimit: 262_144 }, (_req, body, done) => done(null, body));
     scope.addContentTypeParser('*', { parseAs: 'string', bodyLimit: 262_144 }, (_req, body, done) => done(null, body));
 
-    scope.post('/public/leads/:tid/hook/:sourceId', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+    // POST (webhook link, Google Ads, IndiaMART push, MyOperator, Typeform…) and GET (Exotel Passthru, JustDial call the
+    // link with query parameters). The query (except the token) goes to the app as the request's fields.
+    const hook = async (req: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) => {
       const p = z.object({ tid: uuid, sourceId: uuid }).safeParse(req.params);
       if (!p.success) throw new AppError(404, 'not_found', 'Unknown webhook link');
       if (!(await d.gate.has(p.data.tid, 'leads'))) throw new AppError(404, 'not_found', 'Unknown webhook link');
-      const q = req.query as Record<string, string | undefined>;
+      const q = req.query as Record<string, string | string[] | undefined>;
+      const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+      const query = Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'token').slice(0, 60).map(([k, v]) => [k.slice(0, 60), String(one(v) ?? '').slice(0, 2000)]));
       const h = (k: string) => { const v = req.headers[k]; return typeof v === 'string' ? v : null; };
-      const out = await callAppOp(d, 'leads', 'hook', p.data.tid, { sourceId: p.data.sourceId, token: q.token ?? h('x-one-token'), signature: h('x-one-signature'),
-        contentType: h('content-type'), body: typeof req.body === 'string' ? req.body : '', ip: req.ip ?? null });
-      return reply.code(201).send(out);
-    });
+      const out = await callAppOp<{ code?: number }>(d, 'leads', 'hook', p.data.tid, { sourceId: p.data.sourceId, token: one(q.token) ?? h('x-one-token'), signature: h('x-one-signature'),
+        contentType: h('content-type'), body: req.method === 'GET' ? '' : typeof req.body === 'string' ? req.body : '', query, ip: req.ip ?? null });
+      const { code, ...rest } = out ?? {};
+      return reply.code(code === 200 ? 200 : 201).send(rest);
+    };
+    scope.post('/public/leads/:tid/hook/:sourceId', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, hook);
+    scope.get('/public/leads/:tid/hook/:sourceId', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, hook);
 
     const page = (reply: import('fastify').FastifyReply, html: string, code = 200) => reply.code(code).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store')
       .header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors *; base-uri 'none'").header('x-robots-tag', 'noindex').send(html);

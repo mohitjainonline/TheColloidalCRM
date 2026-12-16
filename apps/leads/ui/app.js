@@ -24,7 +24,9 @@ const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) 
 const day = (v) => (v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const money = (v) => (v == null || v === '' ? '' : `₹${Number(v).toLocaleString('en-IN')}`);
 const localDT = (v) => { if (!v) return ''; const d = new Date(v); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
-const SRC = { manual: 'By hand', webhook: 'Webhook', csv: 'CSV', form: 'Web form', whatsapp: 'WhatsApp', email: 'Email', indiamart: 'IndiaMART', facebook: 'Facebook / Instagram' };
+const SRC = { manual: 'By hand', webhook: 'Webhook', csv: 'CSV', form: 'Web form', whatsapp: 'WhatsApp', email: 'Email', email_rules: 'Lead emails', indiamart: 'IndiaMART', indiamart_push: 'IndiaMART (real time)', facebook: 'Facebook / Instagram', google_ads: 'Google Ads', justdial: 'JustDial', call: 'Calls', typeform: 'Typeform' };
+const HOOKS = ['webhook', 'google_ads', 'indiamart_push', 'call', 'justdial', 'typeform'];
+const PORTALS = [['indiamart', 'IndiaMART'], ['justdial', 'JustDial'], ['tradeindia', 'TradeIndia'], ['99acres', '99acres'], ['magicbricks', 'MagicBricks'], ['housing', 'Housing.com'], ['nobroker', 'NoBroker'], ['squareyards', 'Square Yards'], ['sulekha', 'Sulekha'], ['exportersindia', 'ExportersIndia']];
 
 document.head.append(h('style', {}, `h2{margin:0 0 4px}.sub{color:var(--muted);margin:0 0 14px}.muted{color:var(--muted)}.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.right{margin-left:auto}.badge{display:inline-block;padding:2px 8px;border-radius:9px;font-size:.78rem;color:#fff;white-space:nowrap}th{white-space:nowrap}
@@ -34,7 +36,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
 .col h4{margin:2px 4px 8px;display:flex;justify-content:space-between}.lc{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px;cursor:pointer}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form label{display:block;margin-top:10px;font-weight:600;font-size:.9rem}.form input,.form select,.form textarea{width:100%;box-sizing:border-box}
 textarea{font:inherit;min-height:70px}.tl{border-left:2px solid var(--line);margin-left:6px;padding-left:12px}.tl .it{margin-bottom:10px}.tl .k{font-size:.78rem;color:var(--muted)}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.sc{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface)}.sc h4{margin:0 0 6px}
+.wrap{word-break:break-all}.srcs .row{flex-wrap:wrap;gap:6px}.srcs .row button{white-space:nowrap}@media(max-width:760px){.srcs td:first-child{min-width:110px}.srcs .row button{padding:6px 10px;min-height:34px}}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.sc{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface)}.sc h4{margin:0 0 6px}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:flex-start;justify-content:center;padding:20px 8px;overflow:auto;z-index:10}.dialog{background:var(--surface);border-radius:14px;padding:16px;width:min(640px,100%)}
 code,.mono{font-family:ui-monospace,monospace;font-size:.82rem;word-break:break-all}.tabs button.on{background:var(--accent-soft)}.hot{color:#dc2626}.warm{color:#d97706}.cold{color:#2563eb}
 @media(max-width:760px){.grid2{grid-template-columns:1fr}.hide-sm{display:none}th,td{padding:6px 4px}.kanban{grid-auto-columns:80%}}`));
@@ -238,41 +240,97 @@ const actLabel = (a) => ({ created: '🆕 Came in', again: '🔁 Came again', as
   call: '📞 Call', whatsapp: '💬 WhatsApp', email: '✉️ Email', meeting: '🤝 Meeting', note: '📝 Note', followup: '⏰ Follow-up set', escalated: '⚠️ Follow-up missed: told the manager', customer: `✓ Customer ${a.detail?.code || ''}` })[a.kind] || a.kind;
 
 // ------------------------------------------------------------ Lead Sources (marketplace)
+let srcQuery = '';
 async function renderSources() {
   const r = await api('/sources');
   const fb = (/^\/sources\/fb-([a-z_]+)/.exec(currentPath) || [])[1] || null;   // back from Facebook's window
   const mine = (kind) => r.sources.filter((s) => s.kind === kind);
+  const badge = (c) => {
+    const have = mine(c.kind).length;
+    if (have) return h('span', { class: 'tag', style: 'background:#dcfce7;color:#166534' }, `✓ Connected${have > 1 ? ` (${have})` : ''}`);
+    if (c.status === 'guide') return h('span', { class: 'tag' }, `Guide only · via ${c.via || 'webhook / email'}`);
+    if (c.status === 'needs_meta_review') return h('span', { class: 'tag' }, 'Available · needs Meta\'s approval of One');
+    return h('span', { class: 'tag', style: 'background:#dbeafe;color:#1e3a8a' }, 'Available');
+  };
   const card = (c) => {
     const have = mine(c.kind);
-    const add = c.addable && meta.me.canManage && !(['whatsapp', 'email', 'facebook'].includes(c.kind) && have.length);
-    return h('div', { class: 'sc' }, h('h4', {}, c.icon, ' ', c.name), h('p', { class: 'muted', style: 'margin:4px 0' }, c.how),
-      c.status === 'needs_meta_review' ? h('div', { class: 'tag' }, 'Needs Meta\'s approval of One (platform)') : null,
-      c.status === 'via_webhook' || c.status === 'via_email' ? h('div', { class: 'tag' }, 'Connect via webhook link / email today · native soon') : null,
-      h('details', {}, h('summary', { class: 'muted' }, 'How to set it up'), h('ol', {}, c.steps.map((s) => h('li', {}, s))), c.docs ? h('p', {}, h('span', { class: 'muted' }, 'Docs: '), h('span', { class: 'mono' }, c.docs)) : null),
-      h('div', { class: 'row' }, have.length ? h('span', { class: 'tag' }, `✓ ${have.length} added`) : null, add ? h('button', { class: 'primary', onclick: () => addSource(c) }, c.kind === 'facebook' ? 'Connect with Facebook' : c.kind === 'csv' ? 'Import a CSV' : 'Add') : null,
+    const add = c.addable && meta.me.canManage && !(['whatsapp', 'email', 'facebook', 'email_rules'].includes(c.kind) && have.length);
+    return h('div', { class: 'sc' }, h('h4', {}, c.icon, ' ', c.name), badge(c), h('p', { class: 'muted', style: 'margin:6px 0' }, c.how),
+      h('details', {}, h('summary', { class: 'muted' }, 'How to set it up'), h('ol', {}, c.steps.map((st) => h('li', {}, st))), c.docs ? h('p', {}, h('span', { class: 'muted' }, 'Docs: '), h('span', { class: 'mono' }, c.docs)) : null),
+      h('div', { class: 'row' }, add ? h('button', { class: 'primary', onclick: () => addSource(c) }, c.kind === 'facebook' ? 'Connect with Facebook' : c.kind === 'csv' ? 'Import a CSV' : 'Add') : null,
         c.kind === 'csv' && meta.me.canManage && have.length ? h('button', { onclick: () => addSource(c) }, 'Import a CSV') : null,
-        c.kind === 'form' ? h('button', { onclick: () => go('/settings') }, 'Forms') : null));
+        c.kind === 'form' ? h('button', { onclick: () => go('/settings') }, 'Forms') : null,
+        c.status === 'guide' && meta.me.canManage ? h('button', { onclick: () => addSource(r.catalog.find((x) => x.kind === (/email/.test(c.via || '') ? 'email_rules' : 'webhook'))) }, /email/.test(c.via || '') ? 'Set up lead emails' : 'Make a webhook link') : null));
   };
-  const list = r.sources.length ? h('div', { class: 'card', style: 'padding:0;overflow:auto' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Source'), h('th', {}, 'Status'), h('th', { class: 'hide-sm' }, 'Last lead'), h('th', {}, 'Leads'), h('th', {}))),
-    h('tbody', {}, r.sources.map((s) => h('tr', {}, h('td', {}, h('b', {}, s.name), h('div', { class: 'muted', style: 'font-size:.8rem' }, SRC[s.kind] || s.kind), s.url ? h('div', { class: 'mono muted' }, s.url, '?token=•••') : null),
-      h('td', {}, s.enabled ? (s.lastError ? h('span', { class: 'hot' }, '⚠ ', s.lastError) : h('span', { style: 'color:#16a34a' }, '● On')) : h('span', { class: 'muted' }, 'Off')),
-      h('td', { class: 'hide-sm' }, day(s.lastLeadAt) || '—'), h('td', {}, String(s.leads)),
+  const list = r.sources.length ? h('div', { class: 'card', style: 'padding:0;overflow:auto' }, h('table', { class: 'srcs' }, h('thead', {}, h('tr', {}, h('th', {}, 'Source'), h('th', {}, 'Status'), h('th', { class: 'hide-sm' }, 'Last lead'), h('th', { class: 'hide-sm' }, 'Leads'), h('th', {}))),
+    h('tbody', {}, r.sources.map((s) => h('tr', {}, h('td', {}, h('b', {}, s.name), h('div', { class: 'muted', style: 'font-size:.8rem' }, SRC[s.kind] || s.kind), s.url ? h('div', { class: 'mono muted wrap' }, s.url, '?token=•••') : null),
+      h('td', {}, s.enabled ? (s.lastError ? h('span', { class: 'hot' }, '⚠ ', s.lastError) : h('span', { style: 'color:#16a34a' }, '● On')) : h('span', { class: 'muted' }, 'Off'),
+        s.lastTestAt ? h('div', { class: 'muted', style: 'font-size:.8rem' }, `Test received ${day(s.lastTestAt)}`) : null),
+      h('td', { class: 'hide-sm' }, day(s.lastLeadAt) || '—'), h('td', { class: 'hide-sm' }, String(s.leads)),
       h('td', {}, meta.me.canManage ? h('div', { class: 'row' },
         h('button', { onclick: safe(async () => { await api(`/sources/${s.id}`, { method: 'PATCH', body: { enabled: !s.enabled } }); renderSources(); }) }, s.enabled ? 'Turn off' : 'Turn on'),
-        h('button', { onclick: () => sourceSettings(s) }, 'Settings'),
-        s.kind === 'webhook' ? h('button', { onclick: safe(async () => { if (!confirm('Make a new link? The old one stops working.')) return; const x = await api(`/sources/${s.id}/rotate`, { method: 'POST', body: {} }); showSecret('New webhook link', x.url); }) }, 'New link') : null,
+        h('button', { onclick: () => (s.kind === 'email_rules' ? mailRules(s) : sourceSettings(s)) }, s.kind === 'email_rules' ? 'Rules' : 'Settings'),
+        HOOKS.includes(s.kind) ? h('button', { onclick: safe(async () => { const x = await api(`/sources/${s.id}/test`, { method: 'POST', body: {} }); testResult(s, x); }) }, 'Test') : null,
+        HOOKS.includes(s.kind) ? h('button', { onclick: safe(async () => { if (!confirm('Make a new link? The old one stops working.')) return; const x = await api(`/sources/${s.id}/rotate`, { method: 'POST', body: {} }); showSecret('New link', x.url, null, x.key, s.kind); }) }, 'New link') : null,
         s.kind === 'indiamart' ? h('button', { onclick: () => indiamartKey(s) }, s.hasSecret ? 'Change key' : 'Add key') : null,
         s.kind === 'indiamart' && s.hasSecret ? h('button', { onclick: safe(async () => { const x = await api(`/sources/${s.id}/pull`, { method: 'POST', body: {} }); crm.toast(x.ok ? `Read ${x.read ?? 0}, new ${x.added ?? 0}` : x.message, !x.ok); renderSources(); }) }, 'Read now') : null,
         h('button', { onclick: safe(async () => { if (!confirm(`Remove "${s.name}"? Leads already in stay.`)) return; await api(`/sources/${s.id}`, { method: 'DELETE' }); renderSources(); }) }, 'Remove')) : null)))))) : null;
   const pages = r.facebookPages.length ? h('div', { class: 'card' }, h('b', {}, 'Facebook Pages sending lead ads'), r.facebookPages.map((p) => h('div', { class: 'row' }, '📣 ', p.name, h('span', { class: 'muted' }, ` · ${p.status}`),
     meta.me.canManage ? h('button', { class: 'right', onclick: safe(async () => { if (!confirm(`Stop lead ads from ${p.name}?`)) return; await api(`/facebook/pages/${p.pageId}`, { method: 'DELETE' }); renderSources(); }) }, 'Disconnect') : null))) : null;
-  const groups = [['generic', 'Works with everything'], ['native', 'Direct connections'], ['via', 'Through a webhook link or email (for now)']];
+  const check = r.toCheck && meta.me.canManage ? h('div', { class: 'notice' }, `📨 ${r.toCheck} lead email${r.toCheck > 1 ? 's' : ''} could not be read. `, h('button', { onclick: () => toCheck() }, 'To check')) : null;
+  const search = h('input', { class: 'search', placeholder: 'Search a source (IndiaMART, Google, calls, 99acres…)', value: srcQuery, style: 'max-width:420px;width:100%' });
+  const cardsBox = h('div');
+  const drawCards = () => {
+    const q = srcQuery.trim().toLowerCase();
+    const hit = (c) => !q || `${c.name} ${c.how} ${c.kind}`.toLowerCase().includes(q);
+    cardsBox.replaceChildren(...r.groups.map(([g, title]) => { const cs = r.catalog.filter((c) => c.group === g && hit(c)); return cs.length ? h('div', {}, h('h3', {}, title), h('div', { class: 'cards' }, cs.map(card))) : null; }).filter(Boolean),
+      ...(r.catalog.some(hit) ? [] : [h('p', { class: 'muted' }, 'Not in the list? Almost any app can send leads to a Webhook link (directly or through Pabbly / Zapier / Make), or by email.')]));
+  };
+  search.oninput = () => { srcQuery = search.value; drawCards(); };
+  drawCards();
   root.replaceChildren(h('div', { class: 'row' }, h('button', { onclick: () => go('/') }, '←'), h('div', {}, h('h2', {}, 'Lead sources'), h('p', { class: 'sub' }, 'Connect where your enquiries come from. New leads go to the right person by your rules.'))),
     fb ? h('div', { class: 'notice' }, ({ ok: 'Facebook connected: your Pages\' lead forms now come in here.', cancelled: 'Facebook window closed before finishing.', expired: 'That took too long. Press Connect with Facebook again.', unavailable: 'Facebook lead ads are not switched on for One yet.', error: 'Facebook did not finish. Try again.', no_app: 'Add the Leads app first.' })[fb] || '') : null,
-    list, pages, groups.map(([g, title]) => h('div', {}, h('h3', {}, title), h('div', { class: 'cards' }, r.catalog.filter((c) => c.group === g).map(card)))));
+    check, list, pages, h('p', {}, search), cardsBox);
 }
-function showSecret(title, url, secret) {
-  const box = h('div', {}, h('p', {}, 'Copy it now: for safety One shows it only once.'), h('p', { class: 'mono card' }, url), h('button', { onclick: () => crm.copy(url) }, 'Copy link'),
+function testResult(s, x) {
+  const l = x.leads[0];
+  dialog(`Test: ${s.name}`, h('div', {}, h('p', { class: 'muted' }, 'One read a sample request from this provider with your field mapping. Nothing was saved.'),
+    x.test ? h('div', { class: 'notice' }, 'This sample is marked as a test by the provider: real tests are answered and not saved as leads.') : null,
+    l ? h('div', { class: 'card' }, h('div', {}, h('b', {}, 'Name: '), l.name || '—'), h('div', {}, h('b', {}, 'Phone: '), l.phone || '—'), h('div', {}, h('b', {}, 'Email: '), l.email || '—'),
+      h('div', {}, h('b', {}, 'Company / city: '), [l.company, l.city].filter(Boolean).join(' · ') || '—'), h('div', {}, h('b', {}, 'Product / message: '), [l.productName, l.message].filter(Boolean).join(' · ') || '—'),
+      l.custom && l.custom._extra ? h('div', { class: 'muted' }, 'Other fields: ', Object.entries(l.custom._extra).map(([k, v]) => `${k}: ${v}`).join(', ')) : null) : h('p', { class: 'hot' }, 'No lead could be read from the sample (check the mapping).'),
+    h('details', {}, h('summary', {}, 'The sample request'), h('pre', { class: 'mono card', style: 'white-space:pre-wrap' }, JSON.stringify(x.sample.body || x.sample.query, null, 2)))), null);
+}
+async function toCheck() {
+  const r = await api('/mail-review');
+  const box = h('div', {}, r.data.length ? r.data.map((m) => {
+    const name = h('input', { placeholder: 'Name', value: m.fromName || '' }); const phone = h('input', { placeholder: 'Phone' }); const email = h('input', { placeholder: 'Email' }); const city = h('input', { placeholder: 'City' });
+    return h('div', { class: 'card', style: 'margin-bottom:8px' }, h('b', {}, m.subject), h('div', { class: 'muted' }, m.from, ' · ', m.reason),
+      h('details', {}, h('summary', {}, 'The mail'), h('pre', { class: 'mono', style: 'white-space:pre-wrap;max-height:220px;overflow:auto' }, m.text)),
+      h('div', { class: 'form' }, name, phone, email, city),
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: safe(async () => { await api(`/mail-review/${m.id}`, { method: 'POST', body: { action: 'lead', name: name.value, phone: phone.value, email: email.value, city: city.value } }); crm.toast('Lead made'); toCheck(); }) }, 'Make lead'),
+        h('button', { onclick: safe(async () => { await api(`/mail-review/${m.id}`, { method: 'POST', body: { action: 'dismiss' } }); toCheck(); }) }, 'Not a lead')));
+  }) : h('p', { class: 'muted' }, 'Nothing to check.'));
+  dialog('Lead emails to check', box, null);
+}
+function mailRules(s) {
+  const rows = (s.config.rules || []).map((r) => ({ ...r }));
+  const box = h('div');
+  const draw = () => box.replaceChildren(...rows.map((r, i) => {
+    const prov = h('select', {}, h('option', { value: '' }, 'Any sender'), PORTALS.map(([k, n]) => h('option', { value: k }, n))); prov.value = r.provider || '';
+    const from = h('input', { placeholder: 'Sender contains (optional)', value: r.from || '' }); const subj = h('input', { placeholder: 'Subject contains (optional)', value: r.subject || '' });
+    prov.onchange = () => { r.provider = prov.value || null; }; from.oninput = () => { r.from = from.value.trim() || null; }; subj.oninput = () => { r.subject = subj.value.trim() || null; };
+    return h('div', { class: 'card', style: 'margin-bottom:6px' }, h('div', { class: 'form' }, prov, from, subj), h('button', { onclick: () => { rows.splice(i, 1); draw(); } }, 'Remove'));
+  }), h('div', { class: 'row' }, h('button', { onclick: () => { rows.push({ provider: 'indiamart' }); draw(); } }, '+ Add a rule'),
+    h('button', { onclick: () => { for (const [k] of PORTALS) if (!rows.some((r) => r.provider === k)) rows.push({ provider: k }); draw(); } }, '+ All portals')));
+  draw();
+  dialog('Which mails become leads', h('div', {}, h('p', { class: 'muted' }, 'A new mail in your connected mailbox that matches any rule is read: name, phone, email, city and requirement. Mails without a phone or email wait in "To check". The mail\'s words are never instructions to One.'), box),
+    async () => { await api(`/sources/${s.id}`, { method: 'PATCH', body: { config: { ...s.config, rules: rows.filter((r) => r.provider || r.from || r.subject) } } }); crm.toast('Saved'); renderSources(); });
+}
+function showSecret(title, url, secret, key, kind = 'webhook') {
+  const box = h('div', {}, h('p', {}, 'Copy it now: for safety One shows it only once.'), h('p', { class: 'mono card wrap' }, url), h('button', { onclick: () => crm.copy(url) }, 'Copy link'),
+    key ? h('div', {}, h('p', {}, 'Key (paste it in Google Ads as the webhook key):'), h('p', { class: 'mono card wrap' }, key), h('button', { onclick: () => crm.copy(key) }, 'Copy key')) : null,
+    kind !== 'webhook' ? h('p', { class: 'muted' }, 'Then follow the steps on the card, and press Test on the source to see how a sample is read.') : null,
     secret ? h('div', {}, h('p', {}, 'Signing secret (for X-One-Signature: t=<unix time>,v1=<HMAC-SHA256 of "t.body">):'), h('p', { class: 'mono card' }, secret), h('button', { onclick: () => crm.copy(secret) }, 'Copy secret')) : null,
     h('details', {}, h('summary', {}, 'Example'), h('pre', { class: 'mono card', style: 'white-space:pre-wrap' }, `curl -X POST '${url}' -H 'content-type: application/json' -d '{"name":"Ravi","phone":"9876543210","product":"Paint","message":"Need a quote"}'`)));
   dialog(title, box, null);
@@ -288,7 +346,23 @@ const addSource = safe(async (c) => {
     }, 'Make link');
     return;
   }
+  if (c.kind === 'call') {
+    const prov = h('select', {}, [['exotel', 'Exotel'], ['myoperator', 'MyOperator'], ['knowlarity', 'Knowlarity'], ['servetel', 'Servetel'], ['other', 'Other']].map(([k, n]) => h('option', { value: k }, n)));
+    const field = h('input', { placeholder: 'Caller number field (only if One cannot find it)' });
+    dialog('Calls become leads', h('div', { class: 'form' }, h('label', {}, 'Your call provider'), prov, h('label', {}, 'Caller number field (optional)'), field), async () => {
+      const x = await api('/sources', { method: 'POST', body: { kind: 'call', name: `Calls (${prov.selectedOptions[0].textContent})`, config: { provider: prov.value, callerField: field.value.trim() || null } } });
+      showSecret('Your call link', x.url, null, null, 'call'); renderSources();
+    }, 'Make link');
+    return;
+  }
+  if (c.kind === 'email_rules') {
+    const x = await api('/sources', { method: 'POST', body: { kind: 'email_rules', config: { rules: PORTALS.map(([k]) => ({ provider: k })) } } });
+    crm.toast('Added: mails from the portals become leads. Change the rules any time.'); await renderSources();
+    mailRules({ id: x.id, config: { rules: PORTALS.map(([k]) => ({ provider: k })) } });
+    return;
+  }
   const x = await api('/sources', { method: 'POST', body: { kind: c.kind } });
+  if (x.url) { showSecret(`${c.name}: your link`, x.url, null, x.key, c.kind); renderSources(); return; }
   crm.toast('Added'); renderSources();
   if (c.kind === 'indiamart') indiamartKey({ id: x.id });
 });
@@ -384,7 +458,7 @@ function ruleText(r) {
 function editRule(r) {
   const c = r?.conditions || {};
   const name = h('input', { value: r?.name || '' });
-  const sources = h('input', { value: (c.sources || []).join(', '), placeholder: 'indiamart, facebook, webhook, form, whatsapp, csv, email, manual' });
+  const sources = h('input', { value: (c.sources || []).join(', '), placeholder: 'indiamart, indiamart_push, facebook, google_ads, justdial, call, typeform, webhook, form, whatsapp, csv, email, email_rules, manual' });
   const words = h('input', { value: (c.productWords || []).join(', '), placeholder: 'paint, primer' });
   const cities = h('input', { value: (c.cities || []).join(', '), placeholder: 'Delhi, Noida' });
   const team = h('select', {}, h('option', { value: '' }, '— or pick people below —'), meta.teams.map((t) => h('option', { value: t.id }, t.name))); team.value = r?.teamId || '';
