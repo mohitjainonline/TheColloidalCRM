@@ -94,5 +94,16 @@ export const schema = defineSchema('ld_', [
     // rate limits of public endpoints (per source / form and minute)
     hits: { key: 'id', columns: { id: 'text', count: 'int', at: 'timestamp' } },
     audit: { key: 'id', columns: { id: 'uuid', action: 'text', entity_id: n('text'), actor: n('text'), detail: n('json'), created_at: 'timestamp' }, index: [['created_at']] }
-  } }
+  } },
+  // Lead Sources aage (2026-12-16): a provider's test request (Google Ads "Send test data") is answered, not saved;
+  // lead emails that could not be read (no phone / email) wait here for a person ('To check').
+  { version: 2,
+    addColumns: { sources: { last_test_at: { type: 'timestamp', nullable: true } } },
+    tables: {
+      mail_review: { key: 'id', columns: {
+        id: 'uuid', source_id: 'uuid', message_id: n('text'), from_addr: 'text', from_name: n('text'), subject: 'text', text: 'text',
+        provider: n('text'), reason: 'text', status: 'text',            // open | done | dismissed
+        lead_id: n('uuid'), created_at: 'timestamp', handled_at: n('timestamp'), handled_by: n('text')
+      }, index: [['status', 'created_at']] }
+    } }
 ]);

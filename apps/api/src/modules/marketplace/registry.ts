@@ -102,7 +102,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
   // its own container (apps/email, N7): the business's own mailbox (IMAP / SMTP; password sealed by core's vault); only an
   // index is kept in the business's store, full mail is read from the mail server when opened
-  { slug: 'email', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create'],
+  { slug: 'email', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail'],
     provides: [{ name: 'sync', scope: 'email:sync', write: true }],
     userPermissions: [
       { key: 'email.read', label: 'Read email (whose mail: "Kya dikhe" → Email)', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support', 'read_only'] },
@@ -118,7 +118,8 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   { slug: 'leads', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
     permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist'],
     provides: [{ name: 'hook', scope: 'leads:inbound', write: true }, { name: 'form_page', scope: 'leads:inbound' }, { name: 'form_submit', scope: 'leads:inbound', write: true },
-      { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' }],
+      { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' },
+      { name: 'mail_rules', scope: 'leads:mail' }, { name: 'mail_in', scope: 'leads:mail', write: true }],
     emits: ['lead.created', 'lead.updated', 'lead.won'], consumes: ['whatsapp.unknown_contact'],
     userPermissions: [
       { key: 'leads.read', label: 'See leads (whose: "Kya dikhe" → Leads)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'read_only'] },

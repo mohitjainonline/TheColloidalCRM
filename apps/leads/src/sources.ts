@@ -224,11 +224,24 @@ export function facebookLead(fieldData: { name?: string; values?: unknown[] }[],
 }
 
 // ------------------------------------------------------------------ the Lead Sources catalog (cards)
-export interface SourceCard { kind: string; name: string; icon: string; group: 'generic' | 'native' | 'via'; how: string; steps: string[]; docs?: string; status: 'ready' | 'needs_meta_review' | 'via_webhook' | 'via_email'; addable: boolean }
+/**
+ * The Lead Sources marketplace. `status`: 'ready' = a direct connector (add it here), 'needs_meta_review' = ready but
+ * waits for Meta's review of One's app, 'guide' = no official self-serve way found (2026-12-16): the card shows how to
+ * bring its leads in through the webhook link, the email rules or Pabbly / Zapier. `docs` only for pages we read.
+ */
+export type SourceGroup = 'generic' | 'marketplace' | 'ads' | 'property' | 'calls' | 'forms';
+export interface SourceCard { kind: string; name: string; icon: string; group: SourceGroup; how: string; steps: string[]; docs?: string; status: 'ready' | 'needs_meta_review' | 'guide'; addable: boolean; via?: string }
+export const GROUPS: [SourceGroup, string][] = [['generic', 'Works with everything'], ['marketplace', 'B2B marketplaces'], ['ads', 'Ads and social'], ['property', 'Property portals'], ['calls', 'Calls (missed / incoming)'], ['forms', 'Forms and automation tools']];
+const viaHook = (where: string) => ['Add a "Webhook link" source in One and copy its link.', where, 'Send one test, then match any field names that differ (Settings on the source).'];
+const viaMail = (who: string) => ['Connect your mailbox in the Email app.', `Add "Lead emails (rules)" here and turn on ${who}.`, 'New enquiry mails become leads; a mail without a phone or email waits in "To check".'];
 export const CATALOG: SourceCard[] = [
+  // works with everything
   { kind: 'webhook', name: 'Webhook link (website, Pabbly, Zapier, Make, any CRM)', icon: '🔗', group: 'generic', status: 'ready', addable: true,
     how: 'A private link: anything that can send a POST (JSON or a form) creates a lead.',
     steps: ['Press Add: One makes a private link (keep it secret).', 'Paste it in your website form, Pabbly / Zapier / Make step, or the other CRM\'s "send to webhook".', 'Optional: sign each request (X-One-Signature) for extra safety.', 'Send one test: map the fields if names differ.'] },
+  { kind: 'email_rules', name: 'Lead emails (rules)', icon: '📨', group: 'generic', status: 'ready', addable: true,
+    how: 'Enquiry mails from portals (IndiaMART, JustDial, 99acres, MagicBricks, Housing…) or any sender you choose become leads by themselves.',
+    steps: ['Connect your mailbox in the Email app.', 'Add this source and choose which mails count (a portal, a sender, words in the subject).', 'One reads name, phone, email, city and requirement from the mail. Unclear mails wait in "To check".'] },
   { kind: 'csv', name: 'CSV file', icon: '📄', group: 'generic', status: 'ready', addable: true,
     how: 'Upload a spreadsheet (CSV): check the columns, see duplicates, import.',
     steps: ['Save your sheet as CSV (first row: column names).', 'Upload, match the columns to lead fields, check the preview (duplicates are shown), import.'] },
@@ -238,22 +251,55 @@ export const CATALOG: SourceCard[] = [
   { kind: 'whatsapp', name: 'WhatsApp: messages from new numbers', icon: '💬', group: 'generic', status: 'ready', addable: true,
     how: 'When an unknown number messages your WhatsApp Business number, a lead is made (needs the WhatsApp app).',
     steps: ['Connect your number in the WhatsApp app.', 'Turn this source on.'] },
-  { kind: 'email', name: 'Email: make a lead from a mail', icon: '✉️', group: 'generic', status: 'ready', addable: true,
+  { kind: 'email', name: 'Email: make a lead from one mail', icon: '✉️', group: 'generic', status: 'ready', addable: true,
     how: 'In the Email app, press "Make lead" on a mail: the sender, subject and text become a lead.',
     steps: ['Connect your mailbox in the Email app.', 'Turn this source on; open a mail → Make lead.'] },
-  { kind: 'indiamart', name: 'IndiaMART', icon: '🛒', group: 'native', status: 'ready', addable: true, docs: 'https://help.indiamart.com/knowledge-base/lms-crm-integration-v2/',
-    how: 'One reads your IndiaMART leads every 5 minutes with your Pull API key (paid IndiaMART seller plan).',
+  // B2B marketplaces
+  { kind: 'indiamart_push', name: 'IndiaMART (real time)', icon: '🛒', group: 'marketplace', status: 'ready', addable: true, docs: 'https://help.indiamart.com/knowledge-base/integration-of-indiamarts-lead-manager-crm-push-api-with-third-party-crms-real-time-push-of-leads/',
+    how: 'IndiaMART sends each new enquiry to your One link the moment it comes (Push API, paid seller plan).',
+    steps: ['Press Add: One makes a private link.', 'IndiaMART seller panel → Lead Manager → CRM Integration → Push API → choose "Other", paste the link as the Webhook Listener URL, confirm with the OTP.', 'Use IndiaMART\'s test option: the lead shows here within seconds.'] },
+  { kind: 'indiamart', name: 'IndiaMART (every 5 minutes)', icon: '🛒', group: 'marketplace', status: 'ready', addable: true, docs: 'https://help.indiamart.com/knowledge-base/lms-crm-integration-v2/',
+    how: 'One reads your IndiaMART leads every 5 minutes with your Pull API key (paid IndiaMART seller plan). Use this if you cannot set up the real-time link.',
     steps: ['IndiaMART seller panel → Lead Manager → ⋮ → Import/Export Leads → Pull API: generate the key (it comes to your email).', 'Paste the key here. New leads come in within 5 minutes; older ones (up to 7 days) on the first read.'] },
-  { kind: 'facebook', name: 'Facebook / Instagram lead ads', icon: '📣', group: 'native', status: 'needs_meta_review', addable: true, docs: 'https://developers.facebook.com/docs/graph-api/webhooks/getting-started/webhooks-for-leadgen',
+  { kind: 'justdial', name: 'JustDial', icon: '📞', group: 'marketplace', status: 'ready', addable: true,
+    how: 'JustDial sends your enquiries to your One link. JustDial has no self-serve screen: their team switches it on for you (paid listing).',
+    steps: ['Press Add: One makes a private link.', 'Send the link to your JustDial account manager and ask them to deliver leads to it.', 'When the first lead comes, check the fields (Settings on the source). Or use "Lead emails (rules)" with JustDial mails.'] },
+  { kind: 'tradeindia', name: 'TradeIndia', icon: '🏭', group: 'marketplace', status: 'guide', addable: false, via: 'email / Pabbly',
+    how: 'TradeIndia shows a "My Inquiry API" in the seller panel but publishes no documentation for it, so One has no direct connector yet. Bring the leads in by email rules or Pabbly / Zapier.',
+    steps: [...viaMail('TradeIndia'), 'Or: Pabbly / Zapier TradeIndia trigger → your One webhook link.'] },
+  { kind: 'exportersindia', name: 'ExportersIndia', icon: '🌐', group: 'marketplace', status: 'guide', addable: false, via: 'email',
+    how: 'No public lead API found. Enquiry mails can become leads by themselves.', steps: viaMail('ExportersIndia') },
+  { kind: 'sulekha', name: 'Sulekha', icon: '🧰', group: 'marketplace', status: 'guide', addable: false, via: 'email',
+    how: 'No public lead API found. Enquiry mails can become leads by themselves.', steps: viaMail('Sulekha') },
+  // ads and social
+  { kind: 'facebook', name: 'Facebook / Instagram lead ads', icon: '📣', group: 'ads', status: 'needs_meta_review', addable: true, docs: 'https://developers.facebook.com/docs/graph-api/webhooks/getting-started/webhooks-for-leadgen',
     how: 'Press Connect with Facebook and choose your Page: every lead form filled on Facebook or Instagram becomes a lead in seconds.',
     steps: ['Press Connect with Facebook (Leads → Lead sources) and choose the Page your ads run from.', 'One subscribes the Page to lead forms. Test with Meta\'s Lead Ads Testing Tool.'] },
-  { kind: 'google_ads', name: 'Google Ads lead forms', icon: '🔍', group: 'via', status: 'via_webhook', addable: false,
-    how: 'Google Ads sends lead form entries to a webhook: use your One webhook link. A one-click connector is planned.',
-    steps: ['Add a Webhook link source in One.', 'Google Ads → your lead form asset → Lead delivery → Webhook: paste the link and a key.'] },
-  { kind: 'tradeindia', name: 'TradeIndia', icon: '🏭', group: 'via', status: 'via_email', addable: false,
-    how: 'Use lead emails (Email app → Make lead) or Pabbly / Zapier with your webhook link. A direct connector is planned.', steps: ['Forward TradeIndia enquiries to your connected mailbox, or connect via Pabbly / Zapier to your webhook link.'] },
-  { kind: 'justdial', name: 'JustDial', icon: '📞', group: 'via', status: 'via_email', addable: false,
-    how: 'Use JustDial lead emails / SMS forwarding or Pabbly / Zapier with your webhook link. A direct connector is planned.', steps: ['Forward JustDial enquiries to your connected mailbox, or connect via Pabbly / Zapier to your webhook link.'] },
-  { kind: 'real_estate', name: 'Housing.com, 99acres, MagicBricks', icon: '🏠', group: 'via', status: 'via_email', addable: false,
-    how: 'Property portals send leads by email (and some to a CRM webhook on request): use the Email app or your webhook link.', steps: ['Ask the portal\'s account manager for webhook delivery to your One link, or forward lead emails to your connected mailbox.'] }
+  { kind: 'google_ads', name: 'Google Ads lead forms', icon: '🔍', group: 'ads', status: 'ready', addable: true, docs: 'https://developers.google.com/google-ads/webhook/docs/overview',
+    how: 'Google Ads sends every lead form entry to your One link with your key (Google\'s own webhook).',
+    steps: ['Press Add: One makes a link and a key.', 'Google Ads → your lead form asset → Lead delivery (webhook): paste the link as the webhook URL and the key as the key.', 'Press "Send test data" in Google Ads: One checks it (a test is not saved as a lead).'] },
+  { kind: 'linkedin', name: 'LinkedIn lead gen forms', icon: '💼', group: 'ads', status: 'guide', addable: false, via: 'Zapier / Pabbly', docs: 'https://learn.microsoft.com/en-us/linkedin/marketing/lead-sync/getting-access-leadsync',
+    how: 'LinkedIn\'s Lead Sync API needs a separate approval of One by LinkedIn (verified company page, review). Until then: Zapier / Pabbly LinkedIn trigger → your One webhook link.',
+    steps: viaHook('Zapier or Pabbly: trigger "New lead gen form response" (LinkedIn) → action "Webhook / POST" to your One link.') },
+  // property portals
+  { kind: 'portals', name: '99acres, MagicBricks, Housing.com, NoBroker, Square Yards', icon: '🏠', group: 'property', status: 'guide', addable: false, via: 'email / webhook on request',
+    how: 'Property portals mail every enquiry, and deliver to a CRM link only when their account manager sets it up (no self-serve API found). Both work with One.',
+    steps: [...viaMail('the portals you use'), 'Or: send your One webhook link to the portal\'s account manager and ask for webhook delivery; match the fields after the first lead.'] },
+  // calls
+  { kind: 'call', name: 'Call tracking: Exotel, MyOperator, Knowlarity, Servetel', icon: '☎️', group: 'calls', status: 'ready', addable: true, docs: 'https://developer.exotel.com/docs/app-bazaar/passthru-applet-guide',
+    how: 'Every call (or missed call) on your business number becomes a lead with the caller\'s number; a caller already known joins their lead.',
+    steps: ['Press Add and choose your provider: One makes a private link.', 'Exotel: in your call flow add a Passthru applet with the link (async). MyOperator: webhooks → add the link (after-call). Knowlarity / Servetel / others: add the link as the call webhook, and tell One which field has the caller\'s number if needed.', 'Make a test call.'] },
+  // forms and automation tools
+  { kind: 'typeform', name: 'Typeform', icon: '🟣', group: 'forms', status: 'ready', addable: true, docs: 'https://www.typeform.com/developers/webhooks/',
+    how: 'Each Typeform response becomes a lead; questions are matched by their titles (name, phone, email…).',
+    steps: ['Press Add: One makes a private link.', 'Typeform → your form → Connect → Webhooks → Add a webhook: paste the link and turn it on.', 'Press "Send test request" in Typeform, then check the fields here.'] },
+  { kind: 'wordpress', name: 'WordPress (Contact Form 7, WPForms, Elementor)', icon: '🧩', group: 'forms', status: 'guide', addable: false, via: 'webhook link',
+    how: 'Use the form plugin\'s webhook option (or Pabbly / Zapier) to send each entry to your One link.',
+    steps: viaHook('Elementor Pro: form → Actions After Submit → Webhook. WPForms: Webhooks add-on. Contact Form 7: a webhook plugin. Paste your One link.') },
+  { kind: 'google_forms', name: 'Google Forms / Jotform', icon: '📋', group: 'forms', status: 'guide', addable: false, via: 'webhook link',
+    how: 'Jotform has a Webhooks setting; Google Forms needs Pabbly / Zapier (or an Apps Script) to send entries to your One link.',
+    steps: viaHook('Jotform: Settings → Integrations → Webhooks → paste your One link. Google Forms: Pabbly / Zapier "New response" → POST to your One link.') },
+  { kind: 'pabbly', name: 'Pabbly Connect / Zapier / Make', icon: '⚙️', group: 'forms', status: 'guide', addable: false, via: 'webhook link',
+    how: 'Any app these tools support (thousands) can send leads to One: use their "Webhook / POST" action with your One link.',
+    steps: viaHook('In Pabbly / Zapier / Make: your trigger (new lead in X) → action "API / Webhook POST" → your One link, body as JSON (name, phone, email, product, city, message).') }
 ];
