@@ -41,6 +41,10 @@ const schema = z.object({
   META_LOGIN_APP_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/).optional()),
   META_LOGIN_APP_SECRET: optionalSecret,
   META_LOGIN_CONFIG_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/).optional()),
+  // N4 Leads: Facebook / Instagram lead ads. A Facebook Login for Business configuration (on META_APP_ID) asking for
+  // pages_show_list, pages_read_engagement, pages_manage_metadata, leads_retrieval, ads_management. Unset = the
+  // "Connect with Facebook" button of Lead Sources says it is not available yet.
+  META_LEADS_CONFIG_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/).optional()),
   META_GRAPH_VERSION: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^v\d+\.\d+$/).default('v21.0')), // check Meta's current supported version before launch
   // N2 step 2: where NEW workspaces keep products, price lists and prices: 'core' (the platform database, as before) or
   // 'app' (the Products app container, in the workspace's chosen store). Existing workspaces keep theirs until moved (step 4).

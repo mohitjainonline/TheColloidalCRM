@@ -6,6 +6,7 @@ import { manifest } from './manifest.js';
 import { AiGateway } from './gateway.js';
 import { AiError, type FetchLike } from './types.js';
 import { emailAssist } from './email-assist.js';
+import { leadAssist } from './lead-assist.js';
 import { aiHttpError, commandSchema, confirmBody, confirmProposal, createOrderProposal, extractItems, getProposal, listProposals, matchItems, rejectProposal, runCommand, viewProposal, visibleCustomer, type User } from './assistant.js';
 
 /** The app's stores: tables (or Sheet tabs) come from the records schema, so any engine works (R6). */
@@ -50,7 +51,9 @@ export function buildAiApp(o: { corePublicKey: KeyInput; stores: StoreManager; c
       email_assist: async (req) => {
         const store = await req.store();
         return ai(() => emailAssist({ gateway, core, withDb: (fn) => store.records(({ rec }) => fn(rec)) }, user(req), req.body));
-      }
+      },
+      // N4: the Leads app asks for a summary + next step, a follow-up draft or a score, for the person in the call
+      lead_assist: async (req) => ai(() => leadAssist({ gateway }, user(req), req.body))
     },
     routes: (app) => {
       // ------------------------------------------------------------ connection test and visibility

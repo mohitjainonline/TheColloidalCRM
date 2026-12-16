@@ -32,7 +32,7 @@ export const manifest = defineManifest({
   engines: ['postgres', 'mysql', 'sheets'],
   // sealed secrets (webhook / IndiaMART keys); Won → customer; products asked about; the team for routing and escalation;
   // the bell; AI help with the person's own AI key
-  permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'ai:lead_assist'],
+  permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist'],
   userPermissions: [
     { key: 'leads.read', label: 'See leads (whose: "Kya dikhe" → Leads)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'read_only'] },
     { key: 'leads.write', label: 'Add and update leads, log calls and follow-ups', roles: ['admin', 'sales_manager', 'salesperson', 'support'] },

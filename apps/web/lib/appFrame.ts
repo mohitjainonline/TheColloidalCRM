@@ -15,8 +15,9 @@
  *   await crm.action('payment_link', { invoiceId })  -> { status, data }: a few named actions of OTHER apps, allowed per app
  *                                         by the shell (FRAME_ACTIONS) and done with the person's own rights
  *   crm.copy('text')                    -> the shell copies text to the clipboard (the sandbox cannot)
- *   crm.external('https://wa.me/...')   -> the shell opens a link in a new tab; only WhatsApp (wa.me) and this site's own
- *                                         payment pages (/pay/...) are allowed (see safeExternal)
+ *   crm.external('https://wa.me/...')   -> the shell opens a link in a new tab; only WhatsApp (wa.me), this site's own
+ *                                         payment pages (/pay/...), its public lead forms and Facebook's login window
+ *                                         for Lead Sources are allowed (see safeExternal)
  *   crm.go('whatsapp', '/send/<id>')    -> opens another app's screen that the workspace has (same tab, the person's own
  *                                         rights apply there); the path follows the same rules as navigate
  */
@@ -104,6 +105,10 @@ export function safeExternal(url: unknown, origin: string): string | null {
   if (u.protocol !== 'https:' || u.username || u.password) return null;
   if (u.hostname === 'wa.me' && /^\/\d{6,15}$/.test(u.pathname)) return u.toString();
   if (u.origin === origin && /^\/pay\/[A-Za-z0-9_-]{64}$/.test(u.pathname) && !u.search) return u.toString();
+  // N4: Facebook's own login window (connect a Page for lead ads); it comes back to One's callback, which checks a signed state
+  if (u.hostname === 'www.facebook.com' && /^\/v\d+\.\d+\/dialog\/oauth$/.test(u.pathname) && u.searchParams.get('redirect_uri')?.startsWith(`${origin}/api/v1/leads/facebook/callback`)) return u.toString();
+  // N4: the business's own public lead form, opened to look at it
+  if (u.origin === origin && /^\/api\/public\/leads\/[0-9a-f-]{36}\/form\/[0-9a-f-]{36}$/.test(u.pathname) && !u.search) return u.toString();
   return null;
 }
 

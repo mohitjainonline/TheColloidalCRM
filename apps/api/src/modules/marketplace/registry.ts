@@ -96,7 +96,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here', 'Message templates (English + Hindi ready-made): approved by Meta, sent any time'] },
   // its own container (apps/ai, P18); the AI connections (keys) stay in core's vault
   { slug: 'ai', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
-    provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }],   // N7: the Email app's AI help, for the person who asks
+    provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }, { name: 'lead_assist', scope: 'ai:lead_assist', write: true }],   // N7 / N4: the Email and Leads apps' AI help, for the person who asks
     name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
     description: 'Your own AI account: one "Connect with OpenRouter" button (Claude, Gemini, OpenAI), or your own OpenAI / Claude / Gemini / Azure key. Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
@@ -114,6 +114,23 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     name: 'Email', icon: '✉️', tagline: 'Your business mailbox in One, with AI replies.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 199, trialDays: 14,
     description: 'Connect your business mailbox (Gmail, Zoho, Outlook, Hostinger, GoDaddy or any IMAP/SMTP) and read, reply and send from One. Mail is linked to your customers; each salesperson sees their customers\' mail, the owner the whole mailbox. AI drafts replies and templates with your own AI key; templates fill in names, invoices and UPI payment links.',
     adds: ['Email inbox: folders, threads, search, attachments', 'Reply, forward, send later, signature', 'Templates with variables ({{customer.name}}, {{pay_link}} …)', 'AI reply drafts, summaries and templates (with the AI assistant)', 'Mail on each customer'] },
+  // its own container (apps/leads, N4): leads from every source, pipeline, assignment rules, follow-ups, dynamic forms
+  { slug: 'leads', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+    permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist'],
+    provides: [{ name: 'hook', scope: 'leads:inbound', write: true }, { name: 'form_page', scope: 'leads:inbound' }, { name: 'form_submit', scope: 'leads:inbound', write: true },
+      { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' }],
+    emits: ['lead.created', 'lead.updated', 'lead.won'], consumes: ['whatsapp.unknown_contact'],
+    userPermissions: [
+      { key: 'leads.read', label: 'See leads (whose: "Kya dikhe" → Leads)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'read_only'] },
+      { key: 'leads.write', label: 'Add and update leads, log calls and follow-ups', roles: ['admin', 'sales_manager', 'salesperson', 'support'] },
+      { key: 'leads.assign', label: 'Give leads to people (within their team)', roles: ['admin', 'sales_manager'] },
+      { key: 'leads.manage', label: 'Lead sources, assignment rules, stages and forms', roles: ['admin'] },
+      { key: 'leads.export', label: 'Download leads (CSV)', roles: ['admin'] }],
+    visibility: [{ key: 'leads', label: 'Leads (their own, their team\'s, everyone below them, or all)', switches: [{ key: 'leads_unassigned', label: 'See leads nobody has yet' }] }],
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'Leads', path: '/', icon: '🎯' }, { label: 'Lead sources', path: '/sources', icon: '🔌' }] },
+    name: 'Leads', icon: '🎯', tagline: 'Every enquiry, from every source, followed up.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 299, trialDays: 14,
+    description: 'All your enquiries in one place: IndiaMART, Facebook / Instagram lead ads, your website or any tool (webhook link, Pabbly, Zapier), your own web form, CSV files and new WhatsApp numbers. Your own stages and fields, leads given to the right team automatically (round-robin or least busy), follow-up reminders and escalation, and one click from Won to customer. AI summaries, follow-up drafts and scores with your own AI key.',
+    adds: ['Leads list and pipeline (kanban)', 'Lead Sources: webhook, CSV, web form, WhatsApp, email, IndiaMART, Facebook / Instagram lead ads', 'Assignment rules by product, source or city', 'Follow-ups, reminders and escalation', 'Your own fields and public forms', 'Won → customer'] },
   // its own container (apps/webhooks, P19): consumes every public event from the bus; secrets sealed by core's vault
   { slug: 'webhooks', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault'],
     provides: [{ name: 'deliver', scope: 'webhooks:deliver', write: true }, { name: 'counts', scope: 'webhooks:read' }],

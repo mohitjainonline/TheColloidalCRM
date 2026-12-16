@@ -94,6 +94,12 @@ const lifecycleTimer = setInterval(() => { billing.runLifecycle().catch((e) => c
 const webhookTimer = setInterval(() => { pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'webhooks', 'deliver').catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 10000);
 
 // Email (N7): new mail into each business's index and scheduled mail sent; the app reads a mailbox at most every 2 minutes
+// N4: the Leads app's tick every minute (follow-up reminders, escalation up the reporting line, IndiaMART reads)
+let leadsBusy = false;
+const leadsTimer = setInterval(() => {
+  if (leadsBusy) return; leadsBusy = true;
+  pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'leads', 'tick').catch((e) => console.error('leads tick failed', (e as Error).message)).finally(() => { leadsBusy = false; });
+}, 60_000);
 let emailBusy = false;
 const emailTimer = setInterval(() => {
   if (emailBusy) return; emailBusy = true;
@@ -115,6 +121,7 @@ const shutdown = async () => {
   clearInterval(inboundTimer);
   clearInterval(webhookTimer);
   clearInterval(emailTimer);
+  clearInterval(leadsTimer);
   clearInterval(lifecycleTimer);
   clearInterval(busTimer);
   await boss.stop({ graceful: true });

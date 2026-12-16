@@ -23,6 +23,8 @@ export interface WhatsappDeps extends AppOpDeps {
   appSecret?: string;        // META_APP_SECRET (signature check)
   verifyToken?: string;      // META_WEBHOOK_VERIFY_TOKEN (subscription handshake)
   meta?: MetaGraph;          // Embedded Signup (P33): META_APP_ID + META_APP_SECRET + META_ES_CONFIG_ID
+  /** N4: Meta's "leadgen" changes (object "page") on the same webhook address go to the Leads app (Facebook / Instagram lead ads) */
+  leadgen?: (body: unknown) => Promise<unknown>;
 }
 
 const uuid = z.string().uuid();
@@ -62,6 +64,11 @@ export async function whatsappRoutes(app: FastifyInstance, d: WhatsappDeps): Pro
       if (!verifyMetaSignature(raw, req.headers['x-hub-signature-256'], d.appSecret)) throw new AppError(401, 'invalid_signature', 'Signature verification failed');
       let body: unknown;
       try { body = JSON.parse(raw); } catch { throw new AppError(400, 'bad_payload', 'Invalid JSON'); }
+      // N4: Facebook / Instagram lead ads come to the same address (object "page", field "leadgen")
+      if ((body as { object?: unknown })?.object === 'page') {
+        const r = d.leadgen ? await d.leadgen(body) : { handled: 0 };
+        return reply.status(200).send({ received: true, leadgen: r });
+      }
       const { messages, statuses, templates } = parseMetaWebhook(body);
 
       // group by workspace, keeping the order of the messages

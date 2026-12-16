@@ -15,6 +15,7 @@ import { catalogRoutes } from './modules/catalog/routes.js';
 import { pricingRoutes } from './modules/pricing/routes.js';
 import { goneRoutes } from './modules/gone/routes.js';
 import { connectionRoutes } from './modules/integrations/routes.js';
+import { handleLeadgen, leadsInternalRoutes, leadsPublicRoutes, type FacebookLeadsConfig } from './modules/leads-public/routes.js';
 import { whatsappRoutes } from './modules/whatsapp/routes.js';
 import { aiConnectionRoutes } from './modules/ai/routes.js';
 import { dataStoreRoutes } from './modules/datastore/routes.js';
@@ -211,7 +212,17 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
   await aiConnectionRoutes(app, { pool });
   // WhatsApp: core keeps Meta's one webhook address and the number registry; the rest is the WhatsApp app's (P17)
-  await whatsappRoutes(app, { pool, adminPool, vault, gate, signingKey, ...appTarget, appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN,
+  // Leads (N4): webhook links, public forms, Facebook / Instagram lead ads (Page tokens in the vault), the team list for apps
+  const fbLeads: FacebookLeadsConfig = { appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_LEADS_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION, publicUrl: config.PUBLIC_APP_URL, masterKey: config.MASTER_KEY };
+  const leadsDeps = { gate, signingKey, adminPool, vault, facebook: fbLeads, metaFetch, ...appTarget };
+  await leadsPublicRoutes(app, leadsDeps);
+  const leadKeys = parseAppKeys(config.APP_PUBLIC_KEYS);
+  await leadsInternalRoutes(app, { adminPool, vault, facebook: fbLeads, metaFetch, caller: async (req) => {
+    const c = appCaller(leadKeys, req);
+    if (!(await gate.access(c.tenantId, c.slug))) throw new AppError(403, 'app_not_subscribed', 'This workspace does not have the calling app');
+    return c;
+  } });
+  await whatsappRoutes(app, { pool, adminPool, vault, gate, signingKey, ...appTarget, appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN, leadgen: (body: unknown) => handleLeadgen(leadsDeps, body),
     meta: new MetaGraph({ appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_ES_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION }, metaFetch) });
   // payment gateways' webhook: the public address stays here, the work is done by the Online payments app (P16)
   await paymentWebhookRoutes(app, { adminPool, vault, gate, signingKey, ...appTarget });

@@ -128,7 +128,7 @@ export function buildLeadsApp(o: LeadsAppOptions) {
     ...(s.kind === 'webhook' ? { url: null } : {}) });
 
   return createAppServer({
-    manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger,
+    manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: new URL('../ui', import.meta.url).pathname,
     events: {},
     recordEvents: {
       // WhatsApp: an unknown number wrote to the business (when this source is on)
