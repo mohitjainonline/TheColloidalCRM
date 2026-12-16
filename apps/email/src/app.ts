@@ -490,6 +490,18 @@ export function buildEmailApp(o: EmailAppOptions) {
         return { thread: threadView(t, cust.names), messages: unique.map((x) => ({ id: x.id, from: { address: x.from_addr, name: x.from_name }, to: arr(x.to_addrs), cc: arr(x.cc_addrs), subject: x.subject,
           date: x.date, seen: x.seen, flagged: x.flagged, snippet: x.snippet, attachments: arr(x.attachments), outgoing: !!x.outgoing, folder: x.folder })) };
       });
+      // N4: a lead from this mail (the Leads app, source "Email" switched on there): the first incoming sender, subject, text
+      app.post('/threads/:id/lead', async (req) => {
+        requirePerm(req.ctx, 'email.read');
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        await visibleThread(req, id);
+        const msgs = await (await req.store()).records(({ rec }) => rec.find('messages', { thread_id: id }, { orderBy: [['date', 'asc']] }));
+        const first = msgs.find((x) => !x.outgoing) ?? msgs[0];
+        if (!first) throw new HttpError(404, 'not_found', 'Mail not found');
+        return core.call<{ lead: { id: string; number: string }; duplicate: boolean }>('leads', '/from_email', { tenantId: req.ctx.tenantId, method: 'POST', userId: req.ctx.userId ?? undefined,
+          body: { from: { address: String(first.from_addr ?? ''), name: String(first.from_name ?? '') }, subject: String(first.subject ?? ''), text: String(first.snippet ?? ''), threadId: id } })
+          .catch((e: unknown) => { const m = e instanceof Error ? e.message : ''; if (/app_not_subscribed/.test(m)) throw new HttpError(409, 'no_leads_app', 'Add the Leads app first (App Store → Leads).'); throw e; });
+      });
       // the full message, from the mail server (not kept in One); HTML made safe; marked read
       app.get('/messages/:id/body', async (req) => {
         requirePerm(req.ctx, 'email.read');

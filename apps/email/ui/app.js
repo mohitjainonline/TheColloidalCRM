@@ -143,6 +143,7 @@ async function openThread(id) {
     h('button', { class: 'back', onclick: () => { layout.classList.remove('reading'); crm.navigate('/'); } }, '‹ Back'),
     can('email.send') ? h('button', { class: 'primary', onclick: () => compose({ replyTo: last, threadId: id, all: false }) }, '↩ Reply') : null,
     can('email.send') && (last.to.length + last.cc.length) > 1 ? h('button', { onclick: () => compose({ replyTo: last, threadId: id, all: true }) }, '↩ Reply all') : null,
+    (ctx.apps || []).includes('leads') && can('leads.write') ? h('button', { onclick: safe(async () => { const r = await api(`/threads/${id}/lead`, { method: 'POST', body: {} }); crm.toast(r.duplicate ? `Already a lead: ${r.lead.number} (added to it)` : `Lead ${r.lead.number} made`); }) }, '🎯 Make lead') : null,
     can('email.send') ? h('button', { onclick: () => compose({ forward: last }) }, '↪ Forward') : null,
     can('ai.use') ? h('button', { onclick: safe(async () => { const r = await api('/ai/summary', { method: 'POST', body: { threadId: id } }); showSummary(r.text); }) }, '✨ Summary') : null,
     can('ai.use') && t.customers.length && can('order.create') ? h('button', { onclick: safe(async () => { await api('/ai/order', { method: 'POST', body: { threadId: id } }); crm.toast('Order draft made. Check and confirm it on the Assistant page.'); }) }, '🧾 Order draft') : null,

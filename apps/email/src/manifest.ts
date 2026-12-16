@@ -14,7 +14,7 @@ export const manifest = defineManifest({
   engines: ['postgres', 'mysql', 'sheets'],
   // the mailbox password is sealed by core's vault; customers to link mail to; orders / invoices / pay links for
   // template variables; the AI app writes drafts with the person's own AI key; the bell for new mail
-  permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist'],
+  permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create'],
   userPermissions: [
     { key: 'email.read', label: 'Read email (whose mail: "Kya dikhe" → Email)', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support', 'read_only'] },
     { key: 'email.send', label: 'Send email and use templates', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support'] },
