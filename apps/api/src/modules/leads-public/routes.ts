@@ -116,10 +116,12 @@ export async function leadsInternalRoutes(app: FastifyInstance, d: { adminPool: 
 // ------------------------------------------------------------------ public
 export async function leadsPublicRoutes(app: FastifyInstance, d: LeadsPublicDeps): Promise<void> {
   const fetchImpl = d.metaFetch ?? fetch;
-  const backTo = (q: string) => `${d.facebook.publicUrl.replace(/\/$/, '')}/app/x/leads/sources?${q}`;
+  const backTo = (q: string) => { const code = new URLSearchParams(q).get('fb') ?? 'error'; return `${d.facebook.publicUrl.replace(/\/$/, '')}/app/x/leads/sources/fb-${code}`; };
 
   await app.register(async (scope) => {
     // the webhook signature (if used) is over the RAW body, so every body arrives as text
+    for (const ct of ['application/json', 'application/x-www-form-urlencoded', 'text/plain'] as const)
+      scope.addContentTypeParser(ct, { parseAs: 'string', bodyLimit: 262_144 }, (_req, body, done) => done(null, body));
     scope.addContentTypeParser('*', { parseAs: 'string', bodyLimit: 262_144 }, (_req, body, done) => done(null, body));
 
     scope.post('/public/leads/:tid/hook/:sourceId', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
