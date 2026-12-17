@@ -252,7 +252,7 @@ async function renderLead(id) {
   }
 }
 const actLabel = (a) => ({ created: '🆕 Came in', again: '🔁 Came again', assigned: `👤 Given to ${a.detail?.to ? personName(a.detail.to) : 'nobody'}`, stage: `➡️ ${stageOf(a.detail?.to).label}`, won: '🏆 Won', lost: '✖ Lost',
-  call: callLabel(a), whatsapp: `💬 WhatsApp${a.detail?.direction === 'out' ? ' sent' : ''}${a.detail?.error ? ' · not sent' : ''}`, email: `✉️ Email${a.detail?.direction === 'out' ? ' sent' : ''}`, meeting: '🤝 Meeting', note: '📝 Note', followup: '⏰ Follow-up set', escalated: '⚠️ Follow-up missed: told the manager', customer: `✓ Customer ${a.detail?.code || ''}` })[a.kind] || a.kind;
+  call: callLabel(a), whatsapp: `💬 WhatsApp${a.detail?.direction === 'out' ? ' sent' : ''}${a.detail?.error ? ' · not sent' : ''}`, email: `✉️ Email${a.detail?.direction === 'out' ? ' sent' : ''}`, meeting: '🤝 Meeting', note: '📝 Note', followup: '⏰ Follow-up set', escalated: '⚠️ Follow-up missed: told the manager', customer: `✓ Customer ${a.detail?.code || ''}`, campaign: `📣 Campaign ${a.detail?.channel === 'email' ? '(email)' : '(WhatsApp)'}` })[a.kind] || a.kind;
 
 const OUTCOMES = [['connected', 'Spoke'], ['no_answer', 'No answer'], ['busy', 'Busy'], ['callback', 'Asked to call back'], ['not_interested', 'Not interested'], ['wrong_number', 'Wrong number']];
 const OUTCOME_TEXT = { ...Object.fromEntries(OUTCOMES), failed: 'Call failed', dialing: 'Calling…' };

@@ -15,7 +15,9 @@ export const manifest = defineManifest({
   // customers, products and prices are core's; the access token comes from core's vault; orders are the Inventory app's
   permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr', 'payments:pay_link'],
   // core receives Meta's webhook (one address for the platform) and forwards each workspace's part; its worker asks for retries
-  provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }, { name: 'lead_thread', scope: 'whatsapp:lead', write: true }, { name: 'lead_send', scope: 'whatsapp:lead', write: true }],
+  provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }, { name: 'lead_thread', scope: 'whatsapp:lead', write: true }, { name: 'lead_send', scope: 'whatsapp:lead', write: true },
+    // the Marketing app (N5): templates, campaign messages, statuses / replies, AI-drafted templates
+    { name: 'mkt_templates', scope: 'whatsapp:marketing' }, { name: 'mkt_send', scope: 'whatsapp:marketing', write: true }, { name: 'mkt_status', scope: 'whatsapp:marketing' }, { name: 'mkt_template_create', scope: 'whatsapp:marketing', write: true }],
   // product changes go to the WhatsApp catalog (when one is set up)
   events: { emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'] },
   ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp templates', path: '/templates', icon: '📝' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },

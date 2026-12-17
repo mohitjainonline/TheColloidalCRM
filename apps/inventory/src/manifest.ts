@@ -23,7 +23,8 @@ export const manifest = defineManifest({
     { name: 'customer_summary', scope: 'inventory:read' },
     { name: 'list_invoices', scope: 'inventory:read' },
     { name: 'get_invoice', scope: 'inventory:read' },
-    { name: 'counts', scope: 'inventory:read' }
+    { name: 'counts', scope: 'inventory:read' },
+    { name: 'customer_stats', scope: 'inventory:read' }
   ],
   // N1: a permission for people, checked by this app (opening stock is a one-time, sensitive entry)
   userPermissions: [{ key: 'inventory.opening_stock', label: 'Enter opening stock', roles: ['admin', 'inventory_manager'] }],

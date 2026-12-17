@@ -288,7 +288,7 @@ export function buildEmailApp(o: EmailAppOptions) {
 
   // ------------------------------------------------------------ sending
   type SendInput = z.infer<typeof sendBody>;
-  async function deliver(tid: string, m: Row, b: SendInput, userId: string | null, attachments: { filename: string; content: Buffer; contentType?: string }[] = []) {
+  async function deliver(tid: string, m: Row, b: SendInput, userId: string | null, attachments: { filename: string; content: Buffer; contentType?: string }[] = [], headers?: Record<string, string>) {
     const store = await stores.forTenant(tid);
     let inReplyTo: string | null = null; let references: string[] = []; let threadId = b.threadId ?? null;
     if (b.replyTo) {
@@ -301,7 +301,7 @@ export function buildEmailApp(o: EmailAppOptions) {
     const from = { address: String(m.email), name: (m.display_name as string | null) ?? '' };
     const text = m.signature ? `${b.text}\n\n-- \n${m.signature}` : b.text;
     const domain = String(m.email).split('@')[1] ?? 'one.local';
-    const { raw, messageId } = await compose({ from, to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text, html: b.html ? `${b.html}${m.signature ? `<br><br>-- <br>${textToHtml(String(m.signature))}` : ''}` : undefined, inReplyTo, references, attachments }, domain);
+    const { raw, messageId } = await compose({ from, to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text, html: b.html ? `${b.html}${m.signature ? `<br><br>-- <br>${textToHtml(String(m.signature))}` : ''}` : undefined, inReplyTo, references, attachments, headers }, domain);
     const a = await account(tid, m);
     try { await driver.send(a, raw, { from: from.address, to: [...b.to, ...b.cc, ...b.bcc].map((x) => x.address) }); }
     catch (e) { throw new HttpError(502, 'send_failed', `The mail server did not send it (${serverReason(e)}).`); }
@@ -453,6 +453,22 @@ export function buildEmailApp(o: EmailAppOptions) {
         const r = await deliver(req.ctx.tenantId, m, { to: [b.to], cc: [], bcc: [], subject: b.subject, text: b.text, threadId: b.threadId, replyTo: b.replyTo, attachments: [] }, req.ctx.userId ?? null);
         if (r.threadId) await store.records(({ rec }) => rec.update('threads', { id: r.threadId as string }, { lead_id: b.leadId, lead_name: b.leadName }));
         return { sent: true, ...r };
+      },
+      // the Marketing app (N5): one campaign mail to one person, from the business mailbox, with a one-click unsubscribe
+      // (List-Unsubscribe + List-Unsubscribe-Post, RFC 8058) and the unsubscribe link at the end of the text
+      mkt_send: async (req) => {
+        const b = z.object({ to: addr, subject: z.string().trim().min(1).max(250), text: z.string().trim().min(1).max(50_000), unsubscribeUrl: z.string().url().max(500) }).strict().parse(req.body);
+        const store = await req.store();
+        const m = await store.records(({ rec }) => mailboxOf(rec));
+        if (!m) throw new HttpError(422, 'no_mailbox', 'Connect your business mailbox first (Email app).');
+        const text = `${b.text}\n\n--\nDo not want these emails? Unsubscribe: ${b.unsubscribeUrl}`;
+        const r = await deliver(req.ctx.tenantId, m, { to: [b.to], cc: [], bcc: [], subject: b.subject, text, attachments: [] }, req.ctx.userId ?? null, [],
+          { 'List-Unsubscribe': `<${b.unsubscribeUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click', Precedence: 'bulk' });
+        return { sent: true, ...r };
+      },
+      mkt_status: async (req) => {
+        const m = await (await req.store()).records(({ rec }) => mailboxOf(rec));
+        return { connected: !!m, mailbox: m?.email ?? null };
       },
       // core's worker: new mail and due scheduled mail, for one business
       sync: async (req) => {

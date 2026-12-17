@@ -697,6 +697,33 @@ export function buildLeadsApp(o: LeadsAppOptions) {
           provider: r.provider, reason: 'read', status: 'done', lead_id: x.lead.id as string, created_at: now(), handled_at: now(), handled_by: null }));
         return { status: x.duplicate ? 'duplicate' : 'created', number: x.lead.number };
       },
+      // the Marketing app (N5): the leads the person sees (their "Kya dikhe" → Leads, signed in by core), for segments and
+      // a campaign's result (stage now, won); and "campaign sent" on each lead's timeline
+      mkt_leads: async (req) => {
+        const b = z.object({ ids: z.array(uuid).max(5000).optional() }).strict().parse(req.body ?? {});
+        const c = ctxOf(req);
+        return read(req, async (rec) => {
+          const st = await stages(rec);
+          const rows = (b.ids ? await rec.find('leads', { id: { in: b.ids.length ? b.ids : ['00000000-0000-0000-0000-000000000000'] } }) : await rec.find('leads', { deleted_at: null }))
+            .filter((l) => !l.deleted_at && seesLead(c, l));
+          return { stages: st.map((x) => ({ key: x.key, label: x.label, kind: x.kind, position: x.position })), fields: (await listFields(rec)).map((f) => ({ key: f.key, label: f.label, type: f.type, options: f.options ?? null })),
+            data: rows.map((l) => ({ id: l.id, number: l.number, name: l.name, phone: l.phone ?? null, email: l.email ?? null, company: l.company ?? null, city: l.city ?? null, source: l.source,
+              productId: l.product_id ?? null, productName: l.product_name ?? null, stage: l.stage, assignedUserId: l.assigned_user_id ?? null, teamId: l.team_id ?? null, value: l.value ?? null,
+              score: l.score ?? null, lastActivityAt: l.last_activity_at ?? null, createdAt: l.created_at, wonAt: l.won_at ?? null, customerId: l.customer_id ?? null, custom: obj(l.custom) })) };
+        });
+      },
+      mkt_activity: async (req) => {
+        const b = z.object({ leadIds: z.array(uuid).min(1).max(500), title: z.string().trim().min(1).max(200), channel: z.enum(['whatsapp', 'email']), campaignId: uuid }).strict().parse(req.body);
+        return (await req.store()).records(async ({ rec }) => {
+          const at = now(); let n = 0;
+          for (const l of await rec.find('leads', { id: { in: b.leadIds } })) {
+            if (l.deleted_at) continue;
+            await rec.insert('activities', { id: uuidv7(), lead_id: l.id as string, kind: 'campaign', body: b.title, detail: { channel: b.channel, campaignId: b.campaignId, direction: 'out' } as Row[string], by_user: req.ctx.userId ?? null, at });
+            n++;
+          }
+          return { logged: n };
+        });
+      },
       count: async (req) => ({ leads: await (await req.store()).records(async ({ rec }) => (await rec.find('leads', { deleted_at: null })).filter((l) => seesLead(ctxOf(req), l)).length) })
     }
   });

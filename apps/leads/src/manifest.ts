@@ -21,7 +21,10 @@ export const OPS = [
   { name: 'count', scope: 'leads:read', write: false },
   // the Email app: which mails count (the business's rules) and each matching lead email
   { name: 'mail_rules', scope: 'leads:mail', write: false },
-  { name: 'mail_in', scope: 'leads:mail', write: true }
+  { name: 'mail_in', scope: 'leads:mail', write: true },
+  // the Marketing app (N5): leads for segments / results, "campaign sent" on the timeline
+  { name: 'mkt_leads', scope: 'leads:marketing', write: false },
+  { name: 'mkt_activity', scope: 'leads:marketing', write: true }
 ];
 
 export const manifest = defineManifest({

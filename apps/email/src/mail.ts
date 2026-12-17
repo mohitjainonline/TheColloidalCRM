@@ -44,6 +44,8 @@ export interface Outgoing {
   from: Addr; to: Addr[]; cc: Addr[]; bcc: Addr[]; subject: string; text: string; html?: string;
   inReplyTo?: string | null; references?: string[]; attachments?: { filename: string; content: Buffer; contentType?: string }[];
   messageId?: string;
+  /** extra headers (e.g. a campaign's List-Unsubscribe / List-Unsubscribe-Post, N5) */
+  headers?: Record<string, string>;
 }
 
 const fmt = (a: Addr) => (a.name ? { name: a.name, address: a.address } : a.address);
@@ -55,7 +57,7 @@ export async function compose(m: Outgoing, domain: string): Promise<{ raw: Buffe
     from: fmt(m.from), to: m.to.map(fmt), cc: m.cc.map(fmt), bcc: m.bcc.map(fmt), subject: m.subject, text: m.text, html: m.html,
     messageId, inReplyTo: m.inReplyTo ?? undefined, references: m.references?.length ? m.references : undefined,
     attachments: m.attachments?.map((x) => ({ filename: x.filename, content: x.content, contentType: x.contentType })),
-    headers: { 'X-Mailer': 'One by The Colloidal' }
+    headers: { 'X-Mailer': 'One by The Colloidal', ...(m.headers ?? {}) }
   });
   // Bcc is kept out of the headers (nodemailer leaves it out of the built message by default)
   const raw = await new Promise<Buffer>((res, rej) => mail.compile().build((e: Error | null, b: Buffer) => (e ? rej(e) : res(b))));

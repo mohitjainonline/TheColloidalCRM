@@ -119,6 +119,36 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const due = parseScaled(String(inv.total), 2) - parseScaled(String(inv.amount_paid), 2);
         return { invoiceId, invoiceNo: inv.invoice_no, customerId: inv.customer_id, status: inv.status, total: inv.total, amountPaid: inv.amount_paid, due: formatScaled(due, 2), currency: 'INR' };
       },
+      // the Marketing app (N5): what each customer bought (orders not cancelled) and what they owe on the ledger, for
+      // segments ("no order for 60 days", "bought paint", "spent over 50,000") and a campaign's result (orders since it went out)
+      customer_stats: async (req) => {
+        const b = z.object({ customerIds: z.array(uuid).max(5000).optional(), since: z.string().datetime().optional(), until: z.string().datetime().optional() }).strict().parse(req.body ?? {});
+        return (await req.store()).records(async ({ rec }) => {
+          const where: Record<string, unknown> = { status: { ne: 'cancelled' } };
+          if (b.customerIds) where.customer_id = { in: b.customerIds.length ? b.customerIds : ['00000000-0000-0000-0000-000000000000'] };
+          let orders = await rec.find('orders', where as never);
+          if (b.since) orders = orders.filter((o) => new Date(o.created_at as Date).getTime() >= Date.parse(b.since!));
+          if (b.until) orders = orders.filter((o) => new Date(o.created_at as Date).getTime() < Date.parse(b.until!));
+          const lines = orders.length ? await rec.find('order_lines', { order_id: { in: orders.map((o) => o.id) } }) : [];
+          const byOrder = new Map<string, Set<string>>();
+          for (const l of lines) { const set = byOrder.get(l.order_id as string) ?? new Set<string>(); set.add(l.product_id as string); byOrder.set(l.order_id as string, set); }
+          const out = new Map<string, { customerId: string; orders: number; total: bigint; lastOrderAt: string | null; productIds: Set<string> }>();
+          for (const o of orders) {
+            const c = out.get(o.customer_id as string) ?? { customerId: o.customer_id as string, orders: 0, total: 0n, lastOrderAt: null, productIds: new Set<string>() };
+            c.orders++; c.total += parseScaled(String(o.total), 2);
+            const at = new Date(o.created_at as Date).toISOString();
+            if (!c.lastOrderAt || at > c.lastOrderAt) c.lastOrderAt = at;
+            for (const p of byOrder.get(o.id as string) ?? []) c.productIds.add(p);
+            out.set(o.customer_id as string, c);
+          }
+          // the ledger (invoices − payments); the customer's opening balance is added by the caller
+          const lw: Record<string, unknown> = b.customerIds ? { customer_id: { in: b.customerIds.length ? b.customerIds : ['00000000-0000-0000-0000-000000000000'] } } : {};
+          const due = new Map<string, bigint>();
+          for (const e of await rec.find('ledger_entries', lw as never)) due.set(e.customer_id as string, (due.get(e.customer_id as string) ?? 0n) + parseScaled(String(e.debit), 2) - parseScaled(String(e.credit), 2));
+          const ids = new Set([...out.keys(), ...due.keys()]);
+          return { data: [...ids].map((id) => { const c = out.get(id); return { customerId: id, orders: c?.orders ?? 0, total: formatScaled(c?.total ?? 0n, 2), lastOrderAt: c?.lastOrderAt ?? null, productIds: [...(c?.productIds ?? [])], ledgerDue: formatScaled(due.get(id) ?? 0n, 2) }; }) };
+        });
+      },
       counts: async (req) => (await req.store()).records(async ({ rec }) => ({
         orders: await rec.count('orders'),
         invoices: await rec.count('invoices', { type: 'invoice' })

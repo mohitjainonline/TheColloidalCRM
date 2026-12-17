@@ -313,6 +313,39 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         if (req.ctx.userId && !can(req.ctx, 'comms.send')) throw new HttpError(403, 'forbidden', 'Needs permission comms.send to send WhatsApp messages');
         return leads.send(req.ctx.tenantId, req.body, req.ctx.userId ?? null);
       },
+      // ---- the Marketing app (N5): approved templates, one campaign message, statuses / replies, an AI-drafted template
+      mkt_templates: async (req) => {
+        const conns = (await core.connections.list(req.ctx.tenantId, 'whatsapp').catch(() => [])).filter((c) => c.secrets.accessToken && c.config.waAccountId);
+        return { connected: conns.length > 0, data: conns.length ? await templates.approved(req.ctx.tenantId) : [] };
+      },
+      mkt_template_create: async (req) => templates.createTemplate(req.ctx.tenantId, req.body),
+      // one approved template to one recipient of a campaign: a customer (One fills the CRM values) or a lead (by number).
+      // WhatsApp's rules stay here: STOP, offers (MARKETING) only to those who wrote, an approved template only.
+      mkt_send: async (req) => {
+        const b = z.object({ kind: z.enum(['customer', 'lead']), templateId: z.string().regex(/^\d{1,30}$/), customerId: uuid.optional(),
+          lead: z.object({ phone: z.string().regex(/^\+\d{8,15}$/), leadId: uuid, leadName: z.string().trim().min(1).max(200) }).optional(),
+          values: z.record(z.string().max(40), z.string().max(1000)).default({}) }).strict().parse(req.body);
+        if (b.kind === 'customer') {
+          if (!b.customerId) throw new HttpError(400, 'invalid_input', 'customerId is required');
+          return templates.sendTemplate(req.ctx, b.templateId, { customerId: b.customerId, values: b.values }, (e) => req.log.error({ err: e }, 'whatsapp send failed'));
+        }
+        if (!b.lead) throw new HttpError(400, 'invalid_input', 'lead is required');
+        return leads.send(req.ctx.tenantId, { ...b.lead, templateId: b.templateId, values: b.values }, req.ctx.userId ?? null);
+      },
+      // where campaign messages are now: queued / sent / delivered / read / failed, and whether the person wrote back after it
+      mkt_status: async (req) => {
+        const { ids } = z.object({ ids: z.array(uuid).min(1).max(500) }).strict().parse(req.body);
+        return (await req.store()).records(async ({ rec }) => {
+          const msgs = await rec.find('messages', { id: { in: ids } });
+          const convIds = [...new Set(msgs.map((m) => m.conversation_id as string))];
+          const ins = convIds.length ? await rec.find('messages', { conversation_id: { in: convIds }, direction: 'in' }) : [];
+          return { data: msgs.map((m) => {
+            const after = ins.filter((x) => x.conversation_id === m.conversation_id && new Date(x.created_at as Date).getTime() > new Date(m.created_at as Date).getTime())
+              .sort((x, y) => new Date(x.created_at as Date).getTime() - new Date(y.created_at as Date).getTime())[0];
+            return { id: m.id, status: m.status, error: m.error ?? null, repliedAt: after?.created_at ?? null, reply: after ? String(after.body ?? '').slice(0, 300) : null };
+          }) };
+        });
+      },
       // core's worker: retry what is still queued
       flush: async (req) => {
         if (req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform asks for this.');
