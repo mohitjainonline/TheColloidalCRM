@@ -13,6 +13,9 @@ import { RazorpayPlatformHttp } from './modules/saas-billing/razorpay.js';
 import { EventBus, bridgeLegacyEvent } from './modules/bus/bus.js';
 import { loadSigningKey, parseEndpoints } from './modules/gateway/gateway.js';
 import { parseDevApps } from './modules/marketplace/registry.js';
+import { GoogleSheets } from './modules/datastore/google.js';
+import { AdminDriveBackups } from './modules/admin/drive-backups.js';
+import path from 'node:path';
 
 /**
  * Background worker: same codebase/image as the API.
@@ -121,9 +124,20 @@ const inboundTimer = setInterval(() => {
     .catch((e) => console.error('inbound buffer failed', (e as Error).message)).finally(() => { inboundBusy = false; });
 }, 15000);
 
+// N13: the encrypted backup set the host prepared (weekly, or "Send a backup now") goes to the owner's Google Drive
+const adminDrive = new AdminDriveBackups({ adminPool, vault, platformDir: config.PLATFORM_DIR ?? path.join(config.STORAGE_LOCAL_PATH, '_platform'),
+  google: new GoogleSheets({ adminPool, vault, config: { clientId: config.GOOGLE_CLIENT_ID, clientSecret: config.GOOGLE_CLIENT_SECRET, redirectUrl: config.GOOGLE_REDIRECT_URL } }) });
+let backupBusy = false;
+const backupTimer = setInterval(() => {
+  if (backupBusy) return; backupBusy = true;
+  adminDrive.runPending('schedule').then((r) => { if (r.uploaded) console.log('offsite backup uploaded', r.uploaded); if (r.error) console.error('offsite backup failed', r.error); })
+    .catch((e) => console.error('offsite backup failed', (e as Error).message)).finally(() => { backupBusy = false; });
+}, 5 * 60_000);
+
 const shutdown = async () => {
   stopping = true;
   clearInterval(flushTimer);
+  clearInterval(backupTimer);
   clearInterval(inboundTimer);
   clearInterval(webhookTimer);
   clearInterval(emailTimer);

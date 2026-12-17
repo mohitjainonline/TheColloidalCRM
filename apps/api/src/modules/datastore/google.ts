@@ -38,9 +38,10 @@ export class GoogleSheets {
   /** The public address the web app is served from (people are sent back there after Google). */
   get redirectOrigin(): string { return this.d.config.redirectUrl ?? ''; }
 
-  /** Who started this connect (to name the spreadsheet), without using the state up. */
+  /** Who started this connect and what for (to send the person back to the right page), without using the state up.
+   *  Used or expired states too: finish*() refuses them; this only picks the page. */
   async peek(state: string): Promise<{ tenantId: string; appSlug: string; purpose: OAuthPurpose } | undefined> {
-    const r = (await this.d.adminPool.query<{ tenant_id: string; app_slug: string; purpose: OAuthPurpose }>(`SELECT tenant_id, app_slug, purpose FROM oauth_states WHERE id=$1 AND used_at IS NULL AND expires_at > now()`, [state])).rows[0];
+    const r = (await this.d.adminPool.query<{ tenant_id: string; app_slug: string; purpose: OAuthPurpose }>(`SELECT tenant_id, app_slug, purpose FROM oauth_states WHERE id=$1`, [state])).rows[0];
     return r && { tenantId: r.tenant_id, appSlug: r.app_slug, purpose: r.purpose };
   }
   private now() { return (this.d.now ?? Date.now)(); }

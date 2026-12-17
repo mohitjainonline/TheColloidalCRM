@@ -19,14 +19,9 @@ case "$REMOTE" in *TheColloidalCRM*) echo "refusing: that is the code repo" >&2;
 
 umask 077; mkdir -p "$WORK/files"; chmod 700 "$WORK"
 DB=$(ls -1d /data/backups/db/*/ | sort | tail -1); DB=${DB%/}
-SEC=$(ls -1 /data/backups/secrets/secrets-*.tar.gpg | sort | tail -1)
 TS=$(date -u +%Y%m%d)
-OUT="$WORK/files/one-backup-$TS.tar.gpg"
-tar -C "$(dirname "$DB")" -cf - "$(basename "$DB")" \
-  | gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-file "$PASS" -o "$OUT"
-cp -p "$SEC" "$WORK/files/one-secrets-$TS.tar.gpg"
-# keep the newest $KEEP of each kind
-for k in one-backup one-secrets; do ls -1 "$WORK/files/$k-"*.tar.gpg | sort | head -n -"$KEEP" | xargs -r rm -f; done
+# the encrypted set itself is made by offsite-prep.sh (shared with the Google Drive backups of One Admin, N13)
+KEEP=$KEEP "$(dirname "$0")/offsite-prep.sh" "$WORK/files" >/dev/null
 ( cd "$WORK/files" && sha256sum *.tar.gpg > SHA256SUMS )
 cat > "$WORK/files/README.md" <<EOF
 # One — encrypted off-server backups
