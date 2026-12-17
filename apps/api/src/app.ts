@@ -16,6 +16,7 @@ import { pricingRoutes } from './modules/pricing/routes.js';
 import { goneRoutes } from './modules/gone/routes.js';
 import { connectionRoutes } from './modules/integrations/routes.js';
 import { handleLeadgen, leadsInternalRoutes, leadsPublicRoutes, type FacebookLeadsConfig } from './modules/leads-public/routes.js';
+import { marketingPublicRoutes } from './modules/marketing-public/routes.js';
 import { whatsappRoutes } from './modules/whatsapp/routes.js';
 import { aiConnectionRoutes } from './modules/ai/routes.js';
 import { dataStoreRoutes } from './modules/datastore/routes.js';
@@ -216,6 +217,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const fbLeads: FacebookLeadsConfig = { appId: config.META_APP_ID, appSecret: config.META_APP_SECRET, configId: config.META_LEADS_CONFIG_ID, graphVersion: config.META_GRAPH_VERSION, publicUrl: config.PUBLIC_APP_URL, masterKey: config.MASTER_KEY };
   const leadsDeps = { gate, signingKey, adminPool, vault, facebook: fbLeads, metaFetch, ...appTarget };
   await leadsPublicRoutes(app, leadsDeps);
+  await marketingPublicRoutes(app, { gate, signingKey, ...appTarget });
   const leadKeys = parseAppKeys(config.APP_PUBLIC_KEYS);
   await leadsInternalRoutes(app, { adminPool, vault, facebook: fbLeads, metaFetch, caller: async (req) => {
     const c = appCaller(leadKeys, req);

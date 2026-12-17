@@ -74,7 +74,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     // same as apps/inventory/src/manifest.ts (operations for WhatsApp, AI, payments and core)
     provides: [{ name: 'create_order', scope: 'inventory:create_order', write: true }, { name: 'change_order_status', scope: 'inventory:update_order', write: true },
       { name: 'record_payment', scope: 'inventory:record_payment', write: true }, { name: 'outstanding', scope: 'inventory:read' }, { name: 'recent_orders', scope: 'inventory:read' },
-      { name: 'customer_summary', scope: 'inventory:read' }, { name: 'list_invoices', scope: 'inventory:read' }, { name: 'get_invoice', scope: 'inventory:read' }, { name: 'counts', scope: 'inventory:read' }],
+      { name: 'customer_summary', scope: 'inventory:read' }, { name: 'list_invoices', scope: 'inventory:read' }, { name: 'get_invoice', scope: 'inventory:read' }, { name: 'counts', scope: 'inventory:read' }, { name: 'customer_stats', scope: 'inventory:read' }],
     name: 'Inventory', icon: '📦', tagline: 'Orders, stock, GST invoices and payments.', setup: 'none', dependsOn: ['customers', 'products'], priceMonthlyInr: 299, trialDays: 14,
     description: 'Take orders with the right prices, turn them into GST invoices (PDF), record payments and see what every customer owes. Optionally track stock, so orders reserve it and you never oversell.',
     adds: ['Orders page with approvals and status', 'Invoices & payments page with GST PDFs', 'Customer ledger and outstanding', 'Stock page (optional stock check on orders)'],
@@ -89,21 +89,23 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // its own container (apps/whatsapp, P17); core keeps Meta's one webhook address and the number registry
   { slug: 'whatsapp', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
     permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr', 'payments:pay_link'],
-    provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }, { name: 'lead_thread', scope: 'whatsapp:lead', write: true }, { name: 'lead_send', scope: 'whatsapp:lead', write: true }], emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'],
+    provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }, { name: 'lead_thread', scope: 'whatsapp:lead', write: true }, { name: 'lead_send', scope: 'whatsapp:lead', write: true },
+      { name: 'mkt_templates', scope: 'whatsapp:marketing' }, { name: 'mkt_send', scope: 'whatsapp:marketing', write: true }, { name: 'mkt_status', scope: 'whatsapp:marketing' }, { name: 'mkt_template_create', scope: 'whatsapp:marketing', write: true }], emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp templates', path: '/templates', icon: '📝' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },
     name: 'WhatsApp Business', icon: '💬', tagline: 'Take orders and chat on WhatsApp.', setup: 'connect', connectKind: 'whatsapp', dependsOn: ['inventory'], priceMonthlyInr: 499, trialDays: 14,
     description: 'Customers message your business number; known customers can place orders by chat. Uses your own WhatsApp Business number.',
     adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here', 'Message templates (English + Hindi ready-made): approved by Meta, sent any time'] },
   // its own container (apps/ai, P18); the AI connections (keys) stay in core's vault
   { slug: 'ai', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
-    provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }, { name: 'lead_assist', scope: 'ai:lead_assist', write: true }],   // N7 / N4: the Email and Leads apps' AI help, for the person who asks
+    provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }, { name: 'lead_assist', scope: 'ai:lead_assist', write: true }, { name: 'marketing_assist', scope: 'ai:marketing_assist', write: true }],   // N7 / N4 / N5: the Email and Leads apps' AI help, for the person who asks
     name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
     description: 'Your own AI account: one "Connect with OpenRouter" button (Claude, Gemini, OpenAI), or your own OpenAI / Claude / Gemini / Azure key. Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
   // its own container (apps/email, N7): the business's own mailbox (IMAP / SMTP; password sealed by core's vault); only an
   // index is kept in the business's store, full mail is read from the mail server when opened
   { slug: 'email', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail'],
-    provides: [{ name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true }],
+    provides: [{ name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true },
+      { name: 'mkt_send', scope: 'email:marketing', write: true }, { name: 'mkt_status', scope: 'email:marketing' }],
     userPermissions: [
       { key: 'email.read', label: 'Read email (whose mail: "Kya dikhe" → Email)', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support', 'read_only'] },
       { key: 'email.send', label: 'Send email and use templates', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support'] },
@@ -119,7 +121,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist', 'whatsapp:lead', 'email:lead'],
     provides: [{ name: 'hook', scope: 'leads:inbound', write: true }, { name: 'form_page', scope: 'leads:inbound' }, { name: 'form_submit', scope: 'leads:inbound', write: true },
       { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'call_status', scope: 'leads:inbound', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' },
-      { name: 'mail_rules', scope: 'leads:mail' }, { name: 'mail_in', scope: 'leads:mail', write: true }],
+      { name: 'mail_rules', scope: 'leads:mail' }, { name: 'mail_in', scope: 'leads:mail', write: true }, { name: 'mkt_leads', scope: 'leads:marketing' }, { name: 'mkt_activity', scope: 'leads:marketing', write: true }],
     emits: ['lead.created', 'lead.updated', 'lead.won'], consumes: ['whatsapp.unknown_contact'],
     userPermissions: [
       { key: 'leads.read', label: 'See leads (whose: "Kya dikhe" → Leads)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'read_only'] },
@@ -132,6 +134,19 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     name: 'Leads', icon: '🎯', tagline: 'Every enquiry, from every source, followed up.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 299, trialDays: 14,
     description: 'All your enquiries in one place: IndiaMART, Facebook / Instagram lead ads, your website or any tool (webhook link, Pabbly, Zapier), your own web form, CSV files and new WhatsApp numbers. Your own stages and fields, leads given to the right team automatically (round-robin or least busy), follow-up reminders and escalation, and one click from Won to customer. AI summaries, follow-up drafts and scores with your own AI key.',
     adds: ['Leads list and pipeline (kanban)', 'Lead Sources: webhook, CSV, web form, WhatsApp, email, IndiaMART, Facebook / Instagram lead ads', 'Assignment rules by product, source or city', 'Follow-ups, reminders and escalation', 'Your own fields and public forms', 'Won → customer'] },
+  // its own container (apps/marketing, N5 + N6 marketing agent): segments of customers / leads, WhatsApp and email
+  // campaigns (consent kept by the WhatsApp app, unsubscribe here), approval, pace, results; AI with the person's key
+  { slug: 'marketing', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+    permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'customers:read', 'inventory:read', 'leads:marketing', 'whatsapp:marketing', 'email:marketing', 'ai:marketing_assist'],
+    provides: [{ name: 'tick', scope: 'marketing:tick', write: true }, { name: 'unsub_page', scope: 'marketing:inbound' }, { name: 'unsubscribe', scope: 'marketing:inbound', write: true }],
+    userPermissions: [
+      { key: 'marketing.read', label: 'See segments and campaigns (only customers / leads they see)', roles: ['admin', 'sales_manager'] },
+      { key: 'marketing.send', label: 'Make segments and campaigns, and send them', roles: ['admin', 'sales_manager'] },
+      { key: 'marketing.manage', label: 'Approve big campaigns, marketing settings', roles: ['admin'] }],
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'Marketing', path: '/', icon: '📣' }, { label: 'Festival calendar', path: '/calendar', icon: '🗓️' }] },
+    name: 'Marketing', icon: '📣', tagline: 'Campaigns on WhatsApp and email, to the right customers and leads.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 299, trialDays: 14,
+    description: 'Pick the right people (customers who have not ordered for 60 days, who bought paint, leads that are interested…) and send them a WhatsApp template or an email, now or later. WhatsApp\'s rules and unsubscribes are kept for you; big campaigns wait for the owner\'s OK. See who got it, read it and replied, and the orders and won leads that followed. The AI writes the text in Hindi, English or Hinglish and suggests ideas for coming festivals, with your own AI key.',
+    adds: ['Segments of customers (with what they bought) and leads', 'WhatsApp and email campaigns, scheduled and paced', 'Approval for big campaigns, unsubscribe list', 'Results: delivered, read, replies, orders, won leads; A/B', 'AI campaign text, segments from plain words, festival calendar'] },
   // its own container (apps/webhooks, P19): consumes every public event from the bus; secrets sealed by core's vault
   { slug: 'webhooks', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault'],
     provides: [{ name: 'deliver', scope: 'webhooks:deliver', write: true }, { name: 'counts', scope: 'webhooks:read' }],
