@@ -14,6 +14,12 @@ const schema = z.object({
   JWT_SECRET: z.string().min(16),
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   STORAGE_LOCAL_PATH: z.string().default('./data/files'),
+  // N13 One Admin: who may enter (comma-separated e-mails of One accounts; they still need their 2-step code), optional
+  // IP allowlist (comma-separated exact addresses), and the folder the host shares with core (health, encrypted backups,
+  // tester screenshots; default <STORAGE_LOCAL_PATH>/_platform). Unset admin list = no One Admin at all.
+  PLATFORM_ADMIN_EMAILS: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  PLATFORM_ADMIN_IPS: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  PLATFORM_DIR: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   S3_ENDPOINT: z.string().optional(),
   S3_BUCKET: z.string().default('crm-files'),
   S3_ACCESS_KEY: z.string().optional(),

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import helmet from '@fastify/helmet';
 import jwt from '@fastify/jwt';
 import rateLimit from '@fastify/rate-limit';
 import { z } from 'zod';
-import type { Pool } from '@crm/db';
+import { withTenant, type Pool } from '@crm/db';
 import { AppError, SecretVault, type Config } from '@crm/shared';
 import { IdentityService } from './modules/identity/service.js';
 import { identityRoutes } from './modules/identity/routes.js';
@@ -50,6 +51,10 @@ import { ConsoleOtpSender, type OtpSender } from './modules/identity/otp.js';
 import { SmtpMailer } from './modules/identity/mailer.js';
 import { TeamService } from './modules/team/service.js';
 import { teamRoutes } from './modules/team/routes.js';
+import { AdminService, parseList } from './modules/admin/service.js';
+import { AdminDriveBackups } from './modules/admin/drive-backups.js';
+import { adminRoutes } from './modules/admin/routes.js';
+import { callAppOp } from './modules/apps-clients/app-op.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
 export interface AuthClaims {
@@ -209,7 +214,28 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const payKey = payLinkKey(config.MASTER_KEY);
   await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, payLinks: { key: payKey, publicUrl: config.PUBLIC_APP_URL }, photos, products, customers, ...appTarget });
   await integrationCatalogRoutes(app, { pool, gate, signingKey, ...appTarget });
-  await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget } });
+  // N13 One Admin (platform owner): 2-step admin sessions, businesses (metadata only), health, encrypted backups to the
+  // owner's Google Drive, the weekly tester's suggestions. The host shares <platform dir> (health.json, encrypted sets).
+  const platformDir = config.PLATFORM_DIR ?? path.join(config.STORAGE_LOCAL_PATH, '_platform');
+  const opDeps = { gate, signingKey, adminPool, ...appTarget };
+  const admin = new AdminService({ adminPool, vault, config: { emails: parseList(config.PLATFORM_ADMIN_EMAILS), ips: parseList(config.PLATFORM_ADMIN_IPS), platformDir },
+    countsOf: async (tid) => {   // numbers only, each from where it lives
+      const visible = await gate.visible(tid);
+      const n = <T>(p: Promise<T>, f: (r: T) => number) => p.then(f, () => null);
+      const [cust, prod, leads, sales] = await Promise.all([
+        visible.has('customers') && (await customers.inApp(tid)) ? n(customers.op<{ customers: number }>(tid, 'count', {}), (r) => r.customers)
+          : n(withTenant(router, tid, (c) => c.query<{ n: number }>('SELECT count(*)::int AS n FROM customers WHERE deleted_at IS NULL')), (r) => r.rows[0]!.n),
+        visible.has('products') && (await products.inApp(tid)) ? n(products.op<{ products: number }>(tid, 'count', {}), (r) => r.products)
+          : n(withTenant(router, tid, (c) => c.query<{ n: number }>('SELECT count(*)::int AS n FROM products WHERE deleted_at IS NULL')), (r) => r.rows[0]!.n),
+        visible.has('leads') ? n(callAppOp<{ leads: number }>(opDeps, 'leads', 'count', tid, {}), (r) => r.leads) : Promise.resolve(null),
+        visible.has('inventory') ? inventory.counts(tid).catch(() => null) : Promise.resolve(null)
+      ]);
+      return { customers: cust, products: prod, leads, orders: sales?.orders ?? null, invoices: sales?.invoices ?? null };
+    } });
+  const adminDrive = new AdminDriveBackups({ adminPool, vault, google, platformDir });
+  await adminRoutes(app, { admin, drive: adminDrive });
+  await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },
+    adminBackup: { connect: (state, code) => adminDrive.connect(state, code, async (uid) => !!(await admin.adminEmail(uid))) } });
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
   await aiConnectionRoutes(app, { pool });
   // WhatsApp: core keeps Meta's one webhook address and the number registry; the rest is the WhatsApp app's (P17)

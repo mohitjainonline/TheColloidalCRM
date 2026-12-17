@@ -31,7 +31,7 @@ const body = z.object({
   tlsMode: z.enum(['verify', 'require']).default('verify')
 }).strict();
 
-export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps; drive?: DrivePhotos; products?: ProductsPlace; customers?: CustomersPlace }): Promise<void> {
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps; drive?: DrivePhotos; products?: ProductsPlace; customers?: CustomersPlace; adminBackup?: { connect(state: string, code: string): Promise<void> } }): Promise<void> {
   const guard = requirePerm('integration.manage');
   // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
   const recent = new Map<string, number[]>();
@@ -304,6 +304,15 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     if (!d.google?.enabled) return back('error', { reason: 'google_not_configured' });
     // the product-photo folder (same Google sign-in, same address): back to Products
     const pre0 = q.state ? await d.google.peek(q.state).catch(() => undefined) : undefined;
+    // N13: the platform owner's backup folder (One Admin → Backups)
+    if (pre0?.purpose === 'admin_backup') {
+      const origin = new URL(d.google.redirectOrigin).origin;
+      const toAdmin = (status: string, extra: Record<string, string> = {}) => reply.redirect(`${origin}/admin/backups?${new URLSearchParams({ drive: status, ...extra })}`, 302);
+      if (!d.adminBackup) return toAdmin('error', { reason: 'not_available' });
+      if (q.error || !q.code) return toAdmin('error', { reason: q.error === 'access_denied' ? 'access_denied' : 'google_error' });
+      try { await d.adminBackup.connect(q.state!, q.code); return toAdmin('connected'); }
+      catch (e) { req.log.warn({ code: (e as AppError).code }, 'admin backup drive connect failed'); return toAdmin('error', { reason: e instanceof AppError ? e.code : 'google_error' }); }
+    }
     if (pre0?.purpose === 'drive_photos') {
       const origin = new URL(d.google.redirectOrigin).origin;
       const toProducts = (status: string, extra: Record<string, string> = {}) => reply.redirect(`${origin}/app/products?${new URLSearchParams({ drive: status, ...extra })}`, 302);

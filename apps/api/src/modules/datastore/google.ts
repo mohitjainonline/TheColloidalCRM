@@ -20,6 +20,8 @@ const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const SHEETS_URL = 'https://sheets.googleapis.com/v4/spreadsheets';
 const STATE_TTL_MS = 10 * 60_000;
 
+/** What a Google sign-in is for: an app's spreadsheet, the product-photo folder, or the platform's backup folder (N13). */
+export type OAuthPurpose = 'sheet' | 'drive_photos' | 'admin_backup';
 export interface GoogleConfig { clientId?: string; clientSecret?: string; redirectUrl?: string }
 interface SheetsSecret { refreshToken: string }
 export interface SheetsAccess { spreadsheetId: string; accessToken: string; expiresAt: number }
@@ -37,15 +39,15 @@ export class GoogleSheets {
   get redirectOrigin(): string { return this.d.config.redirectUrl ?? ''; }
 
   /** Who started this connect (to name the spreadsheet), without using the state up. */
-  async peek(state: string): Promise<{ tenantId: string; appSlug: string; purpose: 'sheet' | 'drive_photos' } | undefined> {
-    const r = (await this.d.adminPool.query<{ tenant_id: string; app_slug: string; purpose: 'sheet' | 'drive_photos' }>(`SELECT tenant_id, app_slug, purpose FROM oauth_states WHERE id=$1 AND used_at IS NULL AND expires_at > now()`, [state])).rows[0];
+  async peek(state: string): Promise<{ tenantId: string; appSlug: string; purpose: OAuthPurpose } | undefined> {
+    const r = (await this.d.adminPool.query<{ tenant_id: string; app_slug: string; purpose: OAuthPurpose }>(`SELECT tenant_id, app_slug, purpose FROM oauth_states WHERE id=$1 AND used_at IS NULL AND expires_at > now()`, [state])).rows[0];
     return r && { tenantId: r.tenant_id, appSlug: r.app_slug, purpose: r.purpose };
   }
   private now() { return (this.d.now ?? Date.now)(); }
   private need() { if (!this.enabled) throw new AppError(503, 'google_not_configured', 'Google Sheets is not available on this server yet.'); }
 
   /** Step 1: where to send the person. `state` is single-use, tied to this workspace, person and app, valid 10 minutes. */
-  async start(tenantId: string, userId: string, appSlug: string, purpose: 'sheet' | 'drive_photos' = 'sheet'): Promise<{ url: string }> {
+  async start(tenantId: string, userId: string, appSlug: string | null, purpose: OAuthPurpose = 'sheet'): Promise<{ url: string }> {
     this.need();
     const id = randomUUID();
     await this.d.adminPool.query(`INSERT INTO oauth_states (id, tenant_id, user_id, provider, app_slug, expires_at, purpose) VALUES ($1,$2,$3,'google',$4,$5,$6)`,
@@ -128,6 +130,31 @@ export class GoogleSheets {
       throw new AppError(502, 'google_folder_failed', `Google did not create the photo folder (${reason}). Try again.`);
     }
     return { tenantId: s.tenant_id, userId: s.user_id, folderId: j.id, folderUrl: j.webViewLink ?? `https://drive.google.com/drive/folders/${j.id}`, refreshToken: tok.refresh_token };
+  }
+
+  /**
+   * N13: the platform owner's backup folder (One Admin → Backups). Same sign-in and callback; the state must be an
+   * admin_backup one. Creates the folder "One Backups (encrypted)" (drive.file: One sees only what it creates).
+   */
+  async finishAdminDrive(state: string, code: string): Promise<{ userId: string; folderId: string; folderUrl: string; refreshToken: string }> {
+    this.need();
+    const s = (await this.d.adminPool.query<{ user_id: string }>(
+      `UPDATE oauth_states SET used_at=now() WHERE id=$1 AND provider='google' AND purpose='admin_backup' AND used_at IS NULL AND expires_at > now() RETURNING user_id`, [state])).rows[0];
+    if (!s) throw new AppError(400, 'oauth_state_invalid', 'This link has expired or was already used. Press "Connect Google Drive" again.');
+    const tok = await this.token({ grant_type: 'authorization_code', code, redirect_uri: this.d.config.redirectUrl! });
+    if (!tok.refresh_token) throw new AppError(400, 'google_no_refresh_token', 'Google did not give lasting access. Connect again and allow access.');
+    if (!String(tok.scope ?? '').split(' ').includes(GOOGLE_SCOPE)) throw new AppError(400, 'google_scope_missing', 'Please allow One to create its backup folder in your Google Drive.');
+    const res = await this.fetch('https://www.googleapis.com/drive/v3/files?fields=id,webViewLink', {
+      method: 'POST', headers: { authorization: `Bearer ${tok.access_token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'One Backups (encrypted)', mimeType: 'application/vnd.google-apps.folder' }), signal: AbortSignal.timeout(15_000)
+    }).catch(() => { throw new AppError(502, 'google_unavailable', 'Google did not answer. Try again in a minute.'); });
+    const j = await res.json().catch(() => ({})) as { id?: string; webViewLink?: string; error?: { errors?: { reason?: string }[]; status?: string } };
+    if (!res.ok || !j.id) {
+      const reason = j.error?.errors?.[0]?.reason ?? j.error?.status ?? String(res.status);
+      if (reason === 'accessNotConfigured' || reason === 'SERVICE_DISABLED') throw new AppError(503, 'google_drive_api_disabled', 'Google Drive API is not enabled for this app in Google Cloud.');
+      throw new AppError(502, 'google_folder_failed', `Google did not create the backup folder (${reason}).`);
+    }
+    return { userId: s.user_id, folderId: j.id, folderUrl: j.webViewLink ?? `https://drive.google.com/drive/folders/${j.id}`, refreshToken: tok.refresh_token };
   }
 
   /** A fresh access token from a refresh token (Drive photos keep their own cache). */
