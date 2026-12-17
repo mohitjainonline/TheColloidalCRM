@@ -153,14 +153,13 @@ export class AdminService {
 
   // ------------------------------------------------------------------------------------------------ businesses (metadata only)
   async businesses() {
-    const rows = (await this.d.adminPool.query<{ id: string; name: string; created_at: Date; owner_email: string | null; status: string | null; settings: Record<string, unknown> | null;
+    const rows = (await this.d.adminPool.query<{ id: string; name: string; created_at: Date; owner_email: string | null; settings: Record<string, unknown> | null;
       members: number; last_activity: Date | null; apps: { slug: string; status: string; trialEndsAt: string | null }[] | null; stores: { app: string | null; kind: string; engine: string; status: string }[] | null }>(`
       SELECT t.id, COALESCE(t.display_name, t.legal_name) AS name, t.created_at, t.settings, u.email AS owner_email,
              (SELECT count(*)::int FROM memberships m WHERE m.tenant_id=t.id AND m.status='active') AS members,
              (SELECT max(s.created_at) FROM sessions s WHERE s.tenant_id=t.id) AS last_activity,
              (SELECT json_agg(json_build_object('slug', a.app_slug, 'status', a.status, 'trialEndsAt', a.trial_ends_at) ORDER BY a.app_slug) FROM app_subscriptions a WHERE a.tenant_id=t.id AND a.status <> 'cancelled') AS apps,
-             (SELECT json_agg(json_build_object('app', ds.app_slug, 'kind', ds.kind, 'engine', ds.engine, 'status', ds.status)) FROM data_stores ds WHERE ds.tenant_id=t.id AND ds.status <> 'disconnected') AS stores,
-             NULL::text AS status
+             (SELECT json_agg(json_build_object('app', ds.app_slug, 'kind', ds.kind, 'engine', ds.engine, 'status', ds.status)) FROM data_stores ds WHERE ds.tenant_id=t.id AND ds.status <> 'disconnected') AS stores
         FROM tenants t LEFT JOIN users u ON u.id = t.owner_user_id
        ORDER BY t.created_at DESC`)).rows;
     return rows.map((r) => this.shape(r));
@@ -173,7 +172,7 @@ export class AdminService {
       id: r.id, name: r.name, createdAt: r.created_at, ownerEmail: r.owner_email, members: r.members, lastActivity: r.last_activity,
       apps: r.apps ?? [],
       // where the business's data is: its own database for everything, or per app (hosted on our server / their database / a Google Sheet)
-      dataWhere: own ? `own ${own.engine}` : stores.length ? 'hosted (per business)' : 'hosted (per business)',
+      dataWhere: own ? `their own ${own.engine}` : stores.some((s) => s.kind === 'hosted') ? 'One database (per business)' : stores.length ? 'per app' : 'One platform database',
       stores: stores.map((s) => ({ app: s.app ?? 'whole business', where: s.kind === 'hosted' ? 'hosted' : s.engine === 'sheets' ? 'Google Sheet' : `own ${s.engine}`, status: s.status })),
       masterData: { customers: r.settings?.customersIn === 'app' ? 'app' : 'core', products: r.settings?.productsIn === 'app' ? 'app' : 'core' }
     };
