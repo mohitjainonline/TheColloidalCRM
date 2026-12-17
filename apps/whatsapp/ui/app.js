@@ -59,7 +59,7 @@ async function open(c) {
 }
 function drawList() {
   listEl.replaceChildren(...convs.map((c) => h('div', { class: `conv ${cur && cur.id === c.id ? 'on' : ''}`, onclick: () => open(c) },
-    h('b', {}, isNew(c) ? '🟢 ' : '', c.business_name || c.contact_address), h('div', { class: 'muted', style: 'font-size:.85rem' }, c.business_name ? c.contact_address : 'Not a customer yet'))));
+    h('b', {}, isNew(c) ? '🟢 ' : '', c.business_name || c.contact_address), h('div', { class: 'muted', style: 'font-size:.85rem' }, c.business_name ? c.contact_address : c.lead_name ? `🎯 Lead: ${c.lead_name}` : 'Not a customer yet'))));
 }
 /** Only the bubbles are redrawn on updates, so a half-typed reply and the scroll position stay as they are. */
 function drawBubbles(toBottom) {
@@ -85,7 +85,7 @@ function drawPane() {
   // an approved template goes any time, also after 24 hours (only to known customers)
   const tplBtn = can('comms.send') && cur.customer_id ? h('button', { class: 'ghost small', type: 'button', style: 'margin-top:8px',
     onclick: () => openSend({ customer: { id: cur.customer_id, name: cur.business_name || cur.contact_address, whatsapp: cur.contact_address } }) }, '📝 Send a template') : null;
-  paneEl.replaceChildren(back, h('b', { style: 'margin-bottom:8px' }, cur.business_name || cur.contact_address), bubbles,
+  paneEl.replaceChildren(back, h('b', { style: 'margin-bottom:8px' }, cur.business_name || cur.contact_address, !cur.business_name && cur.lead_name ? h('span', { class: 'muted', style: 'font-weight:400' }, ` · 🎯 Lead: ${cur.lead_name}`) : null), bubbles,
     !can('comms.send') ? null : cur.window_open ? form : h('div', { class: 'notice' }, 'The customer has not written in the last 24 hours, so WhatsApp allows only an approved template. Use “Send a template”.'), tplBtn);
   drawBubbles(true);
 }

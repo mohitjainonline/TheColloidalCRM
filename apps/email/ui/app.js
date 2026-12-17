@@ -123,7 +123,7 @@ async function loadThreads() {
     ...(threads.length ? threads.map((t) => h('div', { class: `th${t.unread ? ' unread' : ''}${current?.thread?.id === t.id ? ' on' : ''}`, onclick: () => openThread(t.id) },
       h('div', { class: 'top' }, h('b', {}, (t.lastFrom || t.participants[0] || '—').slice(0, 40)), h('span', { class: 'muted', style: 'font-size:.8rem' }, when(t.lastDate))),
       h('div', {}, t.unread ? h('b', {}, t.subject) : t.subject, t.messageCount > 1 ? h('span', { class: 'muted' }, ` (${t.messageCount})`) : null, t.starred ? ' ⭐' : '', t.private ? ' 🔒' : ''),
-      h('div', { class: 'snip' }, t.snippet || ''), ...t.customers.map((c) => h('span', { class: 'tag' }, `👥 ${c.name || 'customer'}`)), ...t.labels.map((l) => h('span', { class: 'tag' }, l))))
+      h('div', { class: 'snip' }, t.snippet || ''), ...t.customers.map((c) => h('span', { class: 'tag' }, `👥 ${c.name || 'customer'}`)), t.lead ? h('span', { class: 'tag' }, `🎯 Lead: ${t.lead.name || ''}`) : null, ...t.labels.map((l) => h('span', { class: 'tag' }, l))))
       : [h('p', { class: 'muted', style: 'padding:16px' }, query ? 'Nothing found.' : 'No mail here.')]),
     !query && total > 30 ? h('div', { class: 'pager' }, h('button', { disabled: page <= 1, onclick: () => { page--; loadThreads(); } }, '‹ Newer'), h('span', { class: 'muted' }, `${(page - 1) * 30 + 1}–${Math.min(page * 30, total)} of ${total}`),
       h('button', { disabled: page * 30 >= total, onclick: () => { page++; loadThreads(); } }, 'Older ›')) : null);
@@ -152,7 +152,8 @@ async function openThread(id) {
     act('unread', 'Mark unread'),
     can('email.send') ? act('archive', 'Archive') : null, can('email.send') ? act('spam', 'Spam') : null, can('email.send') ? act('trash', 'Delete') : null);
   const manage = can('email.manage') ? h('div', { class: 'row' },
-    h('span', { class: 'muted' }, t.customers.length ? 'Customer:' : 'Unknown sender.'), ...t.customers.map((c) => h('span', { class: 'tag' }, `👥 ${c.name}`)),
+    h('span', { class: 'muted' }, t.customers.length ? 'Customer:' : t.lead ? 'Lead:' : 'Unknown sender.'), ...t.customers.map((c) => h('span', { class: 'tag' }, `👥 ${c.name}`)),
+    t.lead ? h('span', { class: 'tag' }, `🎯 ${t.lead.name || 'Lead'}`) : null,
     h('button', { onclick: () => linkCustomer(t) }, t.customers.length ? 'Change customer' : '🔗 Link to a customer'),
     h('button', { onclick: safe(async () => { await api(`/threads/${id}`, { method: 'PATCH', body: t.assignedUserId ? { assignedUserId: null } : { assignToMe: true } }); openThread(id); }) }, t.assignedUserId ? 'Unassign' : 'Assign to me'),
     perms.has('*') ? h('button', { onclick: safe(async () => { await api(`/threads/${id}`, { method: 'PATCH', body: { private: !t.private } }); openThread(id); loadThreads(); }) }, t.private ? '🔓 Make visible' : '🔒 Make private') : null) : null;

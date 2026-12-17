@@ -14,6 +14,8 @@ export const OPS = [
   { name: 'form_submit', scope: 'leads:inbound', write: true },
   { name: 'facebook_lead', scope: 'leads:inbound', write: true },
   { name: 'tick', scope: 'leads:tick', write: true },
+  // the call provider's status callback for a call started from the lead's page (core's public URL)
+  { name: 'call_status', scope: 'leads:inbound', write: true },
   // other apps: a lead from a mail thread (Email app), counts for the home page
   { name: 'from_email', scope: 'leads:create', write: true },
   { name: 'count', scope: 'leads:read', write: false },
@@ -35,7 +37,7 @@ export const manifest = defineManifest({
   engines: ['postgres', 'mysql', 'sheets'],
   // sealed secrets (webhook / IndiaMART keys); Won → customer; products asked about; the team for routing and escalation;
   // the bell; AI help with the person's own AI key
-  permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist'],
+  permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist', 'whatsapp:lead', 'email:lead'],
   userPermissions: [
     { key: 'leads.read', label: 'See leads (whose: "Kya dikhe" → Leads)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'read_only'] },
     { key: 'leads.write', label: 'Add and update leads, log calls and follow-ups', roles: ['admin', 'sales_manager', 'salesperson', 'support'] },

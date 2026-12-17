@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { simpleParser } from 'mailparser';
-import { HttpError, StoreManager, createAppServer, requirePerm, uuidv7, type CoreClient, type KeyInput, type Records, type Row, type StoreManagerOptions, type StoreResolver, type TenantContext } from '@crm/app-sdk';
+import { HttpError, StoreManager, createAppServer, requirePerm, switchOn, uuidv7, type CoreClient, type KeyInput, type Records, type Row, type StoreManagerOptions, type StoreResolver, type TenantContext } from '@crm/app-sdk';
 import { manifest } from './manifest.js';
 import { schema } from './schema.js';
 import { PRESETS, presetOf } from './presets.js';
@@ -341,7 +341,8 @@ export function buildEmailApp(o: EmailAppOptions) {
   const threadView = (t: Row, names: Map<string, string>) => ({
     id: t.id, subject: t.subject, lastDate: t.last_date, messageCount: t.message_count, unread: Number(t.unread_count ?? 0), folders: arr<string>(t.folders),
     participants: arr<string>(t.participants), customers: arr<string>(t.customer_ids).map((id) => ({ id, name: names.get(id) ?? null })), assignedUserId: t.assigned_user_id ?? null,
-    private: !!t.private, starred: !!t.starred, labels: arr<string>(t.labels), snippet: t.snippet, lastFrom: t.last_from
+    private: !!t.private, starred: !!t.starred, labels: arr<string>(t.labels), snippet: t.snippet, lastFrom: t.last_from,
+    lead: t.lead_id ? { id: t.lead_id, name: t.lead_name ?? null } : null
   });
 
   // ------------------------------------------------------------ template values from the CRM, for one customer
@@ -411,6 +412,48 @@ export function buildEmailApp(o: EmailAppOptions) {
   return createAppServer({
     manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: UI_DIR,
     api: {
+      // the Leads app (for a lead the person sees, checked there): the lead's mail threads + templates, filling a template, sending
+      lead_threads: async (req) => {
+        const b = z.object({ email: z.string().trim().toLowerCase().email().max(254), leadId: uuid, leadName: z.string().trim().min(1).max(200) }).strict().parse(req.body);
+        const store = await req.store();
+        const m = await store.records(({ rec }) => mailboxOf(rec));
+        if (!m) return { connected: false };
+        const ownerOnly = !!req.ctx.userId && !switchOn(req.ctx, 'email_private');   // private threads: only with that switch (the owner always)
+        const out = await store.records(async ({ rec }) => {
+          const rows = (await rec.find('threads', { mailbox_id: m.id as string }, { orderBy: [['last_date', 'desc']], limit: 5000 })).filter((t) => arr<string>(t.participants).includes(b.email));
+          for (const t of rows) if (t.lead_id !== b.leadId || t.lead_name !== b.leadName) await rec.update('threads', { id: t.id as string }, { lead_id: b.leadId, lead_name: b.leadName });
+          return rows.filter((t) => !(t.private && ownerOnly)).slice(0, 50).map((t) => ({ ...threadView({ ...t, lead_id: b.leadId, lead_name: b.leadName }, new Map()), messages: [] as unknown[] }));
+        });
+        // the newest messages of the newest threads (header lines, for the lead's timeline)
+        const ids = out.slice(0, 10).map((t) => t.id as string);
+        const msgs = ids.length ? await store.records(({ rec }) => rec.find('messages', { thread_id: { in: ids } }, { orderBy: [['date', 'desc']], limit: 100 })) : [];
+        for (const t of out) t.messages = msgs.filter((x) => x.thread_id === t.id).map((x) => ({ id: x.id, messageId: x.message_id ?? null, from: x.from_addr, fromName: x.from_name, subject: x.subject, date: x.date, snippet: x.snippet, outgoing: !!x.outgoing }));
+        const tpl = await store.records(({ rec }) => rec.find('templates', {}, { orderBy: [['name', 'asc']], limit: 200 }));
+        return { connected: true, mailbox: m.email, threads: out, templates: tpl.map((t) => ({ id: t.id, name: t.name, subject: t.subject, body: t.body, variables: variablesIn(String(t.subject), String(t.body)) })) };
+      },
+      lead_fill: async (req) => {
+        const b = z.object({ templateId: uuid, values: z.record(z.string().max(40), z.string().max(1000)).default({}) }).strict().parse(req.body);
+        const t = await (await req.store()).records(({ rec }) => rec.get('templates', b.templateId));
+        if (!t) throw new HttpError(404, 'not_found', 'Template not found');
+        const v = { ...b.values };
+        if (variablesIn(String(t.subject), String(t.body)).includes('business.name') && !v['business.name']) {
+          const w = await core.workspace.get(req.ctx.tenantId).catch(() => null) as { name?: string; displayName?: string; legalName?: string } | null;
+          v['business.name'] = w?.displayName ?? w?.name ?? w?.legalName ?? '';
+        }
+        return { subject: fill(String(t.subject), v), body: fill(String(t.body), v), missing: missingIn(v, String(t.subject), String(t.body)) };
+      },
+      lead_send: async (req) => {
+        if (req.ctx.userId && !can(req.ctx, 'email.send')) throw new HttpError(403, 'forbidden', 'Needs permission email.send');
+        const b = z.object({ to: addr, leadId: uuid, leadName: z.string().trim().min(1).max(200), subject: z.string().trim().max(250).default(''), text: z.string().max(100_000),
+          threadId: uuid.optional(), replyTo: uuid.optional() }).strict().parse(req.body);
+        if (!b.text.trim()) throw new HttpError(400, 'empty', 'Write something first.');
+        const store = await req.store();
+        const m = await store.records(({ rec }) => mailboxOf(rec));
+        if (!m) throw new HttpError(422, 'no_mailbox', 'Connect your business mailbox first (Email app).');
+        const r = await deliver(req.ctx.tenantId, m, { to: [b.to], cc: [], bcc: [], subject: b.subject, text: b.text, threadId: b.threadId, replyTo: b.replyTo, attachments: [] }, req.ctx.userId ?? null);
+        if (r.threadId) await store.records(({ rec }) => rec.update('threads', { id: r.threadId as string }, { lead_id: b.leadId, lead_name: b.leadName }));
+        return { sent: true, ...r };
+      },
       // core's worker: new mail and due scheduled mail, for one business
       sync: async (req) => {
         const m = await (await req.store()).records(({ rec }) => mailboxOf(rec));

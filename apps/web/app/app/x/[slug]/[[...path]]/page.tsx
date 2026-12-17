@@ -81,7 +81,8 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
       else if (m.type === 'external') {
         // only wa.me (a prepared WhatsApp message) and this site's own payment pages
         const u = safeExternal(m.url, window.location.origin);
-        if (u) window.open(u, '_blank', 'noopener,noreferrer'); else toast('That link cannot be opened from here', true);
+        if (u && /^(tel|mailto):/.test(u)) window.location.href = u;   // the dialler / mail program; the page stays
+        else if (u) window.open(u, '_blank', 'noopener,noreferrer'); else toast('That link cannot be opened from here', true);
       }
     };
     addEventListener('message', onMessage);

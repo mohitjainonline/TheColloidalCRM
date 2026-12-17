@@ -105,5 +105,19 @@ export const schema = defineSchema('ld_', [
         provider: n('text'), reason: 'text', status: 'text',            // open | done | dismissed
         lead_id: n('uuid'), created_at: 'timestamp', handled_at: n('timestamp'), handled_by: n('text')
       }, index: [['status', 'created_at']] }
+    } },
+  // Lead page actions (2026-12-17): click-to-call through the business's own call provider (Exotel): its API key + token
+  // sealed by core's vault on the call source; one row per call started from One, so the provider's status callback
+  // (a secret per call) finds the lead and the person; each person's own phone for click-to-call in `settings`.
+  { version: 3,
+    addColumns: { sources: { dial_sealed: { type: 'text', nullable: true } } },
+    tables: {
+      call_sessions: { key: 'id', columns: {
+        id: 'uuid', lead_id: 'uuid', user_id: n('text'), source_id: 'uuid', provider: 'text',
+        provider_ref: n('text'),                          // the provider's call id (Exotel Call Sid)
+        key_hash: 'text',                                 // sha256 of the per-call secret in the status callback URL
+        status: 'text', duration_sec: n('int'), recording_url: n('text'), activity_id: n('uuid'),
+        created_at: 'timestamp', ended_at: n('timestamp')
+      }, index: [['lead_id', 'created_at']] }
     } }
 ]);

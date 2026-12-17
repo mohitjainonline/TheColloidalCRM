@@ -69,5 +69,11 @@ export const schema = defineSchema('wa_', [
       updated_at: 'timestamp'
     } }
   },
-  addColumns: { messages: { template: { type: 'json', nullable: true } } } }
+  addColumns: { messages: { template: { type: 'json', nullable: true } } } },
+  // a lead's chat (Leads app, 2026-12-17): which lead a number's chat belongs to ("Lead: …" in the inbox), and STOP / START
+  // from a number that is not a customer (customers keep theirs in `consents` too)
+  { version: 5, tables: {
+    number_consents: { key: 'contact_address', columns: { contact_address: 'text', status: 'text', recorded_at: 'timestamp' } }
+  },
+  addColumns: { conversations: { lead_id: { type: 'uuid', nullable: true }, lead_name: { type: 'text', nullable: true } } } }
 ]);

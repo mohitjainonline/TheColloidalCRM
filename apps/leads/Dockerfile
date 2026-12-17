@@ -1,14 +1,17 @@
 # Leads app container (N4). Build context = repo root; needs the base images first (scripts/build-apps.sh leads).
-# No libraries beyond the SDK: CSV, webhooks, IndiaMART and Meta are read with Node's own fetch / crypto.
+# CSV, webhooks, IndiaMART, Meta and Exotel are read with Node's own fetch / crypto; the one package beyond the SDK is the
+# QR code of a lead's number on the lead page (MIT, no dependencies), same version as package-lock.json.
 FROM crm-app-base-build AS build
 WORKDIR /app
 COPY apps/leads ./apps/leads
+RUN npm install --no-save --ignore-scripts --no-audit --no-fund qrcode-generator@1.5.2
 RUN npx tsc -b apps/leads
 
 FROM crm-app-base
 WORKDIR /app/apps/leads
 COPY --chown=node apps/leads/package.json ./package.json
 COPY --chown=node --from=build /app/apps/leads/dist ./dist
+COPY --from=build /app/node_modules/qrcode-generator /app/node_modules/qrcode-generator
 COPY --chown=node apps/leads/ui ./ui
 USER node
 ENV PORT=8080

@@ -100,6 +100,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A link an app may open outside the frame: WhatsApp's wa.me (with a prepared message) or this site's payment pages. */
 export function safeExternal(url: unknown, origin: string): string | null {
   if (typeof url !== 'string' || url.length > 4000) return null;
+  // lead page actions (2026-12-17): the phone's own dialler and the mail program, for one number / one address only
+  const tel = /^tel:(\+?\d{6,15})$/.exec(url);
+  if (tel) return `tel:${tel[1]}`;
+  const mail = /^mailto:([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24})(\?(subject|body)=[^&#]{0,1500}(&(subject|body)=[^&#]{0,3000})?)?$/.exec(url);
+  if (mail) return url;
   let u: URL;
   try { u = new URL(url); } catch { return null; }
   if (u.protocol !== 'https:' || u.username || u.password) return null;

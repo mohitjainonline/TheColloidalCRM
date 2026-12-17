@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@crm/app-sdk": "*",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "qrcode-generator": "^1.5.2"
   }
 }

@@ -89,7 +89,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // its own container (apps/whatsapp, P17); core keeps Meta's one webhook address and the number registry
   { slug: 'whatsapp', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
     permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr', 'payments:pay_link'],
-    provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }], emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'],
+    provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }, { name: 'lead_thread', scope: 'whatsapp:lead', write: true }, { name: 'lead_send', scope: 'whatsapp:lead', write: true }], emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp templates', path: '/templates', icon: '📝' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },
     name: 'WhatsApp Business', icon: '💬', tagline: 'Take orders and chat on WhatsApp.', setup: 'connect', connectKind: 'whatsapp', dependsOn: ['inventory'], priceMonthlyInr: 499, trialDays: 14,
     description: 'Customers message your business number; known customers can place orders by chat. Uses your own WhatsApp Business number.',
@@ -103,7 +103,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // its own container (apps/email, N7): the business's own mailbox (IMAP / SMTP; password sealed by core's vault); only an
   // index is kept in the business's store, full mail is read from the mail server when opened
   { slug: 'email', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail'],
-    provides: [{ name: 'sync', scope: 'email:sync', write: true }],
+    provides: [{ name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true }],
     userPermissions: [
       { key: 'email.read', label: 'Read email (whose mail: "Kya dikhe" → Email)', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support', 'read_only'] },
       { key: 'email.send', label: 'Send email and use templates', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support'] },
@@ -116,9 +116,9 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Email inbox: folders, threads, search, attachments', 'Reply, forward, send later, signature', 'Templates with variables ({{customer.name}}, {{pay_link}} …)', 'AI reply drafts, summaries and templates (with the AI assistant)', 'Mail on each customer'] },
   // its own container (apps/leads, N4): leads from every source, pipeline, assignment rules, follow-ups, dynamic forms
   { slug: 'leads', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
-    permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist'],
+    permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist', 'whatsapp:lead', 'email:lead'],
     provides: [{ name: 'hook', scope: 'leads:inbound', write: true }, { name: 'form_page', scope: 'leads:inbound' }, { name: 'form_submit', scope: 'leads:inbound', write: true },
-      { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' },
+      { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'call_status', scope: 'leads:inbound', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' },
       { name: 'mail_rules', scope: 'leads:mail' }, { name: 'mail_in', scope: 'leads:mail', write: true }],
     emits: ['lead.created', 'lead.updated', 'lead.won'], consumes: ['whatsapp.unknown_contact'],
     userPermissions: [

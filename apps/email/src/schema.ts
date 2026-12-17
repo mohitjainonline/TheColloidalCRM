@@ -78,5 +78,7 @@ export const schema = defineSchema('em_', [
       created_by: { type: 'text', nullable: true },
       created_at: 'timestamp', sent_at: { type: 'timestamp', nullable: true }
     }, index: [['status', 'send_at']] }
-  } }
+  } },
+  // a lead's mail (Leads app, 2026-12-17): the lead a thread belongs to ("Lead: …" in the mailbox)
+  { version: 2, addColumns: { threads: { lead_id: { type: 'uuid', nullable: true }, lead_name: { type: 'text', nullable: true } } } }
 ]);

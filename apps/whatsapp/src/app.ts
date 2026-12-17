@@ -9,6 +9,7 @@ import { MetaCatalogApi, catalogModule, type CatalogApi } from './catalog.js';
 import { MetaGraphSender, PermanentSendError, TransientSendError, type TemplateMessage, type WhatsAppSender } from './meta.js';
 import { MetaTemplateApi, type TemplateApi } from './templates.js';
 import { templatesModule } from './template-routes.js';
+import { leadChat, numberConsent, setNumberConsent } from './lead-chat.js';
 
 export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
 
@@ -108,6 +109,16 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
 
       // unknown sender: never create a customer or reveal anything; hand over to the team
       if (!customer) {
+        // STOP / START from a number that is not a customer (e.g. a lead): kept per number (lead page messages respect it)
+        const w = (m.text ?? '').trim().toLowerCase();
+        if (['stop', 'unsubscribe', 'opt out', 'optout'].includes(w)) {
+          await setNumberConsent(db, phone, 'opted_out', tick());
+          await queue(db, convId, 'You have been unsubscribed and will not receive further messages. Reply START to subscribe again.', true);
+          return 'opted_out';
+        }
+        if (w === 'start' || w === 'subscribe') await setNumberConsent(db, phone, 'opted_in', tick());
+        // a lead's chat: the team is talking to them, so no "not registered" auto-reply
+        if (conv.lead_id) { await publish('whatsapp.unknown_contact', { phone, name: m.profileName ?? null, conversationId: convId }); return 'lead_message'; }
         await queue(db, convId, 'Thanks for contacting us. This number is not registered yet, our team will get in touch with you shortly.', true);
         await publish('whatsapp.unknown_contact', { phone, name: m.profileName ?? null, conversationId: convId });
         return 'unknown_contact';
@@ -194,6 +205,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         if (m.customer_id && !m.force_send) {
           if ((await latestConsent(db, m.customer_id)) === 'opted_out') { await fail('customer_opted_out'); continue; }
         }
+        if (!m.force_send && (await numberConsent(db, m.contact_address)) === 'opted_out') { await fail('customer_opted_out'); continue; }
         try {
           const to = m.contact_address.replace(/^\+/, '');
           const r = m.template
@@ -239,6 +251,9 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
   const templates = templatesModule({ core, stores, api: o.templateApi ?? new MetaTemplateApi(o.graphVersion ?? process.env.META_GRAPH_VERSION ?? 'v21.0'),
     canSee: async (ctx, customerId) => { const v = await visibleCustomers(ctx); return !v || v.has(customerId); },
     sendNow: (tid) => flush(tid), tick });
+
+  // a lead's chat from the lead's page (Leads app): by number, WhatsApp's rules kept here
+  const leads = leadChat({ core, stores, sendNow: (tid) => flush(tid), tick, customerConsent: latestConsent });
 
   // the workspace's products in its WhatsApp catalog
   const catalog = catalogModule({ core, stores, api: o.catalogApi ?? new MetaCatalogApi(o.graphVersion ?? process.env.META_GRAPH_VERSION ?? 'v21.0') });
@@ -292,6 +307,12 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const row = (await store.records(({ rec }) => rec.get('messages', id)))!;
         return { id, status: row.status, error: row.error ?? null };
       },
+      // the Leads app (for a lead the person sees): the lead's chat, and sending to the lead's number
+      lead_thread: async (req) => leads.thread(req.ctx.tenantId, req.body),
+      lead_send: async (req) => {
+        if (req.ctx.userId && !can(req.ctx, 'comms.send')) throw new HttpError(403, 'forbidden', 'Needs permission comms.send to send WhatsApp messages');
+        return leads.send(req.ctx.tenantId, req.body, req.ctx.userId ?? null);
+      },
       // core's worker: retry what is still queued
       flush: async (req) => {
         if (req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform asks for this.');
@@ -307,7 +328,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const q = z.object({ limit: z.coerce.number().int().min(1).max(100).default(25), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
         const vis = await visibleCustomers(req.ctx);
         const rows = (await (await req.store()).records(({ rec }) => rec.find('conversations', {}, { orderBy: [['last_message_at', 'desc']], limit: vis ? 500 : q.limit, offset: vis ? 0 : q.offset })))
-          .map((r) => ({ id: r.id, contact_address: r.contact_address, customer_id: r.customer_id as string | null, business_name: r.customer_name ?? null, last_message_at: r.last_message_at ?? null, window_expires_at: r.window_expires_at as Date | null }));
+          .map((r) => ({ id: r.id, contact_address: r.contact_address, customer_id: r.customer_id as string | null, business_name: r.customer_name ?? null, lead_name: (r.lead_name as string | null) ?? null, last_message_at: r.last_message_at ?? null, window_expires_at: r.window_expires_at as Date | null }));
         const mine = vis ? rows.filter((r) => r.customer_id && vis.has(r.customer_id)).slice(q.offset, q.offset + q.limit) : rows;
         return { data: mine.map(({ window_expires_at, ...r }) => ({ ...r, window_open: !!window_expires_at && new Date(window_expires_at).getTime() > Date.now() })) };
       });

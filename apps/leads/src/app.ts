@@ -9,6 +9,7 @@ import {
 } from './service.js';
 import { CATALOG, GROUPS, csvCell, facebookLead, hashToken, indiamartPull, mapFields, newToken, normEmail, normPhone, parseBody, parseCsv, sameHash, verifySignature, type IncomingLead } from './sources.js';
 import { formPage, thanksPage } from './form-page.js';
+import { OUTCOME_TEXT, callLogBody, dialBody, exotelConnect, exotelStatus, leadValues, outcomeOf, telQr, type DialConfig } from './comms.js';
 import { HOOK_KINDS, SAMPLES, callHook, googleAds, indiamartPush, isHookKind, justdial, leadFromMail, mailMatches, typeform, type MailRule, type PresetResult } from './presets.js';
 
 export function buildStores(resolver: StoreResolver, maxStores?: number, more: Partial<StoreManagerOptions> = {}): StoreManager {
@@ -147,6 +148,28 @@ export function buildLeadsApp(o: LeadsAppOptions) {
     return { custom: { ...(l.custom ?? {}), ...(m.custom ?? {}) }, ...(m.productName && !l.productName ? { productName: m.productName } : {}), ...(m.city && !l.city ? { city: m.city } : {}), ...(m.message && !l.message ? { message: m.message } : {}) };
   };
 
+  // ------------------------------------------------------------ lead page actions: helpers
+  const businessName = async (tid: string) => { const w = await core.workspace.get(tid).catch(() => null) as { displayName?: string | null; legalName?: string; name?: string } | null; return w?.displayName ?? w?.name ?? w?.legalName ?? ''; };
+  /** the enabled call source with click-to-call set up (one per business is enough) */
+  const dialSource = async (rec: Records) => (await rec.find('sources', { kind: 'call', enabled: true })).find((x) => x.dial_sealed && obj(obj(x.config).dial).provider) ?? null;
+  /** another app, for the person (their rights go along); an app the business has not added = "not connected", not an error */
+  const appCall = async <T>(req: FastifyRequest, slug: string, op: string, body: unknown, strict = false): Promise<T> =>
+    core.call<T>(slug, op, { tenantId: req.ctx.tenantId, method: 'POST', userId: req.ctx.userId ?? undefined, body }).catch((e: unknown) => {
+      const m = e instanceof Error ? e.message : '';
+      const code = (e as { code?: string }).code;
+      const st = (e as { status?: number }).status;
+      const missing = code === 'app_not_subscribed' || (st === 404 && /No such app|has no operation/.test(m));
+      if (!strict) return (missing ? { connected: false, app: false } : { connected: false, error: m.slice(0, 200) }) as T;
+      if (missing) throw new HttpError(409, `${slug}_not_added`, slug === 'whatsapp' ? 'Add the WhatsApp Business app and connect your number first.' : 'Add the Email app and connect your mailbox first.');
+      throw new HttpError(st && st >= 400 && st < 500 ? st : 502, code ?? `${slug}_refused`, m.slice(0, 300) || 'Could not send');
+    });
+  const logActivity = async (req: FastifyRequest, leadId: string, kind: string, body: string, detail: Record<string, unknown>, c: Ctx) =>
+    (await req.store()).records(async ({ rec }) => {
+      const at = now();
+      await rec.insert('activities', { id: uuidv7(), lead_id: leadId, kind, body: body.slice(0, 4000) || null, detail: { ...detail, direction: 'out' } as Row[string], by_user: c.userId ?? null, at });
+      await rec.update('leads', { id: leadId }, { last_activity_at: at, updated_at: at });
+    });
+
   return createAppServer({
     manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: new URL('../ui', import.meta.url).pathname,
     events: {},
@@ -228,7 +251,7 @@ export function buildLeadsApp(o: LeadsAppOptions) {
       });
       app.post('/leads/:id/ai', async (req) => {
         const c = person(req); const { id } = z.object({ id: uuid }).parse(req.params);
-        const b = z.object({ task: z.enum(['summary', 'reply', 'score']), language: z.enum(['en', 'hi', 'hinglish']).default('en'), channel: z.enum(['whatsapp', 'email']).default('whatsapp'), instruction: z.string().max(500).nullable().default(null) }).parse(req.body);
+        const b = z.object({ task: z.enum(['summary', 'reply', 'score', 'call_note']), language: z.enum(['en', 'hi', 'hinglish']).default('en'), channel: z.enum(['whatsapp', 'email']).default('whatsapp'), instruction: z.string().max(500).nullable().default(null) }).parse(req.body);
         const l = await read(req, (rec) => getLead(rec, id, c));                   // the person's scope: only a lead they see
         const w = await core.workspace.get(req.ctx.tenantId).catch(() => null) as { displayName?: string | null; legalName?: string } | null;
         const lead = { name: l.name, company: l.company, city: l.city, source: l.source, product: l.product_name, stage: l.stage, value: l.value, message: l.message, custom: l.custom,
@@ -238,6 +261,131 @@ export function buildLeadsApp(o: LeadsAppOptions) {
           await (await req.store()).records((t) => updateLead(t, id, { score: r.score as 'hot', scoreReason: String(r.reason ?? '').slice(0, 300) }, c, { members: [], teams: [] }));
         }
         return r;
+      });
+      // ---------------------------------------------------- lead page actions: call, WhatsApp, email (2026-12-17)
+      // Everything goes through getLead first: only a person who sees the lead (N1b "Kya dikhe" → Leads) can act on it.
+      app.get('/leads/:id/comms', async (req) => {
+        const c = person(req); const { id } = z.object({ id: uuid }).parse(req.params);
+        const l = await read(req, (rec) => getLead(rec, id, c));
+        const biz = await businessName(req.ctx.tenantId);
+        const vals = leadValues(l, biz);
+        const dial = await read(req, (rec) => dialSource(rec));
+        const myPhone = c.userId ? await read(req, async (rec) => (obj((await rec.get('settings', `phone:${c.userId}`))?.value).phone as string | undefined) ?? null) : null;
+        const whatsapp = l.phone ? await appCall<Record<string, unknown>>(req, 'whatsapp', '/lead_thread', { phone: l.phone, leadId: id, leadName: String(l.name).slice(0, 200) }) : { connected: false, reason: 'no_phone' };
+        const email = l.email ? await appCall<Record<string, unknown>>(req, 'email', '/lead_threads', { email: l.email, leadId: id, leadName: String(l.name).slice(0, 200) }) : { connected: false, reason: 'no_email' };
+        return {
+          call: { phone: l.phone ?? null, clickToCall: dial ? { provider: (obj(obj(dial.config).dial).provider as string) ?? null, sourceId: dial.id } : null, myPhone },
+          whatsapp, email, values: vals,
+          can: { send: c.perms.includes('*') || c.perms.includes('comms.send'), email: c.perms.includes('*') || c.perms.includes('email.send'), write: c.perms.includes('*') || c.perms.includes('leads.write'), ai: c.perms.includes('*') || c.perms.includes('ai.use') }
+        };
+      });
+      // the lead's number as a QR code (desktop: scan with your phone to dial)
+      app.get('/leads/:id/call-qr', async (req) => {
+        const c = person(req); const { id } = z.object({ id: uuid }).parse(req.params);
+        const l = await read(req, (rec) => getLead(rec, id, c));
+        if (!l.phone) throw new HttpError(422, 'no_phone', 'This lead has no phone number');
+        return { svg: telQr(String(l.phone)) };
+      });
+      // the person's own phone, rung first by click-to-call
+      app.put('/me/phone', async (req) => {
+        const c = person(req); need(c, 'leads.read');
+        const { phone } = z.object({ phone: z.string().max(20) }).strict().parse(req.body);
+        const p = normPhone(phone); if (!p) throw new HttpError(400, 'bad_phone', 'Phone number looks wrong');
+        await read(req, async (rec) => { const k = `phone:${c.userId}`; if (await rec.get('settings', k)) await rec.update('settings', { key: k }, { value: { phone: p } }); else await rec.insert('settings', { key: k, value: { phone: p } }); });
+        return { phone: p };
+      });
+      // click-to-call: the business's call provider rings the person first, then the lead (the lead sees the business number)
+      app.post('/leads/:id/call', async (req, reply) => {
+        const c = person(req); need(c, 'leads.write');
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        const store = await req.store();
+        const l = await store.records(({ rec }) => getLead(rec, id, c));
+        if (!l.phone) throw new HttpError(422, 'no_phone', 'This lead has no phone number');
+        const src = await store.records(({ rec }) => dialSource(rec));
+        if (!src) throw new HttpError(409, 'no_dialer', 'Click-to-call is not set up. Lead sources → your call provider → "Click-to-call" (Exotel), or use your phone.');
+        const me = await store.records(async ({ rec }) => (obj((await rec.get('settings', `phone:${c.userId}`))?.value).phone as string | undefined) ?? null);
+        if (!me) throw new HttpError(422, 'no_my_phone', 'Add your own phone number first (it rings first)');
+        const cfg = obj(obj(src.config).dial) as unknown as DialConfig;
+        const creds = JSON.parse(await core.vault.open(req.ctx.tenantId, `ld-dial:${src.id}`, src.dial_sealed as string)) as { apiKey: string; apiToken: string };
+        const sid = uuidv7(); const key = newToken();
+        const statusUrl = `${publicUrl}/api/public/leads/${req.ctx.tenantId}/call/${sid}?k=${key}`;
+        const at = now();
+        const actId = uuidv7();
+        await store.records(async ({ rec }) => {
+          await rec.insert('call_sessions', { id: sid, lead_id: id, user_id: c.userId ?? null, source_id: src.id as string, provider: cfg.provider, provider_ref: null, key_hash: hashToken(key), status: 'dialing', duration_sec: null, recording_url: null, activity_id: actId, created_at: at, ended_at: null });
+          await rec.insert('activities', { id: actId, lead_id: id, kind: 'call', body: null, detail: { status: 'dialing', provider: cfg.provider, sessionId: sid, direction: 'out' } as Row[string], by_user: c.userId ?? null, at });
+          await rec.update('leads', { id }, { last_activity_at: at, updated_at: at });
+        });
+        const r = await exotelConnect(fetchImpl, cfg, creds, { from: me, to: String(l.phone), statusUrl, customField: `lead:${l.number}` });
+        if (!r.ok) {
+          await store.records(async ({ rec }) => { await rec.update('call_sessions', { id: sid }, { status: 'failed', ended_at: now() }); await rec.update('activities', { id: actId }, { detail: { status: 'failed', outcome: 'failed', provider: cfg.provider, sessionId: sid, direction: 'out', error: r.message } as Row[string] }); });
+          throw new HttpError(502, 'call_failed', r.message ?? 'The call could not be started');
+        }
+        await store.records(({ rec }) => rec.update('call_sessions', { id: sid }, { provider_ref: r.ref ?? null }));
+        return reply.code(202).send({ calling: true, sessionId: sid, message: 'Your phone rings first; pick up and the lead is connected.' });
+      });
+      // a call made outside One (or its result): outcome, note, next follow-up
+      app.post('/leads/:id/call-log', async (req) => {
+        const c = person(req); need(c, 'leads.write');
+        const { id } = z.object({ id: uuid }).parse(req.params); const b = callLogBody.parse(req.body);
+        return (await req.store()).records(async (t) => {
+          const cur = await t.rec.get('leads', id);
+          if (!cur || cur.deleted_at || !seesLead(c, cur)) throw new HttpError(404, 'not_found', 'Lead not found');
+          const at = now();
+          await t.rec.insert('activities', { id: uuidv7(), lead_id: id, kind: 'call', body: b.note || null, detail: { outcome: b.outcome, manual: true, direction: 'out', ...(b.durationMin != null ? { durationSec: Math.round(b.durationMin * 60) } : {}) } as Row[string], by_user: c.userId ?? null, at });
+          const patch: Row = { last_activity_at: at, updated_at: at };
+          if (b.nextFollowupAt !== undefined) { patch.next_followup_at = b.nextFollowupAt; patch.followup_escalated_at = null; }
+          await t.rec.update('leads', { id }, patch);
+          return { ok: true, outcome: OUTCOME_TEXT[b.outcome] };
+        });
+      });
+      // WhatsApp from the lead's page: a text inside the 24-hour window, else an approved template (the WhatsApp app keeps the rules)
+      app.post('/leads/:id/whatsapp', async (req) => {
+        const c = person(req); need(c, 'leads.write');
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        const b = z.object({ text: z.string().trim().min(1).max(1000).optional(), templateId: z.string().regex(/^\d{1,30}$/).optional(), values: z.record(z.string().max(40), z.string().max(1000)).default({}) }).strict().parse(req.body);
+        const l = await read(req, (rec) => getLead(rec, id, c));
+        if (!l.phone) throw new HttpError(422, 'no_phone', 'This lead has no phone number');
+        const r = await appCall<{ id: string; status: string; error: string | null; preview: string; conversationId: string }>(req, 'whatsapp', '/lead_send', { phone: l.phone, leadId: id, leadName: String(l.name).slice(0, 200), ...b }, true);
+        await logActivity(req, id, 'whatsapp', r.preview, { messageId: r.id, status: r.status, ...(b.templateId ? { templateId: b.templateId } : {}), ...(r.error ? { error: r.error } : {}) }, c);
+        return r;
+      });
+      // email from the lead's page, through the business's mailbox (Email app); a template filled with the lead's values
+      app.post('/leads/:id/email/fill', async (req) => {
+        const c = person(req); const { id } = z.object({ id: uuid }).parse(req.params);
+        const { templateId, values } = z.object({ templateId: uuid, values: z.record(z.string().max(40), z.string().max(1000)).default({}) }).strict().parse(req.body);
+        const l = await read(req, (rec) => getLead(rec, id, c));
+        return appCall(req, 'email', '/lead_fill', { templateId, values: { ...leadValues(l, await businessName(req.ctx.tenantId)).email, ...values } }, true);
+      });
+      app.post('/leads/:id/email', async (req) => {
+        const c = person(req); need(c, 'leads.write');
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        const b = z.object({ subject: z.string().trim().max(250).default(''), text: z.string().min(1).max(100_000), threadId: uuid.optional(), replyTo: uuid.optional() }).strict().parse(req.body);
+        const l = await read(req, (rec) => getLead(rec, id, c));
+        if (!l.email) throw new HttpError(422, 'no_email', 'This lead has no email address');
+        const r = await appCall<{ sent: boolean; messageId: string; threadId: string | null }>(req, 'email', '/lead_send', { to: { address: l.email, name: String(l.name).slice(0, 120) }, leadId: id, leadName: String(l.name).slice(0, 200), ...b }, true);
+        await logActivity(req, id, 'email', [b.subject, b.text.replace(/\s+/g, ' ').slice(0, 300)].filter(Boolean).join(' — '), { messageId: r.messageId, threadId: r.threadId }, c);
+        return r;
+      });
+      // the call source's click-to-call setup (Exotel): API key + token sealed by core's vault, the rest in the source's config
+      app.post('/sources/:id/dial', async (req) => {
+        manage(req); const { id } = z.object({ id: uuid }).parse(req.params);
+        const b = dialBody.parse(req.body);
+        const s = await read(req, (rec) => rec.get('sources', id));
+        if (!s || s.kind !== 'call') throw new HttpError(404, 'not_found', 'Call source not found');
+        if (String(obj(s.config).provider ?? '') !== b.provider) throw new HttpError(400, 'provider_mismatch', 'Click-to-call is for the same provider as this call source');
+        const sealed = await core.vault.seal(req.ctx.tenantId, `ld-dial:${id}`, JSON.stringify({ apiKey: b.apiKey, apiToken: b.apiToken }));
+        const dial: DialConfig = { provider: b.provider, subdomain: b.subdomain, accountSid: b.accountSid, callerId: b.callerId.replace(/^\+/, ''), record: b.record };
+        await read(req, (rec) => rec.update('sources', { id }, { dial_sealed: sealed, config: { ...obj(s.config), dial } as Row[string] }));
+        return { ok: true, dial };
+      });
+      app.delete('/sources/:id/dial', async (req) => {
+        manage(req); const { id } = z.object({ id: uuid }).parse(req.params);
+        const s = await read(req, (rec) => rec.get('sources', id));
+        if (!s || s.kind !== 'call') throw new HttpError(404, 'not_found', 'Call source not found');
+        const { dial: _d, ...rest } = obj(s.config);
+        await read(req, (rec) => rec.update('sources', { id }, { dial_sealed: null, config: rest as Row[string] }));
+        return { ok: true };
       });
       // download (leads.export + the "export" switch), within the person's scope; cells that would run as formulas are quoted
       app.get('/export.csv', async (req, reply) => {
@@ -497,6 +645,23 @@ export function buildLeadsApp(o: LeadsAppOptions) {
         return { status: r.duplicate ? 'duplicate' : 'created', number: r.lead.number };
       },
       tick: async (req) => tick(req.ctx.tenantId, await req.store()),
+      // the call provider's status callback for a call started from One (core's public URL, a secret per call)
+      call_status: async (req) => {
+        const b = z.object({ sessionId: uuid, key: z.string().max(200).nullable().default(null), contentType: z.string().max(200).nullable().default(null), body: z.string().max(65_536) }).parse(req.body);
+        const store = await req.store();
+        const cs = await store.records(({ rec }) => rec.get('call_sessions', b.sessionId));
+        if (!cs || !b.key || !sameHash(b.key, cs.key_hash as string)) throw new HttpError(404, 'not_found', 'Unknown call');
+        const st = exotelStatus(b.body, b.contentType);
+        if (st.ref && cs.provider_ref && st.ref !== cs.provider_ref) throw new HttpError(404, 'not_found', 'Unknown call');
+        const outcome = outcomeOf(st.status, st.durationSec);
+        await store.records(async ({ rec }) => {
+          await rec.update('call_sessions', { id: b.sessionId }, { status: st.status, duration_sec: st.durationSec, recording_url: st.recordingUrl, ended_at: now(), ...(st.ref && !cs.provider_ref ? { provider_ref: st.ref } : {}) });
+          if (cs.activity_id) await rec.update('activities', { id: cs.activity_id as string }, { detail: { status: st.status, outcome, provider: cs.provider, sessionId: b.sessionId, direction: 'out',
+            ...(st.durationSec != null ? { durationSec: st.durationSec } : {}), ...(st.recordingUrl ? { recordingUrl: st.recordingUrl } : {}) } as Row[string] });
+          await rec.update('leads', { id: cs.lead_id as string }, { last_activity_at: now() });
+        });
+        return { ok: true, outcome, code: 200 };
+      },
       from_email: async (req) => {
         const b = z.object({ from: z.object({ address: z.string().max(254), name: z.string().max(200).default('') }), subject: z.string().max(300).default(''), text: z.string().max(4000).default(''), threadId: z.string().max(60).nullable().default(null) }).parse(req.body);
         const c = ctxOf(req); need(c, 'leads.write');

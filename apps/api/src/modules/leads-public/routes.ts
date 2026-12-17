@@ -139,6 +139,17 @@ export async function leadsPublicRoutes(app: FastifyInstance, d: LeadsPublicDeps
       const { code, ...rest } = out ?? {};
       return reply.code(code === 200 ? 200 : 201).send(rest);
     };
+    // the call provider's status callback for a call started from a lead's page (Exotel StatusCallback): a secret per
+    // call in the URL (`k`), checked by the Leads app; always answered 200 to the provider once it is ours
+    scope.post('/public/leads/:tid/call/:sessionId', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+      const p = z.object({ tid: uuid, sessionId: uuid }).safeParse(req.params);
+      if (!p.success || !(await d.gate.has(p.data.tid, 'leads'))) throw new AppError(404, 'not_found', 'Unknown call');
+      const k = (req.query as Record<string, unknown>).k;
+      const ct = req.headers['content-type'];
+      const out = await callAppOp<{ ok: boolean; outcome?: string }>(d, 'leads', 'call_status', p.data.tid, { sessionId: p.data.sessionId, key: typeof k === 'string' ? k.slice(0, 200) : null,
+        contentType: typeof ct === 'string' ? ct : null, body: typeof req.body === 'string' ? req.body : '' });
+      return reply.code(200).send({ ok: !!out?.ok });
+    });
     scope.post('/public/leads/:tid/hook/:sourceId', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, hook);
     scope.get('/public/leads/:tid/hook/:sourceId', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, hook);
 
