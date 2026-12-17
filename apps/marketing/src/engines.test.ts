@@ -172,10 +172,11 @@ for (const eng of engines) {
     assert.equal((await as(MG, 'GET', '/campaigns')).json().data.length, 1);
 
     // ---- sending at the pace (1 a minute): STOP from the WhatsApp app = skipped, the rest go on; down = stays queued
+    const done = async () => (await as(OWN, 'GET', `/campaigns/${cid}/recipients`)).json().data.filter((r: { status: string }) => r.status !== 'queued').length;
     await tick();
-    assert.equal(waSent.length, 1);
+    assert.equal(await done(), 1);                                   // one a minute (sent, or skipped for STOP)
     waDown = true; clock = new Date(clock.getTime() + 60_000); await tick(); waDown = false;
-    assert.equal(waSent.length, 1);
+    assert.equal(await done(), 1);                                   // the WhatsApp app down: nothing lost, still queued
     for (let i = 0; i < 4; i++) { clock = new Date(clock.getTime() + 60_000); await tick(); }
     const rcp = (await as(OWN, 'GET', `/campaigns/${cid}/recipients`)).json();
     assert.equal(rcp.total, 3);
