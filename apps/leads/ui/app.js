@@ -34,7 +34,7 @@ document.head.append(h('style', {}, `h2{margin:0 0 4px}.sub{color:var(--muted);m
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}tr.click{cursor:pointer}tr.click:hover{background:var(--soft)}
 .kanban{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,1fr);gap:10px;overflow-x:auto;padding-bottom:8px}.col{background:var(--soft);border-radius:12px;padding:8px;min-height:200px}
 .col h4{margin:2px 4px 8px;display:flex;justify-content:space-between}.lc{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px;cursor:pointer}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form label{display:block;margin-top:10px;font-weight:600;font-size:.9rem}.form input,.form select,.form textarea{width:100%;box-sizing:border-box}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form label{display:block;margin-top:10px;font-weight:600;font-size:.9rem}.form input,.form select,.form textarea{width:100%;box-sizing:border-box}.form input[type=checkbox],.form input[type=radio]{width:auto;margin-right:6px}
 textarea{font:inherit;min-height:70px}.tl{border-left:2px solid var(--line);margin-left:6px;padding-left:12px}.tl .it{margin-bottom:10px}.tl .k{font-size:.78rem;color:var(--muted)}
 .wrap{word-break:break-all}.srcs .row{flex-wrap:wrap;gap:6px}.srcs .row button{white-space:nowrap}@media(max-width:760px){.srcs td:first-child{min-width:110px}.srcs .row button{padding:6px 10px;min-height:34px}}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.sc{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface)}.sc h4{margin:0 0 6px}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:flex-start;justify-content:center;padding:20px 8px;overflow:auto;z-index:10}.dialog{background:var(--surface);border-radius:14px;padding:16px;width:min(640px,100%)}
@@ -42,7 +42,7 @@ code,.mono{font-family:ui-monospace,monospace;font-size:.82rem;word-break:break-
 .actbar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px}.actbar button{min-height:38px}.bub{max-width:85%;padding:7px 10px;border-radius:12px;background:var(--soft);white-space:pre-wrap;margin:4px 0}.bub.out{margin-left:auto;background:var(--ok-soft,#dcfce7)}
 .chat{max-height:300px;overflow:auto;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;padding:6px;margin:8px 0}.qr svg{width:180px;height:180px}
 @media(max-width:760px){.grid2{grid-template-columns:1fr}.hide-sm{display:none}th,td{padding:6px 4px}.kanban{grid-auto-columns:80%}
-.actbar{position:fixed;left:0;right:0;bottom:0;margin:0;padding:8px;background:var(--surface);border-top:1px solid var(--line);z-index:5;justify-content:space-around;flex-wrap:nowrap}.actbar button{flex:1;min-height:46px;padding:4px}.lead-page{padding-bottom:76px}}`));
+.actbar{position:fixed;left:0;right:0;bottom:0;margin:0;padding:8px;background:var(--surface);border-top:1px solid var(--line);z-index:5;justify-content:space-around;flex-wrap:nowrap}.actbar button{flex:1;min-width:0;min-height:48px;padding:4px 2px;font-size:.8rem;white-space:nowrap;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;line-height:1.1}.actbar .ic{font-size:1.15rem}.lead-page{padding-bottom:76px}}`));
 
 let meta = null;
 const loadMeta = async () => { meta = await api('/meta'); return meta; };
@@ -372,10 +372,10 @@ function leadActions(l, comms, id) {
   }
 
   const bar = h('div', { class: 'actbar' },
-    l.phone ? h('button', { class: 'primary', onclick: call }, '📞 Call') : null,
-    l.phone ? h('button', { onclick: () => whatsapp() }, '💬 WhatsApp') : null,
-    l.email ? h('button', { onclick: () => email() }, '✉️ Email') : null,
-    canWrite ? h('button', { onclick: () => logCall() }, '📝 Log call') : null);
+    l.phone ? h('button', { class: 'primary', onclick: call }, h('span', { class: 'ic' }, '📞'), ' Call') : null,
+    l.phone ? h('button', { onclick: () => whatsapp() }, h('span', { class: 'ic' }, '💬'), ' WhatsApp') : null,
+    l.email ? h('button', { onclick: () => email() }, h('span', { class: 'ic' }, '✉️'), ' Email') : null,
+    canWrite ? h('button', { onclick: () => logCall() }, h('span', { class: 'ic' }, '📝'), ' Log call') : null);
   return { bar, whatsapp, email };
 }
 

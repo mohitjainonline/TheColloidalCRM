@@ -70,8 +70,22 @@ are seen by people who see all, or who have the switch "See leads nobody has yet
 
 ## 5. Working a lead
 
-Open a lead: change the stage, give it to someone, set the next follow-up, log a call / WhatsApp / meeting / note, open
-WhatsApp with a message ready. With the AI assistant connected: **Summary + next step**, **Score** (hot / warm / cold)
+Open a lead: change the stage, give it to someone, set the next follow-up, log a call / WhatsApp / meeting / note.
+
+The buttons at the top (at the bottom on a phone) contact the lead, and everything lands on one timeline:
+
+- **📞 Call**: on a phone, your dialler opens with the number; afterwards press **Log call** (how it went, a note,
+  the next follow-up; **✨ Tidy with AI** turns rough notes into a clean one). On a computer you see the number and a
+  QR code to scan with your phone. **Click-to-call with Exotel:** Lead sources → Calls (Exotel) → **Click-to-call**:
+  enter your Exotel API key, token, Account SID, region and ExoPhone once. Then **Call** rings *your* phone first and
+  connects the lead, who sees your business number; the result, the talk time and the recording link come on the
+  timeline by themselves. Other call providers: use your phone for now.
+- **💬 WhatsApp**: with the WhatsApp Business app connected, you message the lead from One. Within 24 hours of their
+  last message you can type freely; otherwise WhatsApp allows only an approved template (the blanks are filled with the
+  lead's name, product and your business name — check them). A number that wrote STOP gets nothing. The chat shows on
+  the lead and in WhatsApp chats as "Lead: …". Without the app, WhatsApp opens with a message ready.
+- **✉️ Email**: with the Email app's mailbox connected, write from the lead page (a template, an AI draft, or a reply in
+  the last conversation); the lead's earlier mails show here. Without it, your mail program opens. With the AI assistant connected: **Summary + next step**, **Score** (hot / warm / cold)
 and **Draft follow-up** (WhatsApp or email; Hinglish, English or Hindi). AI drafts are for you to read and change.
 
 When they buy: **Won → customer** makes the customer (name, phone, email, owner) and moves the lead to Won.
