@@ -39,7 +39,10 @@ textarea{font:inherit;min-height:70px}.tl{border-left:2px solid var(--line);marg
 .wrap{word-break:break-all}.srcs .row{flex-wrap:wrap;gap:6px}.srcs .row button{white-space:nowrap}@media(max-width:760px){.srcs td:first-child{min-width:110px}.srcs .row button{padding:6px 10px;min-height:34px}}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.sc{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface)}.sc h4{margin:0 0 6px}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:flex-start;justify-content:center;padding:20px 8px;overflow:auto;z-index:10}.dialog{background:var(--surface);border-radius:14px;padding:16px;width:min(640px,100%)}
 code,.mono{font-family:ui-monospace,monospace;font-size:.82rem;word-break:break-all}.tabs button.on{background:var(--accent-soft)}.hot{color:#dc2626}.warm{color:#d97706}.cold{color:#2563eb}
-@media(max-width:760px){.grid2{grid-template-columns:1fr}.hide-sm{display:none}th,td{padding:6px 4px}.kanban{grid-auto-columns:80%}}`));
+.actbar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px}.actbar button{min-height:38px}.bub{max-width:85%;padding:7px 10px;border-radius:12px;background:var(--soft);white-space:pre-wrap;margin:4px 0}.bub.out{margin-left:auto;background:var(--ok-soft,#dcfce7)}
+.chat{max-height:300px;overflow:auto;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;padding:6px;margin:8px 0}.qr svg{width:180px;height:180px}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}.hide-sm{display:none}th,td{padding:6px 4px}.kanban{grid-auto-columns:80%}
+.actbar{position:fixed;left:0;right:0;bottom:0;margin:0;padding:8px;background:var(--surface);border-top:1px solid var(--line);z-index:5;justify-content:space-around;flex-wrap:nowrap}.actbar button{flex:1;min-height:46px;padding:4px}.lead-page{padding-bottom:76px}}`));
 
 let meta = null;
 const loadMeta = async () => { meta = await api('/meta'); return meta; };
@@ -168,6 +171,8 @@ function addLead() {
 async function renderLead(id) {
   const l = await api(`/leads/${id}`).catch((e) => { root.replaceChildren(h('p', {}, e.message), h('button', { onclick: () => go('/') }, '← Leads')); return null; });
   if (!l) return;
+  // call / WhatsApp / email state for this lead (each part says "not connected" when that app is not set up)
+  const comms = await api(`/leads/${id}/comms`).catch(() => null);
   const save = (patch, msg = 'Saved') => safe(async () => { await api(`/leads/${id}`, { method: 'PATCH', body: patch }); crm.toast(msg); renderLead(id); })();
   const stage = h('select', { disabled: !can('leads.write') }, meta.stages.map((s) => h('option', { value: s.key }, s.label))); stage.value = l.stage;
   stage.onchange = () => {
@@ -184,11 +189,9 @@ async function renderLead(id) {
   if (owner) { owner.value = l.assigned_user_id || ''; owner.onchange = () => save({ assignedUserId: owner.value || null }, 'Given'); }
   const fu = h('input', { type: 'datetime-local', value: localDT(l.next_followup_at), disabled: !can('leads.write') });
   fu.onchange = () => save({ nextFollowupAt: fu.value ? new Date(fu.value).toISOString() : null }, 'Follow-up set');
-  const waText = encodeURIComponent(`Namaste ${l.name}, `);
   const top = h('div', { class: 'row' }, h('button', { onclick: () => go('/') }, '←'), h('div', {}, h('h2', {}, l.name, ' ', badge(l.stage)),
     h('div', { class: 'muted' }, [l.number, SRC[l.source] || l.source, l.company, l.city].filter(Boolean).join(' · '), l.score ? h('span', { class: l.score, title: l.score_reason || '' }, ` · ● ${l.score}${l.score_reason ? `: ${l.score_reason}` : ''}`) : null)),
     h('div', { class: 'right row' },
-      l.phone ? h('button', { onclick: () => crm.external(`https://wa.me/${l.phone.replace(/\D/g, '')}?text=${waText}`) }, '💬 WhatsApp') : null,
       can('leads.write') && !l.customer_id ? h('button', { class: 'primary', onclick: wonLead }, '🏆 Won → customer') : null,
       l.customer_id ? h('span', { class: 'tag' }, '✓ Customer') : null,
       can('leads.write') ? h('button', { onclick: editLead }, '✏️ Edit') : null));
@@ -216,13 +219,25 @@ async function renderLead(id) {
     if (task === 'score') { crm.toast(`Score: ${r.score}`); return renderLead(id); }
     const ta = h('textarea', { style: 'min-height:120px' }, r.text);
     aiOut.replaceChildren(ta, r.advisory ? h('p', { class: 'muted' }, r.advisory) : null, h('div', { class: 'row' }, h('button', { onclick: () => crm.copy(ta.value) }, 'Copy'),
-      task === 'reply' && chan.value === 'whatsapp' && l.phone ? h('button', { class: 'primary', onclick: () => crm.external(`https://wa.me/${l.phone.replace(/\D/g, '')}?text=${encodeURIComponent(ta.value)}`) }, 'Open in WhatsApp') : null));
+      task === 'reply' && chan.value === 'whatsapp' && l.phone ? h('button', { class: 'primary', onclick: () => aiSend.whatsapp(ta.value) }, '💬 Send on WhatsApp') : null,
+      task === 'reply' && chan.value === 'email' && l.email ? h('button', { class: 'primary', onclick: () => aiSend.email(ta.value) }, '✉️ Send by email') : null));
   });
   const aiBox = can('ai.use') ? h('div', { class: 'card' }, h('b', {}, '✨ AI help'), h('p', { class: 'muted', style: 'margin:4px 0' }, 'Uses your own AI key. Read before sending.'),
     h('div', { class: 'row' }, h('button', { onclick: askAi('summary') }, 'Summary + next step'), h('button', { onclick: askAi('score') }, 'Score'), lang, chan, h('button', { onclick: askAi('reply') }, 'Draft follow-up')), aiOut) : null;
-  const tl = h('div', { class: 'card' }, h('b', {}, 'Timeline'), h('div', { class: 'tl', style: 'margin-top:8px' }, l.activities.map((a) => h('div', { class: 'it' },
-    h('div', { class: 'k' }, `${actLabel(a)} · ${day(a.at)}${a.byUser ? ` · ${personName(a.byUser)}` : ''}`), a.body ? h('div', { style: 'white-space:pre-wrap' }, a.body) : null))));
-  root.replaceChildren(top, h('div', { class: 'grid2' }, h('div', {}, facts, log), h('div', {}, aiBox, tl)));
+  let aiSend = { whatsapp: () => {}, email: () => {} };
+  // one timeline: what was done here (calls, messages and mails sent from One, notes, stages, owners) and the lead's own
+  // WhatsApp messages and mails (from those apps), newest first; a message sent from here shows once
+  const items = l.activities.map((a) => ({ at: a.at, k: `${actLabel(a)} · ${day(a.at)}${a.byUser ? ` · ${personName(a.byUser)}` : ''}`, body: a.body, extra: a.kind === 'call' && a.detail?.recordingUrl ? h('button', { class: 'small', onclick: () => crm.copy(a.detail.recordingUrl) }, '🎙️ Copy recording link') : null }));
+  const shown = new Set(l.activities.map((a) => a.detail?.messageId).filter(Boolean));
+  for (const m of comms?.whatsapp?.messages || []) if (!shown.has(m.id)) items.push({ at: m.at, k: `💬 WhatsApp ${m.direction === 'in' ? 'from the lead' : 'sent'} · ${day(m.at)}${m.byUser ? ` · ${personName(m.byUser)}` : ''}${m.status === 'failed' ? ' · not sent' : ''}`, body: m.body });
+  for (const t of comms?.email?.threads || []) for (const m of t.messages || []) if (!shown.has(m.messageId)) items.push({ at: m.date, k: `✉️ ${m.outgoing ? 'Mail sent' : 'Mail from the lead'} · ${day(m.date)}`, body: [m.subject, m.snippet].filter(Boolean).join(' — ') });
+  items.sort((x, y) => new Date(y.at) - new Date(x.at));
+  const tl = h('div', { class: 'card' }, h('b', {}, 'Timeline'), h('div', { class: 'tl', style: 'margin-top:8px' }, items.map((x) => h('div', { class: 'it' },
+    h('div', { class: 'k' }, x.k), x.body ? h('div', { style: 'white-space:pre-wrap' }, x.body) : null, x.extra || null))));
+  const act = leadActions(l, comms, id);
+  const page = h('div', { class: 'lead-page' }, top, act.bar, h('div', { class: 'grid2' }, h('div', {}, facts, log), h('div', {}, aiBox, tl)));
+  root.replaceChildren(page);
+  aiSend = act;
 
   function editLead() {
     const { nodes, read } = leadFormFields(l);
@@ -237,7 +252,132 @@ async function renderLead(id) {
   }
 }
 const actLabel = (a) => ({ created: '🆕 Came in', again: '🔁 Came again', assigned: `👤 Given to ${a.detail?.to ? personName(a.detail.to) : 'nobody'}`, stage: `➡️ ${stageOf(a.detail?.to).label}`, won: '🏆 Won', lost: '✖ Lost',
-  call: '📞 Call', whatsapp: '💬 WhatsApp', email: '✉️ Email', meeting: '🤝 Meeting', note: '📝 Note', followup: '⏰ Follow-up set', escalated: '⚠️ Follow-up missed: told the manager', customer: `✓ Customer ${a.detail?.code || ''}` })[a.kind] || a.kind;
+  call: callLabel(a), whatsapp: `💬 WhatsApp${a.detail?.direction === 'out' ? ' sent' : ''}${a.detail?.error ? ' · not sent' : ''}`, email: `✉️ Email${a.detail?.direction === 'out' ? ' sent' : ''}`, meeting: '🤝 Meeting', note: '📝 Note', followup: '⏰ Follow-up set', escalated: '⚠️ Follow-up missed: told the manager', customer: `✓ Customer ${a.detail?.code || ''}` })[a.kind] || a.kind;
+
+const OUTCOMES = [['connected', 'Spoke'], ['no_answer', 'No answer'], ['busy', 'Busy'], ['callback', 'Asked to call back'], ['not_interested', 'Not interested'], ['wrong_number', 'Wrong number']];
+const OUTCOME_TEXT = { ...Object.fromEntries(OUTCOMES), failed: 'Call failed', dialing: 'Calling…' };
+const mins = (s) => (s == null ? '' : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+function callLabel(a) {
+  const d = a.detail || {};
+  const how = d.provider ? ` (${d.provider === 'exotel' ? 'Exotel' : d.provider})` : d.manual ? '' : '';
+  return `📞 Call${how}${d.outcome || d.status ? ` · ${OUTCOME_TEXT[d.outcome] || OUTCOME_TEXT[d.status] || d.status}` : ''}${d.durationSec ? ` · ${mins(d.durationSec)}` : ''}${d.error ? ` · ${d.error}` : ''}`;
+}
+const onPhone = () => matchMedia('(max-width:760px)').matches;
+
+/** The lead page's action bar: call (click-to-call / the phone / number + QR), WhatsApp, email, log a call. */
+function leadActions(l, comms, id) {
+  const reload = () => renderLead(id);
+  const w = comms?.whatsapp || { connected: false }, e = comms?.email || { connected: false }, c = comms?.call || {};
+  const canWrite = can('leads.write');
+
+  function logCall(prefill = {}) {
+    const outcome = h('select', {}, OUTCOMES.map(([v, t]) => h('option', { value: v }, t))); if (prefill.outcome) outcome.value = prefill.outcome;
+    const dur = h('input', { type: 'number', min: '0', step: '1', placeholder: 'Minutes (optional)' });
+    const note = h('textarea', { placeholder: 'What was said? Rough notes are fine.' });
+    const next = h('input', { type: 'datetime-local' });
+    const tidy = can('ai.use') ? h('button', { onclick: safe(async () => { if (!note.value.trim()) return crm.toast('Write your notes first', true); tidy.disabled = true;
+      try { const r = await api(`/leads/${id}/ai`, { method: 'POST', body: { task: 'call_note', language: 'en', instruction: note.value.trim().slice(0, 500) } }); note.value = r.text; crm.toast('AI tidied the note: check it'); } finally { tidy.disabled = false; } }) }, '✨ Tidy with AI') : null;
+    dialog('Log a call', h('div', { class: 'form' }, h('label', {}, 'How did it go?'), outcome, h('label', {}, 'How long'), dur, h('label', {}, 'Note'), note, tidy ? h('div', { class: 'row' }, tidy) : null, h('label', {}, 'Next follow-up (optional)'), next), async () => {
+      await api(`/leads/${id}/call-log`, { method: 'POST', body: { outcome: outcome.value, note: note.value.trim(), ...(dur.value ? { durationMin: Number(dur.value) } : {}), ...(next.value ? { nextFollowupAt: new Date(next.value).toISOString() } : {}) } });
+      crm.toast('Call logged'); reload();
+    });
+  }
+
+  async function call() {
+    if (c.clickToCall && canWrite) {
+      const mine = h('input', { inputmode: 'tel', placeholder: 'Your phone, e.g. 98xxxxxx10', value: c.myPhone || '' });
+      dialog('📞 Call through your call provider', h('div', { class: 'form' },
+        h('p', {}, 'Your phone rings first. Pick up and One connects ', h('b', {}, l.name), '. The lead sees your business number, not yours.'),
+        h('label', {}, 'Your phone (rings first)'), mine,
+        h('p', { class: 'muted' }, 'The call, how long it lasted and the recording (if you switched it on) come on the timeline by themselves.'),
+        h('div', { class: 'row' }, h('button', { onclick: () => { document.querySelector('.overlay')?.remove(); dialOwn(); } }, 'Use my phone instead'))), async () => {
+        if (mine.value.trim() !== (c.myPhone || '')) await api('/me/phone', { method: 'PUT', body: { phone: mine.value.trim() } });
+        const r = await api(`/leads/${id}/call`, { method: 'POST', body: {} });
+        crm.toast(r.message || 'Calling…'); setTimeout(reload, 1500);
+      }, 'Call now');
+      return;
+    }
+    dialOwn();
+  }
+  async function dialOwn() {
+    if (onPhone()) { crm.external(`tel:${l.phone}`); if (canWrite) setTimeout(() => logCall(), 800); return; }
+    const qr = h('div', { class: 'qr' }, h('span', { class: 'muted' }, 'QR…'));
+    api(`/leads/${id}/call-qr`).then((r) => { qr.innerHTML = r.svg; }).catch(() => { qr.textContent = ''; });
+    dialog(`📞 ${l.name}`, h('div', {},
+      h('p', { style: 'font-size:1.4rem;margin:4px 0' }, h('span', { class: 'mono', style: 'font-size:1.3rem' }, l.phone), ' ', h('button', { onclick: () => crm.copy(l.phone) }, 'Copy')),
+      h('p', { class: 'muted' }, 'Scan with your phone to dial, or dial the number.'), qr,
+      !c.clickToCall && can('leads.manage') ? h('p', { class: 'muted' }, 'Tip: with Exotel connected (Lead sources → Calls → Click-to-call) One can ring your phone and the lead for you.') : null),
+      canWrite ? () => { setTimeout(() => logCall(), 50); } : null, 'Log the call');
+  }
+
+  function whatsapp(draft = '') {
+    if (!w.connected) {
+      crm.external(`https://wa.me/${l.phone.replace(/\D/g, '')}?text=${encodeURIComponent(draft || `Namaste ${l.name}, `)}`);
+      if (w.app === false && can('leads.manage')) crm.toast('Add the WhatsApp Business app to send from One and keep the chat here.');
+      return;
+    }
+    const chat = h('div', { class: 'chat' }, (w.messages || []).length ? w.messages.map((m) => h('div', { class: `bub ${m.direction === 'out' ? 'out' : ''}` }, m.body || `(${m.type})`, h('div', { class: 'muted', style: 'font-size:.72rem' }, day(m.at), m.status === 'failed' ? ' · not sent' : ''))) : h('p', { class: 'muted' }, 'No messages with this number yet.'));
+    setTimeout(() => { chat.scrollTop = chat.scrollHeight; }, 0);
+    const info = w.optedOut ? h('div', { class: 'notice' }, 'This number wrote STOP: no messages can be sent.') : w.windowOpen
+      ? h('p', { class: 'muted' }, `They wrote recently: you can type freely until ${day(w.windowEndsAt)} (WhatsApp's 24-hour window).`)
+      : h('p', { class: 'muted' }, 'More than 24 hours since they wrote (or they never wrote): WhatsApp allows only an approved template now.');
+    let body, onSend;
+    if (w.windowOpen && !w.optedOut) {
+      const ta = h('textarea', { placeholder: 'Message', style: 'min-height:90px' }, draft);
+      const ai = can('ai.use') ? h('button', { onclick: safe(async () => { ai.disabled = true; try { const r = await api(`/leads/${id}/ai`, { method: 'POST', body: { task: 'reply', language: 'hinglish', channel: 'whatsapp' } }); ta.value = r.text; } finally { ai.disabled = false; } }) }, '✨ AI draft') : null;
+      body = h('div', { class: 'form' }, ta, ai ? h('div', { class: 'row' }, ai) : null);
+      onSend = async () => { if (!ta.value.trim()) { crm.toast('Write a message', true); return false; } const r = await api(`/leads/${id}/whatsapp`, { method: 'POST', body: { text: ta.value.trim() } }); crm.toast(r.error ? `Not sent: ${r.error}` : 'Sent'); reload(); };
+    } else if (!w.optedOut) {
+      const tpls = w.templates || [];
+      const sel = h('select', {}, h('option', { value: '' }, tpls.length ? 'Choose an approved template' : 'No approved template yet (WhatsApp → Templates)'), tpls.map((t) => h('option', { value: t.id }, `${t.name} · ${t.language}${t.category === 'MARKETING' ? ' · offer' : ''}`)));
+      const slots = h('div', {}); const prev = h('div', { class: 'bub out', style: 'margin:8px 0' }); const inputs = {};
+      const fill = () => { const t = tpls.find((x) => x.id === sel.value); if (!t) { prev.textContent = ''; return; }
+        let txt = t.preview; for (const [k, i] of Object.entries(inputs)) { const m = /^(?:body|header)\.(\d+)$/.exec(k); if (m && i.value.trim()) txt = txt.split(`{{${m[1]}}}`).join(i.value.trim()); } prev.textContent = txt; };
+      sel.onchange = () => {
+        const t = tpls.find((x) => x.id === sel.value); slots.replaceChildren(); for (const k of Object.keys(inputs)) delete inputs[k];
+        if (!t) return fill();
+        for (const sl of t.slots) { const f = (t.fields || {})[sl.key]; const v = (comms?.values?.whatsapp || {})[f] || ''; const inp = h('input', { value: v, placeholder: sl.label, oninput: () => fill() }); inputs[sl.key] = inp; slots.append(h('label', {}, sl.label, f ? h('span', { class: 'muted' }, ` · ${f}`) : null), inp); }
+        fill();
+      };
+      body = h('div', { class: 'form' }, sel, slots, h('label', {}, 'Template text'), prev, w.wrote ? null : h('p', { class: 'muted' }, 'Offers (marketing templates) go only to numbers that have written to you.'));
+      onSend = async () => { if (!sel.value) { crm.toast('Choose a template', true); return false; } const values = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()]));
+        const r = await api(`/leads/${id}/whatsapp`, { method: 'POST', body: { templateId: sel.value, values } }); crm.toast(r.error ? `Not sent: ${r.error}` : 'Sent'); reload(); };
+    }
+    dialog(`💬 WhatsApp · ${l.name}`, h('div', {}, info, chat, body || null), onSend && can('comms.send') && canWrite ? onSend : null, 'Send');
+  }
+
+  function email(draft = '') {
+    if (!e.connected) { crm.external(`mailto:${l.email}`); if (e.app === false && can('leads.manage')) crm.toast('Add the Email app and connect your mailbox to send from One and keep the mails here.'); return; }
+    const tpls = e.templates || [];
+    const sel = h('select', {}, h('option', { value: '' }, tpls.length ? 'Template (optional)' : 'No email templates yet'), tpls.map((t) => h('option', { value: t.id }, t.name)));
+    const subj = h('input', { placeholder: 'Subject' });
+    const ta = h('textarea', { placeholder: 'Message', style: 'min-height:140px' }, draft);
+    const last = (e.threads || [])[0];
+    const reply = last ? h('input', { type: 'checkbox', checked: true }) : null;
+    if (last) subj.value = /^re:/i.test(last.subject || '') ? last.subject : `Re: ${last.subject || ''}`;
+    sel.onchange = safe(async () => { if (!sel.value) return; const r = await api(`/leads/${id}/email/fill`, { method: 'POST', body: { templateId: sel.value } }); subj.value = r.subject; ta.value = r.body; if (r.missing?.length) crm.toast(`Fill in: ${r.missing.join(', ')}`, true); });
+    const ai = can('ai.use') ? h('button', { onclick: safe(async () => { ai.disabled = true; try { const r = await api(`/leads/${id}/ai`, { method: 'POST', body: { task: 'reply', language: 'en', channel: 'email' } }); ta.value = r.text; } finally { ai.disabled = false; } }) }, '✨ AI draft') : null;
+    const threads = (e.threads || []).slice(0, 5).map((t) => h('div', { class: 'it', style: 'margin:4px 0' }, h('b', {}, t.subject || '(no subject)'), h('span', { class: 'muted' }, ` · ${day(t.lastDate)} · ${t.messageCount} mail${t.messageCount === 1 ? '' : 's'}`), h('div', { class: 'muted', style: 'font-size:.85rem' }, t.snippet || '')));
+    dialog(`✉️ Email · ${l.name}`, h('div', { class: 'form' },
+      threads.length ? h('details', {}, h('summary', { class: 'muted' }, `${e.threads.length} earlier conversation${e.threads.length === 1 ? '' : 's'}`), threads) : null,
+      h('label', {}, 'To'), h('div', { class: 'mono' }, l.email), sel, h('label', {}, 'Subject'), subj, h('label', {}, 'Message'), ta, ai ? h('div', { class: 'row' }, ai) : null,
+      last ? h('label', { style: 'font-weight:400' }, reply, ' Reply in the last conversation') : null,
+      h('p', { class: 'muted' }, `Sent from ${e.mailbox}. Your signature is added.`)),
+      can('email.send') && canWrite ? async () => {
+        if (!ta.value.trim()) { crm.toast('Write a message', true); return false; }
+        const lastMsg = last && reply?.checked ? (last.messages || []).find((m) => !m.outgoing) || (last.messages || [])[0] : null;
+        await api(`/leads/${id}/email`, { method: 'POST', body: { subject: subj.value.trim(), text: ta.value, ...(lastMsg ? { replyTo: lastMsg.id } : last && reply?.checked ? { threadId: last.id } : {}) } });
+        crm.toast('Sent'); reload();
+      } : null, 'Send');
+  }
+
+  const bar = h('div', { class: 'actbar' },
+    l.phone ? h('button', { class: 'primary', onclick: call }, '📞 Call') : null,
+    l.phone ? h('button', { onclick: () => whatsapp() }, '💬 WhatsApp') : null,
+    l.email ? h('button', { onclick: () => email() }, '✉️ Email') : null,
+    canWrite ? h('button', { onclick: () => logCall() }, '📝 Log call') : null);
+  return { bar, whatsapp, email };
+}
 
 // ------------------------------------------------------------ Lead Sources (marketplace)
 let srcQuery = '';
@@ -273,6 +413,7 @@ async function renderSources() {
         HOOKS.includes(s.kind) ? h('button', { onclick: safe(async () => { const x = await api(`/sources/${s.id}/test`, { method: 'POST', body: {} }); testResult(s, x); }) }, 'Test') : null,
         HOOKS.includes(s.kind) ? h('button', { onclick: safe(async () => { if (!confirm('Make a new link? The old one stops working.')) return; const x = await api(`/sources/${s.id}/rotate`, { method: 'POST', body: {} }); showSecret('New link', x.url, null, x.key, s.kind); }) }, 'New link') : null,
         s.kind === 'indiamart' ? h('button', { onclick: () => indiamartKey(s) }, s.hasSecret ? 'Change key' : 'Add key') : null,
+        s.kind === 'call' ? h('button', { onclick: () => clickToCall(s) }, s.config.dial ? '📞 Click-to-call ✓' : '📞 Click-to-call') : null,
         s.kind === 'indiamart' && s.hasSecret ? h('button', { onclick: safe(async () => { const x = await api(`/sources/${s.id}/pull`, { method: 'POST', body: {} }); crm.toast(x.ok ? `Read ${x.read ?? 0}, new ${x.added ?? 0}` : x.message, !x.ok); renderSources(); }) }, 'Read now') : null,
         h('button', { onclick: safe(async () => { if (!confirm(`Remove "${s.name}"? Leads already in stay.`)) return; await api(`/sources/${s.id}`, { method: 'DELETE' }); renderSources(); }) }, 'Remove')) : null)))))) : null;
   const pages = r.facebookPages.length ? h('div', { class: 'card' }, h('b', {}, 'Facebook Pages sending lead ads'), r.facebookPages.map((p) => h('div', { class: 'row' }, '📣 ', p.name, h('span', { class: 'muted' }, ` · ${p.status}`),
@@ -366,6 +507,30 @@ const addSource = safe(async (c) => {
   crm.toast('Added'); renderSources();
   if (c.kind === 'indiamart') indiamartKey({ id: x.id });
 });
+function clickToCall(s) {
+  if (s.config.provider !== 'exotel') {
+    dialog('Click-to-call', h('div', {}, h('p', {}, 'Click-to-call works with Exotel for now (its official "Connect Two Numbers" API).'),
+      h('p', { class: 'muted' }, `For ${s.name} we could not find a public click-to-call API to rely on. Your team calls from their own phone (the lead page has the number and a QR), and calls through your provider still come on the timeline via this call link.`)), null);
+    return;
+  }
+  const d = s.config.dial || {};
+  const region = h('select', {}, h('option', { value: 'api.in.exotel.com' }, 'Mumbai (api.in.exotel.com)'), h('option', { value: 'api.exotel.com' }, 'Singapore (api.exotel.com)')); region.value = d.subdomain || 'api.in.exotel.com';
+  const sid = h('input', { value: d.accountSid || '', placeholder: 'Account SID' });
+  const caller = h('input', { value: d.callerId || '', placeholder: 'ExoPhone (your virtual number)' });
+  const key = h('input', { placeholder: d.accountSid ? '(kept; type to change)' : 'API key', autocomplete: 'off' });
+  const token = h('input', { type: 'password', placeholder: d.accountSid ? '(kept; type to change)' : 'API token', autocomplete: 'new-password' });
+  const rec = h('input', { type: 'checkbox', checked: !!d.record });
+  dialog('📞 Click-to-call with Exotel', h('div', { class: 'form' },
+    h('p', { class: 'muted' }, 'From the lead page, One asks Exotel to ring the salesperson first and then connect the lead. The lead sees your ExoPhone. Find these in Exotel: Settings → API settings (API key, token, Account SID, region); your ExoPhone under ExoPhones.'),
+    h('label', {}, 'Region'), region, h('label', {}, 'Account SID'), sid, h('label', {}, 'ExoPhone'), caller, h('label', {}, 'API key'), key, h('label', {}, 'API token'), token,
+    h('label', { style: 'font-weight:400' }, rec, ' Record calls (Exotel keeps the recording; the timeline gets its link)'),
+    h('p', { class: 'muted' }, 'The key and token are kept locked in One\'s vault; nobody sees them again.'),
+    d.accountSid ? h('div', { class: 'row' }, h('button', { onclick: safe(async () => { await api(`/sources/${s.id}/dial`, { method: 'DELETE' }); document.querySelector('.overlay')?.remove(); crm.toast('Click-to-call switched off'); renderSources(); }) }, 'Switch off click-to-call')) : null), async () => {
+    if (!key.value.trim() || !token.value.trim()) { crm.toast('Enter the API key and token', true); return false; }
+    await api(`/sources/${s.id}/dial`, { method: 'POST', body: { provider: 'exotel', subdomain: region.value, accountSid: sid.value.trim(), callerId: caller.value.trim(), apiKey: key.value.trim(), apiToken: token.value.trim(), record: rec.checked } });
+    crm.toast('Click-to-call is on'); renderSources();
+  });
+}
 function indiamartKey(s) {
   const key = h('input', { placeholder: 'IndiaMART Pull API key', autocomplete: 'off' });
   dialog('IndiaMART Pull API key', h('div', { class: 'form' }, h('p', { class: 'muted' }, 'IndiaMART seller panel → Lead Manager → ⋮ → Import/Export Leads → Pull API (paid plan). The key comes to your email. One keeps it locked (encrypted).'), key),

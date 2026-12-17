@@ -107,6 +107,19 @@ test('LEADS DOORS: the webhook link and the public form reach the Leads app of t
   const bad = await app.inject({ method: 'POST', url: `/public/leads/${b.tenantId}/form/${FORM}`, payload: 'name=X', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   assert.equal(bad.statusCode, 400);
   assert.match(bad.body, /Site type is required/);
+
+  // a call started from a lead's page: the provider's status callback (JSON) reaches call_status with the per-call secret
+  const SESS = '0190d6a0-0000-7000-8000-000000000003';
+  appAnswer = (op) => op === 'call_status' ? { status: 200, json: { ok: true, outcome: 'connected', code: 200 } } : { status: 200, json: {} };
+  const cb = '{"CallSid":"exo-1","Status":"completed","ConversationDuration":42}';
+  const st = await app.inject({ method: 'POST', url: `/public/leads/${b.tenantId}/call/${SESS}?k=secret-1`, payload: cb, headers: { 'content-type': 'application/json' } });
+  assert.deepEqual([st.statusCode, st.json()], [200, { ok: true }]);
+  assert.deepEqual([appCalls.at(-1)!.op, appCalls.at(-1)!.body.sessionId, appCalls.at(-1)!.body.key, appCalls.at(-1)!.body.body, appCalls.at(-1)!.body.contentType], ['call_status', SESS, 'secret-1', cb, 'application/json']);
+  appAnswer = () => ({ status: 404, json: { error: { code: 'not_found', message: 'Unknown call' } } });
+  assert.equal((await app.inject({ method: 'POST', url: `/public/leads/${b.tenantId}/call/${SESS}?k=wrong`, payload: cb, headers: { 'content-type': 'application/json' } })).statusCode, 404);
+  const m = appCalls.length;
+  assert.equal((await app.inject({ method: 'POST', url: `/public/leads/${b.tenantId}/call/not-a-uuid?k=x`, payload: cb, headers: { 'content-type': 'application/json' } })).statusCode, 404);
+  assert.equal(appCalls.length, m);
 });
 
 test('TEAM FOR APPS: the business\'s active members with reporting line and teams, for apps with core:team_read only', { skip }, async () => {

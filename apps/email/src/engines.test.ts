@@ -213,6 +213,33 @@ for (const eng of engines) {
     assert.deepEqual((await as(AG2, 'GET', `/customers/${C1}/threads`)).json().data, []);
     assert.deepEqual((await as(OWN, 'GET', '/search?q=bags')).json().data.map((t: { subject: string }) => t.subject), ['Order for rice']);   // found in the body by the server
 
+    // ---- a lead's mail (Leads app, 2026-12-17): its threads by address (marked "Lead: …" in the mailbox), a template
+    // filled with the lead's values, a mail sent through the business mailbox joining the lead's thread; private threads stay out
+    const leadOp = (name: string, body: object, uid = SP1, perms = ['email.send', 'leads.write'], vsw: string[] = []) => app.inject({ method: 'POST', url: `/_api/${name}`, payload: body,
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'email', sub: 'app:leads', tid: T, uid, perms, vsw, scopes: ['email:lead'], mode: 'full' }) } });
+    const LEAD = randomUUID();
+    const lt = await leadOp('lead_threads', { email: 'New@Lead.example.com', leadId: LEAD, leadName: 'New Lead' });
+    assert.equal(lt.statusCode, 200, lt.body);
+    assert.deepEqual([lt.json().connected, lt.json().mailbox, lt.json().threads.map((t: { subject: string }) => t.subject)], [true, 'sales@shop.example.com', ['Price enquiry']]);
+    assert.equal(lt.json().threads[0].messages[0].snippet, 'price?');
+    assert.ok(lt.json().templates.some((t: { name: string }) => t.name === 'Payment reminder'));
+    // the mailbox shows whose thread it is
+    assert.deepEqual((await as(OWN, 'GET', `/threads/${lead.id}`)).json().thread.lead, { id: LEAD, name: 'New Lead' });
+    const lf = (await leadOp('lead_fill', { templateId: tpl.id, values: { 'customer.name': 'New Lead' } })).json();
+    assert.deepEqual([lf.subject, lf.missing.includes('invoice.number')], ['Invoice [invoice.number] from Colloidal Traders', true]);
+    assert.match(lf.body, /^Dear New Lead,/);
+    const sentBefore = server.sent.length;
+    const ls = await leadOp('lead_send', { to: { address: 'new@lead.example.com', name: 'New Lead' }, leadId: LEAD, leadName: 'New Lead', subject: 'Re: Price enquiry', text: 'Rates attached soon.', replyTo: (await as(OWN, 'GET', `/threads/${lead.id}`)).json().messages[0].id });
+    assert.equal(ls.statusCode, 200, ls.body);
+    assert.equal(ls.json().threadId, lead.id);
+    assert.equal(server.sent.length, sentBefore + 1);
+    assert.equal((await leadOp('lead_send', { to: 'new@lead.example.com', leadId: LEAD, leadName: 'New Lead', text: 'x' }, SP1, ['leads.write'])).statusCode, 403);   // needs email.send
+    // a private thread is not handed to the lead page (only with the "private threads" switch)
+    await as(OWN, 'PATCH', `/threads/${lead.id}`, { private: true });
+    assert.deepEqual((await leadOp('lead_threads', { email: 'new@lead.example.com', leadId: LEAD, leadName: 'New Lead' })).json().threads, []);
+    assert.equal((await leadOp('lead_threads', { email: 'new@lead.example.com', leadId: LEAD, leadName: 'New Lead' }, SP1, ['email.read'], ['email_private'])).json().threads.length, 1);
+    await as(OWN, 'PATCH', `/threads/${lead.id}`, { private: false });
+
     // ---- disconnect: the index goes; the mail stays on the server
     assert.equal((await as(OWN, 'DELETE', '/mailbox')).statusCode, 200);
     assert.equal((await as(OWN, 'GET', '/threads')).json().error.code, 'no_mailbox');
