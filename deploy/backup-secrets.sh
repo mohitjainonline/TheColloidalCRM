@@ -41,7 +41,8 @@ tar -C "$TMP" -cf - . | gpg --batch --yes --quiet --pinentry-mode loopback --pas
 # verify the backup decrypts before trusting it
 gpg --batch --quiet --pinentry-mode loopback --passphrase-file "$PASSFILE" -d "$FILE" | tar -tf - >/dev/null
 echo "$HASH" > "$OUT/.last.sha256"
-ln -sfn "$(basename "$FILE")" "$OUT/latest.tar.gpg"
+# atomic: two runs at the same moment (the path unit + a manual run) must not race on the link
+ln -sfn "$(basename "$FILE")" "$OUT/.latest.$$" && mv -Tf "$OUT/.latest.$$" "$OUT/latest.tar.gpg"
 
 if [ -n "${BACKUP_REMOTE:-}" ] && command -v rclone >/dev/null; then
   rclone copy "$FILE" "$BACKUP_REMOTE/secrets/"
