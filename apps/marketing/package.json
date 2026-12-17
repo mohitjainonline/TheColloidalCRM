@@ -1,0 +1,15 @@
+{
+  "name": "@crm/app-marketing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Marketing app (N5 + N6 marketing agent): segments of customers or leads, WhatsApp and email campaigns with consent, unsubscribe and approval, results in orders and won leads, AI drafts and a festival calendar; data in the business's chosen store.",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@crm/app-sdk": "*",
+    "zod": "^3.23.8"
+  }
+}
