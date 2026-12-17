@@ -174,6 +174,8 @@ Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests j
 
 - **Container log rotation (owner 2026-12-17: haan):** har container `--log-opt max-size=10m --log-opt max-file=3` — `deploy/recreate-container.py` ab khud lagata hai (agle deploy se app containers pe); naye `docker run` (naye apps) me bhi yahi flags; `crm-caddy` aur `crm-postgres` lambe chalte hain — unpe tab lagega jab owner ke saath unhe dobara banayenge (thoda downtime). Docker daemon ka default (`/etc/docker/daemon.json`) bhi baad me, docker restart ke saath.
 
+- **Hafte ka encrypted off-server backup (owner 2026-12-17: "abhi ke liye theek hai, jab tak tool bana rahe hain"):** `deploy/offsite-backup.sh` — sabse naya DB backup + secrets backup, GPG AES-256 (`/root/.crm-backup-passphrase`), **alag private repo** me (code repo pe script mana karti hai), aakhri 8 hafte, ek hi commit (force push; purane history se bhi gaye). Dry-run + decrypt check 2026-12-17 ✅. **Baaki (owner):** GitHub pe private repo banana (jaise `one-backups`) aur naam batana; passphrase apne paas surakshit rakhna. Phir: `/root/.crm-offsite-remote` me remote + systemd timer (hafte me ek baar, backups ke baad). Data badhne pe Storage Box / S3.
+
 ## Verification (har prompt)
 1. `./scripts/test-integration.sh` sab pass (baseline 138; app nikalne pe tests app ke saath move honge).
 2. Naye tests pass. App prompts me: app container alag chala ke gateway se e2e test.
