@@ -7,7 +7,7 @@ import { defineManifest } from '@crm/app-sdk';
  * Sources page (webhook, CSV, public form, WhatsApp unknown numbers, email, IndiaMART, Facebook / Instagram lead ads).
  * Won → a customer in the Customers app. Who sees which lead: "Kya dikhe" → Leads (own / team / chain / all, N1b).
  */
-export const OPS = [
+export const OPS = [{ name: 'setup', scope: 'leads:setup' }, 
   // core's public endpoints hand these over (webhook URL, public form, Meta lead ads); the worker ticks every minute
   { name: 'hook', scope: 'leads:inbound', write: true },
   { name: 'form_page', scope: 'leads:inbound', write: false },

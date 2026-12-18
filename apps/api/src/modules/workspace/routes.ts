@@ -73,20 +73,7 @@ export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adm
       readProfile(tid), d.gate.visible(tid),
       d.adminPool.query<{ status: string }>(`SELECT status FROM data_stores WHERE tenant_id=$1 AND app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`, [tid])
     ]);
-    let counts: { customers: number; products: number; orders: number; invoices: number } | null = null;
-    try { // a customer database that is down must not break the whole app shell
-      const [core, sales] = await Promise.all([
-        withTenant(d.data, tid, async (c) => (await c.query<{ customers: number; products: number }>(
-          `SELECT (SELECT count(*)::int FROM (SELECT 1 FROM customers WHERE deleted_at IS NULL LIMIT 1000) a) AS customers,
-                  (SELECT count(*)::int FROM (SELECT 1 FROM products WHERE deleted_at IS NULL LIMIT 1000) b) AS products`)).rows[0]!),
-        // orders and invoices: the Inventory app, when the workspace has it (and it answers)
-        visible.has('inventory') ? d.inventory.counts(tid).catch(() => ({ orders: 0, invoices: 0 })) : { orders: 0, invoices: 0 }
-      ]);
-      // N2: products counted where they are (the Products app for a workspace whose products are there)
-      if (d.customers && visible.has('customers') && (await d.customers.inApp(tid))) core.customers = await d.customers.op<{ customers: number }>(tid, 'count', {}).then((r) => Math.min(r.customers, 1000), () => 0);
-      if (d.products && visible.has('products') && (await d.products.inApp(tid))) core.products = await d.products.op<{ products: number }>(tid, 'count', {}).then((r) => Math.min(r.products, 1000), () => 0);
-      counts = { ...core, ...sales };
-    } catch { counts = null; }
+    const counts = await workspaceCounts(d, tid, visible);
     return {
       name: t.displayName ?? t.legalName, apps: APPS.filter((p) => visible.has(p.slug)).map((p) => p.slug),
       profileComplete: !!(t.legalName && (t.gstin || t.stateCode)),
@@ -94,4 +81,23 @@ export async function workspaceRoutes(app: FastifyInstance, d: { pool: Pool; adm
       counts, dataUnavailable: counts === null
     };
   });
+}
+
+export type WorkspaceCounts = { customers: number; products: number; orders: number; invoices: number };
+/** A business's counts (capped at 1000), where each kind of data lives; null when its database does not answer
+ *  (a customer database that is down must not break the app shell or the setup checklist). */
+export async function workspaceCounts(d: { data: DataPool; inventory: Pick<Inventory, 'counts'>; products?: ProductsPlace; customers?: CustomersPlace }, tid: string, visible: Set<string>): Promise<WorkspaceCounts | null> {
+  try {
+    const [core, sales] = await Promise.all([
+      withTenant(d.data, tid, async (c) => (await c.query<{ customers: number; products: number }>(
+        `SELECT (SELECT count(*)::int FROM (SELECT 1 FROM customers WHERE deleted_at IS NULL LIMIT 1000) a) AS customers,
+                (SELECT count(*)::int FROM (SELECT 1 FROM products WHERE deleted_at IS NULL LIMIT 1000) b) AS products`)).rows[0]!),
+      // orders and invoices: the Inventory app, when the workspace has it (and it answers)
+      visible.has('inventory') ? d.inventory.counts(tid).catch(() => ({ orders: 0, invoices: 0 })) : { orders: 0, invoices: 0 }
+    ]);
+    // N2: counted where they are (the Customers / Products apps for a workspace whose data is there)
+    if (d.customers && visible.has('customers') && (await d.customers.inApp(tid))) core.customers = await d.customers.op<{ customers: number }>(tid, 'count', {}).then((r) => Math.min(r.customers, 1000), () => 0);
+    if (d.products && visible.has('products') && (await d.products.inApp(tid))) core.products = await d.products.op<{ products: number }>(tid, 'count', {}).then((r) => Math.min(r.products, 1000), () => 0);
+    return { ...core, ...sales };
+  } catch { return null; }
 }

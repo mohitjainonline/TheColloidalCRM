@@ -21,7 +21,7 @@ export const manifest = defineManifest({
     { key: 'email.manage', label: 'Connect the mailbox, give mail to people, link mail to customers', roles: ['admin'] }
   ],
   // core's worker asks for new mail and due scheduled mail regularly
-  provides: [{ name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true },
+  provides: [{ name: 'setup', scope: 'email:setup' }, { name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true },
     { name: 'mkt_send', scope: 'email:marketing', write: true }, { name: 'mkt_status', scope: 'email:marketing' }],
   events: { emits: [], consumes: [] },
   ui: { bundle: '/ui/app.js', nav: [{ label: 'Email', path: '/', icon: '✉️' }, { label: 'Email templates', path: '/templates', icon: '🧩' }] },

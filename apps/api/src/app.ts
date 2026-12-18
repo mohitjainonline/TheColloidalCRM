@@ -29,6 +29,7 @@ import { parseDefaultApps, parseDevApps, syncAppCatalog } from './modules/market
 import { Marketplace } from './modules/marketplace/service.js';
 import { marketplaceRoutes } from './modules/marketplace/routes.js';
 import { workspaceRoutes } from './modules/workspace/routes.js';
+import { onboardingRoutes } from './modules/onboarding/routes.js';
 import { gatewayRoutes, loadSigningKey, parseEndpoints } from './modules/gateway/gateway.js';
 import { ProductsPlace } from './modules/apps-clients/products.js';
 import { CustomersPlace } from './modules/apps-clients/customers.js';
@@ -205,6 +206,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await goneRoutes(app);   // old order / invoice / payment / stock routes: 410, they live in the Inventory app (13f)
   await connectionRoutes(app, pool, vault, gate, openRouterFetch);
   await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory, products, customers });
+  // N15: the setup checklist (steps worked out from real data; only the person's own "closed" is stored)
+  await onboardingRoutes(app, { adminPool, data: router, gate, inventory, products, customers, signingKey, ...appTarget });
   await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
   await gatewayRoutes(app, { gate, devApps, signingKey, adminPool, ...appTarget });

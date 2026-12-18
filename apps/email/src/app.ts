@@ -412,6 +412,11 @@ export function buildEmailApp(o: EmailAppOptions) {
   return createAppServer({
     manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: UI_DIR,
     api: {
+      // N15 onboarding: is the business's mailbox connected? (core asks, for the setup checklist; a yes/no only)
+      setup: async (req) => {
+        if (req.ctx.caller === 'user') throw new HttpError(403, 'forbidden', 'Only the platform asks for this.');
+        return (await req.store()).records(async ({ rec }) => ({ mailbox: (await rec.count('mailboxes', {})) > 0 }));
+      },
       // the Leads app (for a lead the person sees, checked there): the lead's mail threads + templates, filling a template, sending
       lead_threads: async (req) => {
         const b = z.object({ email: z.string().trim().toLowerCase().email().max(254), leadId: uuid, leadName: z.string().trim().min(1).max(200) }).strict().parse(req.body);

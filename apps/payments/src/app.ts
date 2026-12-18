@@ -55,6 +55,11 @@ export function buildPaymentsApp(o: { corePublicKey: KeyInput; stores: StoreMana
     manifest, corePublicKey: o.corePublicKey, stores, logger: o.logger, uiDir: UI_DIR,
     api: {
       ...upi.ops,
+      // N15 onboarding: is a UPI ID set up? (core asks, for the setup checklist; a yes/no only)
+      setup: async (req) => {
+        if (req.ctx.caller === 'user') throw new HttpError(403, 'forbidden', 'Only the platform asks for this.');
+        return (await req.store()).records(async ({ rec }) => ({ upi: (await rec.count('upi_accounts', { is_active: true })) > 0 }));
+      },
       // Razorpay's webhook, forwarded by core from its public address with the raw body (signatures are over the raw bytes)
       webhook: async (req) => {
         if (req.ctx.caller !== 'core') throw new HttpError(403, 'forbidden', 'Only the platform forwards webhooks.');

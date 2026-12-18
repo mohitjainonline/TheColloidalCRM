@@ -550,6 +550,11 @@ export function buildLeadsApp(o: LeadsAppOptions) {
       });
     },
     api: {
+      // N15 onboarding: is any lead source connected? (core asks, for the setup checklist; a yes/no only)
+      setup: async (req) => {
+        if (req.ctx.caller === 'user') throw new HttpError(403, 'forbidden', 'Only the platform asks for this.');
+        return (await req.store()).records(async ({ rec }) => ({ source: (await rec.count('sources', { enabled: true })) > 0 }));
+      },
       // ---------------------------------------------------- core's public endpoints hand these over
       hook: async (req) => {
         const b = z.object({ sourceId: uuid, token: z.string().max(200).nullable().default(null), signature: z.string().max(300).nullable().default(null), contentType: z.string().max(200).nullable().default(null), body: z.string().max(262_144),
