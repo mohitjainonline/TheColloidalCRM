@@ -7,6 +7,7 @@ import { ToastProvider, WorkspaceProvider, useWorkspace } from '../ui';
 import '../crm.css';
 import { Bell } from './bell';
 import { Help } from './help';
+import { FeedbackButton } from './feedback-button';
 import { BusinessSwitcher } from './switcher';
 
 type Item = { href: string; label: string; icon: string; perm?: string; app?: string };
@@ -75,6 +76,7 @@ function Shell({ children }: { children: ReactNode }) {
         {can('plugin.manage') && link({ href: '/app/apps', label: 'App Store', icon: '🧩' })}
         {can('billing.manage') && link({ href: '/app/billing', label: 'Billing', icon: '🧾' })}
         {link({ href: '/app/settings', label: 'Settings', icon: '⚙️' })}
+        {link({ href: '/app/feedback', label: 'Feedback', icon: '💬' })}
         <div className="spacer" />
         <button className="nav" onClick={logout}><span className="ico">↩︎</span>Sign out</button>
       </nav>
@@ -82,6 +84,7 @@ function Shell({ children }: { children: ReactNode }) {
         <div className="topbar">
           <button className="ghost small hamburger" onClick={() => setOpen(!open)} aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open}>☰</button>
           <BusinessSwitcher name={ws?.name ?? ''} />
+          <FeedbackButton />
           <Help />
           <Bell />
         </div>

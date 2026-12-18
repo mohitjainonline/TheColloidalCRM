@@ -158,3 +158,16 @@ button.linkish { background:none; border:0; color:var(--accent); cursor:pointer;
 .welcome .hi { color:var(--muted); font-size:.85rem; display:block; margin-top:2px; }
 .welcome .later { margin-left:auto; }
 @media (max-width:640px) { .help-panel { width:100%; padding:14px 14px 24px; } .steps li { flex-wrap:wrap; } .steps li .t { flex:1 1 calc(100% - 46px); } .steps li > a { margin-left:42px; } }
+
+/* N11 feedback */
+.fb-btn { flex:none; border-radius:99px; padding:0 12px; height:34px; }
+@media (max-width:860px) { .fb-label { display:none; } .fb-btn { width:34px; padding:0; } }
+.fb-types { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+.fb-types button { flex:1 1 140px; }
+@media (max-width:560px) { .fb-hi { display:none; } }
+.fb-field { display:block; margin:8px 0; font-weight:600; }
+.fb-field input, .fb-field textarea { display:block; width:100%; margin-top:4px; font-weight:400; box-sizing:border-box; }
+.fb-alike { background:var(--soft); border-radius:10px; padding:8px 10px; margin:4px 0 8px; }
+.fb-thumb { height:48px; border-radius:6px; border:1px solid var(--line); }
+.fb-msg { border-radius:10px; padding:8px 10px; margin:6px 0; background:var(--soft); max-width:85%; }
+.fb-msg.team { background:var(--accent-soft); margin-right:auto; } .fb-msg.user { margin-left:auto; }
