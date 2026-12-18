@@ -21,6 +21,21 @@ User ne product ka model badla hai (2026-11-28):
 4. RAM: ~9 app containers × ~150 MB + core/web/postgres ≈ 3.5 GB. 4 GB server pe bahut tight hai → saare apps live hone se pehle **8 GB server** chahiye. Tab tak dev/test me kuch apps hi chalayenge.
 5. Migration "strangler" tareeke se: purane routes tab tak chalte rahenge jab tak us app ka container ready na ho. Live site beech me nahi tootegi. Purana demo data discard (pehle se tay).
 
+## Autopilot kram (owner 2026-12-18)
+Auto pilot: ek waqt me ek agent, kaam ban ke main me (sirf us module ke tests), phir agla. **Live deploy sirf owner ke "deploy karo" pe.** Faisle: surakshit default + `docs/owner-decisions.md`; jo bina owner ho hi nahi sakta (account, kharcha, Meta/Google review) use chhod ke agla.
+1. [ ] N11 feedback + suggestions tickets
+2. [ ] N13 aage: DB backup roz Drive pe, purane backups ka archive, roz ke logs Drive pe (90 din)
+3. [ ] N10 Helpdesk app
+4. [ ] N9 Public API
+5. [ ] Leads: kai forms + condition wale fields
+6. [ ] N16 e-invoice / e-way bill (pehle research)
+7. [ ] N17 Tally (pehle research)
+8. [ ] N18 Field sales app
+9. [ ] D-Mongo
+10. [ ] N8 AI operator + One MCP server
+11. [ ] N3 Accounts app
+(Deploy ke liye taiyar, live nahi: N15 onboarding pehla hissa.)
+
 ## Har prompt ke niyam
 Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests jodo, docs update, commit + push. Secrets badle to
 `deploy/backup-secrets.sh`. Live deploy sirf user ke bolne pe.
