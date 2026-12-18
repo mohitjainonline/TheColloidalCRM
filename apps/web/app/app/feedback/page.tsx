@@ -32,7 +32,7 @@ function Feedback() {
     catch (e) { setErr(errText(e)); }
   }
   return (<>
-    <PageHead title="Feedback" sub="Tell the One team what broke, what you need, or ask anything. Ideas many businesses ask for get built first." actions={<FeedbackButton />} />
+    <PageHead title="Feedback" sub="Tell the One team what broke, what you need, or ask anything. Ideas many businesses ask for get built first." actions={<FeedbackButton label />} />
     <div className="row" style={{ gap: 6, marginBottom: 12 }}>
       <button className={tab === 'mine' ? 'primary' : 'ghost'} onClick={() => go('')}>My tickets</button>
       <button className={tab === 'board' ? 'primary' : 'ghost'} onClick={() => go('?tab=board')}>Feature board</button>

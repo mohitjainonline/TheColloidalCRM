@@ -13,10 +13,10 @@ export const TYPES = [['bug', '🐞', 'Something broke', 'Kuch toota'], ['idea',
 type Alike = { id: string; title: string; status: string; votes: number; voted: boolean; where: 'board' | 'yours' };
 const MAX = 1_500_000;
 
-export function FeedbackButton() {
+export function FeedbackButton({ label }: { label?: boolean } = {}) {
   const [open, setOpen] = useState(false);
   return (<>
-    <button className="ghost small fb-btn" onClick={() => setOpen(true)} aria-label="Feedback" title="Feedback: a bug, an idea or a question">💬<span className="fb-label"> Feedback</span></button>
+    <button className={`ghost small fb-btn${label ? ' always' : ''}`} onClick={() => setOpen(true)} aria-label="Feedback" title="Feedback: a bug, an idea or a question">💬<span className="fb-label"> Feedback</span></button>
     {open && <FeedbackForm onClose={() => setOpen(false)} />}
   </>);
 }

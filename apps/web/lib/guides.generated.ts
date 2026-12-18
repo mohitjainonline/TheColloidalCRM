@@ -168,6 +168,43 @@ export const GUIDES: Guide[] = [
   ]
  },
  {
+  "slug": "feedback",
+  "title": "Feedback: tell the One team",
+  "url": "https://www.thecolloidal.com/guides/feedback",
+  "sections": [
+   {
+    "id": "intro",
+    "heading": "Feedback: tell the One team",
+    "html": "<p>Found something broken, need something One does not do yet, or have a question? Tell the One team from inside One. You will see every answer, and ideas that many businesses ask for are built first.</p>\n",
+    "text": "Found something broken, need something One does not do yet, or have a question? Tell the One team from inside One. You will see every answer, and ideas that many businesses ask for are built first."
+   },
+   {
+    "id": "1-send-feedback",
+    "heading": "1. Send feedback",
+    "html": "<ol>\n<li>Press <strong>💬 Feedback</strong> at the top of any page.</li>\n<li>Choose <strong>🐞 Something broke</strong>, <strong>💡 An idea</strong> or <strong>❓ A question</strong>.</li>\n<li>Write a short title and, if you like, the details: what you did, what happened, what you expected.</li>\n<li>Optional: <strong>📸 Take a screenshot</strong> (your browser asks what to share) or <strong>🖼️ Choose a picture</strong> (PNG, JPEG or WebP, up to 1.5 MB).</li>\n<li>Press <strong>Send</strong>.</li>\n</ol>\n<p>One adds the page you were on, the app and your browser, so the team can find the problem. <strong>Nothing of your business data is sent</strong> (no customers, orders or amounts).</p>\n<p>You can send up to 10 messages an hour.</p>\n",
+    "text": "Press 💬 Feedback at the top of any page. Choose 🐞 Something broke , 💡 An idea or ❓ A question . Write a short title and, if you like, the details: what you did, what happened, what you expected. Optional: 📸 Take a screenshot (your browser asks what to share) or 🖼️ Choose a picture (PNG, JPEG or WebP, up to 1.5 MB). Press Send . One adds the page you were on, the app and your browser, so the team can find the problem. Nothing of your business data is sent (no customers, orders or amounts). You can send up to 10 messages an hour."
+   },
+   {
+    "id": "2-already-asked-give-it-a-1",
+    "heading": "2. Already asked? Give it a +1",
+    "html": "<p>While you type the title, ideas other businesses already asked for show up under it. If one is the same as yours, press <strong>+1</strong> instead of sending a new ticket: votes decide what gets built first.</p>\n",
+    "text": "While you type the title, ideas other businesses already asked for show up under it. If one is the same as yours, press +1 instead of sending a new ticket: votes decide what gets built first."
+   },
+   {
+    "id": "3-follow-your-tickets",
+    "heading": "3. Follow your tickets",
+    "html": "<p>Open <strong>Feedback</strong> in the menu (or the link in your bell):</p>\n<ul>\n<li><strong>My tickets</strong>: what you sent, its status and the team&#39;s answers. You can add a message any time.<ul>\n<li>Statuses: <strong>New</strong> → <strong>Seen</strong> → <strong>Planned</strong> → <strong>Being built</strong> → <strong>Done</strong> (or <strong>Not planned</strong>).</li>\n<li>If other businesses asked for the same thing, your ticket <strong>joins</strong> theirs. You still hear when it is done.</li>\n</ul>\n</li>\n<li>The business&#39;s owner (and anyone who manages the team) sees all of the business&#39;s tickets; everyone else sees their own.</li>\n</ul>\n<p>When the team answers, or when what you asked for is ready, you get a notification in the 🔔 bell (and an e-mail when e-mail is set up).</p>\n",
+    "text": "Open Feedback in the menu (or the link in your bell): My tickets : what you sent, its status and the team s answers. You can add a message any time. Statuses: New → Seen → Planned → Being built → Done (or Not planned ). If other businesses asked for the same thing, your ticket joins theirs. You still hear when it is done. The business s owner (and anyone who manages the team) sees all of the business s tickets; everyone else sees their own. When the team answers, or when what you asked for is ready, you get a notification in the 🔔 bell (and an e-mail when e-mail is set up)."
+   },
+   {
+    "id": "4-the-feature-board",
+    "heading": "4. The feature board",
+    "html": "<p><strong>Feedback → Feature board</strong> shows ideas the team put there for every business to vote on: only the title, the status and the votes — never who asked. Press <strong>+1</strong> on the ones you want; press it again to take your vote back.</p>\n",
+    "text": "Feedback → Feature board shows ideas the team put there for every business to vote on: only the title, the status and the votes — never who asked. Press +1 on the ones you want; press it again to take your vote back."
+   }
+  ]
+ },
+ {
   "slug": "getting-started",
   "title": "Getting started with One",
   "url": "https://www.thecolloidal.com/guides/getting-started",

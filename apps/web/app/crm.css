@@ -165,6 +165,8 @@ button.linkish { background:none; border:0; color:var(--accent); cursor:pointer;
 .fb-types { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
 .fb-types button { flex:1 1 140px; }
 @media (max-width:560px) { .fb-hi { display:none; } }
+.fb-types .primary .fb-hi { color:inherit; opacity:.85; }
+.fb-btn.always .fb-label { display:inline; } .fb-btn.always { width:auto; padding:0 12px; }
 .fb-field { display:block; margin:8px 0; font-weight:600; }
 .fb-field input, .fb-field textarea { display:block; width:100%; margin-top:4px; font-weight:400; box-sizing:border-box; }
 .fb-alike { background:var(--soft); border-radius:10px; padding:8px 10px; margin:4px 0 8px; }

@@ -28,5 +28,6 @@ export function helpFor(pathname: string, hash = ''): HelpTarget {
   if (pathname.startsWith('/app/tools')) return { slug: 'connect-other-tools' };
   if (pathname.startsWith('/app/chats')) return { slug: 'whatsapp' };
   if (pathname.startsWith('/app/billing')) return { slug: 'getting-started', section: '2-choose-your-apps' };
+  if (pathname.startsWith('/app/feedback')) return { slug: 'feedback' };
   return { slug: 'getting-started' };
 }

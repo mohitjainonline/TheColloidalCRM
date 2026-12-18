@@ -27,7 +27,9 @@ export function similarity(a: string, b: string): number {
   return Math.max(jaccard, dice * 0.85);
 }
 
-export interface Item { id: string; text: string }
+/** `text`: what to compare (e.g. the title); `alt`: more words (title + details) — the better of the two counts. */
+export interface Item { id: string; text: string; alt?: string }
+const alike = (a: Item, b: Item) => Math.max(similarity(a.text, b.text), a.alt && b.alt ? similarity(a.alt, b.alt) : 0);
 /** The items most like `text`, best first, above `min`. */
 export function mostLike<T extends Item>(text: string, items: T[], min = 0.3, limit = 5): (T & { score: number })[] {
   return items.map((i) => ({ ...i, score: similarity(text, i.text) })).filter((i) => i.score >= min).sort((x, y) => y.score - x.score).slice(0, limit);
@@ -39,7 +41,7 @@ export const groupBySimilarity = (min = 0.45): GroupSimilar => async (items) => 
   const parent = new Map(items.map((i) => [i.id, i.id]));
   const find = (x: string): string => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; parent.set(x, r); return r; };
   for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++)
-    if (similarity(items[i]!.text, items[j]!.text) >= min) parent.set(find(items[i]!.id), find(items[j]!.id));
+    if (alike(items[i]!, items[j]!) >= min) parent.set(find(items[i]!.id), find(items[j]!.id));
   const groups = new Map<string, string[]>();
   for (const i of items) { const r = find(i.id); groups.set(r, [...(groups.get(r) ?? []), i.id]); }
   return [...groups.values()].filter((g) => g.length > 1);

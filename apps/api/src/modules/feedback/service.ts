@@ -257,7 +257,7 @@ export class FeedbackService {
   async groups() {
     const open = (await this.q.query<{ id: string; title: string; text: string; type: string }>(
       `SELECT id, title, type, title || ' ' || coalesce(detail,'') AS text FROM feedback_tickets WHERE merged_into IS NULL AND status NOT IN ('done','wont_do') ORDER BY created_at DESC LIMIT 400`)).rows;
-    const groups = await (this.d.group ?? groupBySimilarity())(open.map((o) => ({ id: o.id, text: o.text })));
+    const groups = await (this.d.group ?? groupBySimilarity())(open.map((o) => ({ id: o.id, text: o.title, alt: o.text })));
     const byId = new Map(open.map((o) => [o.id, o]));
     return { data: groups.map((g) => g.map((id) => ({ id, title: byId.get(id)!.title, type: byId.get(id)!.type }))) };
   }
