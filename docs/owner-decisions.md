@@ -12,6 +12,9 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 | 2026-12-18 | N11 Feedback | Business ka owner (aur team.manage) business ke saare tickets dekhe, baaki apne | — |
 | 2026-12-18 | N11 Feedback | Limits: 10 / ghanta per person, 50 / din per business; screenshot ≤1.5 MB | Code |
 | 2026-12-18 | N11 Feedback | "Paid" = koi bhi active subscription; "pilot" = `tenants.settings.pilot = true` (abhi koi pilot flag set karne ki screen nahi) | — |
+| 2026-12-18 | N13 Drive | DB backup Drive pe **roz**, aakhri **14 din** (pehle hafte me, 8); server pe aakhri 3 encrypted set | `KEEP` in `drive-backups.ts` |
+| 2026-12-18 | N13 Drive | Logs Drive pe roz, **90 din**, alag folder "One Logs (encrypted)"; emails / phone numbers / tokens kaat ke, phir encrypt | `LOGS_KEEP` in `drive-backups.ts`, `deploy/redact-logs.py` |
+| 2026-12-18 | N13 Drive | Purane backups ka archive sirf button se (ek baar; dobara dabao to naya), 14 ki ginti me nahi | One Admin → Backups |
 
 ## Owner ke bina nahi ho sakta (account / kharcha / review)
 - Gmail SMTP: platform ka Gmail + App password

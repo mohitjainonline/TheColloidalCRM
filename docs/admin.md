@@ -31,7 +31,7 @@ Lost phone and no backup codes left: on the server, reset that admin's 2-step an
 ## Encrypted backups in Google Drive
 - **Connect:** Backups → Connect Google Drive, with your own Google account. One asks only for `drive.file` and creates the
   folder **"One Backups (encrypted)"**; it cannot see anything else in your Drive.
-- **What is sent:** every Sunday (after the nightly backup, from 03:00 UTC) the host makes an encrypted set with
+- **What is sent:** every day (after the nightly backup, from 03:00 UTC; weekly until 2026-12-18) the host makes an encrypted set with
   `deploy/offsite-prep.sh`: `one-backup-<date>.tar.gpg` (the newest database backup folder: dump, roles, hosted
   databases, files) and `one-secrets-<date>.tar.gpg` (the secrets backup, already encrypted). GPG AES-256 with the
   backup passphrase `/root/.crm-backup-passphrase`.
@@ -40,7 +40,17 @@ Lost phone and no backup codes left: on the server, reset that admin's 2-step an
   read, not even by Google. **Keep your own copy of the passphrase** — without it the backups cannot be restored.
 - **"Send a backup now":** sends a set made earlier and not sent yet, and asks the host for a fresh one (within ~5
   minutes, then uploaded within ~5 more).
-- The newest 8 sets stay in Drive; older ones go to the Drive trash (restorable there for 30 days).
+- The newest 14 daily sets stay in Drive; older ones go to the Drive trash (restorable there for 30 days). The server
+  itself keeps only the newest 3 prepared sets.
+- **"Send the old backups (archive)":** once, the host packs every database backup still on the server (`/data/backups/db`,
+  ~37 days) into `one-backup-archive-<date>.tar.gpg` (`deploy/offsite-archive.sh`, same passphrase); it goes to the same
+  folder and is not counted in (or trashed by) the 14. Press it again for a newer archive.
+- **Logs:** every day from 03:30 UTC (after the error digest) the host collects the last 24 hours of every crm-* container's
+  log plus that day's error digest, cleans each line with `deploy/redact-logs.py` (query strings, Bearer / token / key
+  values, cookies, JWTs, long opaque strings, e-mail addresses and phone numbers are cut; request / tenant ids stay), packs
+  them (tar + gzip) and encrypts them (`deploy/logs-prep.sh` → `/data/files/_platform/offsite/logs/one-logs-<date>.tar.gz.gpg`).
+  Core sends them to a second folder, **"One Logs (encrypted)"** (made the first time); 90 days stay there.
+  Open: `gpg -d --batch --passphrase-file <passphrase file> one-logs-<date>.tar.gz.gpg | tar -xz` → one file per container.
 - Restore on a new server: download the newest two files, then
   `gpg -d --batch --passphrase-file <passphrase file> one-backup-<date>.tar.gpg | tar -x`
   (same for the secrets file → `/data/crm.env`, `/data/owner-keys.env`), then `deploy/restore.sh <extracted folder>`.

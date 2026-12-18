@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the host's part of One Admin (N13): deploy/admin-host.sh every 5 minutes (health.json, the newest error digest,
-# and the weekly GPG-encrypted backup set that core uploads to the owner's Google Drive).
+# the daily GPG-encrypted backup set, the one-time archive and the daily cleaned + encrypted logs that core uploads to the owner's Google Drive).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 cat > /etc/systemd/system/crm-admin-host.service <<U
