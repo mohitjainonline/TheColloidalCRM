@@ -106,7 +106,11 @@ async function renderList() {
 }
 function listTable(r) {
   if (!r.data.length) return h('div', { class: 'card', style: 'text-align:center;padding:30px' }, h('div', { style: 'font-size:2rem' }, '🎯'), h('h3', {}, 'No leads here yet'),
-    h('p', { class: 'muted' }, 'Connect where your enquiries come from (Lead sources), or add one by hand.'));
+    h('p', { class: 'muted' }, 'Connect where your enquiries come from: IndiaMART, Facebook lead ads, Google Ads, your website form, a webhook link, portal emails or a CSV file. Or add one by hand.'),
+    h('p', { class: 'muted', style: 'font-size:.85rem' }, 'Leads kahan se aate hain, wo jodein — ya ek lead khud daalein.'),
+    h('div', { class: 'row', style: 'justify-content:center' },
+      meta.me.canManage ? h('button', { class: 'primary', onclick: () => go('/sources') }, '🔌 Connect a lead source') : null,
+      can('leads.write') ? h('button', { onclick: addLead }, '+ Add a lead') : null));
   return h('div', { class: 'card', style: 'padding:0;overflow:auto' }, h('table', {},
     h('thead', {}, h('tr', {}, h('th', {}, 'Lead'), h('th', { class: 'hide-sm' }, 'Phone'), h('th', {}, 'Stage'), h('th', { class: 'hide-sm' }, 'Source'), h('th', { class: 'hide-sm' }, 'Owner'), h('th', {}, 'Follow-up'))),
     h('tbody', {}, r.data.map((l) => h('tr', { class: 'click', onclick: () => go(`/l/${l.id}`) },

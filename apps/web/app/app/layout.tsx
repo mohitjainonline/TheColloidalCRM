@@ -6,6 +6,7 @@ import { api, can, clearSession, getSession } from '../../lib/api';
 import { ToastProvider, WorkspaceProvider, useWorkspace } from '../ui';
 import '../crm.css';
 import { Bell } from './bell';
+import { Help } from './help';
 import { BusinessSwitcher } from './switcher';
 
 type Item = { href: string; label: string; icon: string; perm?: string; app?: string };
@@ -81,6 +82,7 @@ function Shell({ children }: { children: ReactNode }) {
         <div className="topbar">
           <button className="ghost small hamburger" onClick={() => setOpen(!open)} aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open}>☰</button>
           <BusinessSwitcher name={ws?.name ?? ''} />
+          <Help />
           <Bell />
         </div>
         <main className="content">

@@ -1,50 +1,64 @@
 'use client';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { can } from '../../lib/api';
+import { api, can } from '../../lib/api';
 import { PageHead, useWorkspace } from '../ui';
+
+/** N15: the setup checklist, worked out by core from real data (GET /v1/onboarding). */
+type Step = { key: string; title: string; text: string; hi: string; href: string; cta: string; done: boolean };
+type Onboarding = { mode: 'setup' | 'staff'; steps: Step[]; done: number; total: number; dismissed: boolean };
+const btn = { textDecoration: 'none', padding: '9px 16px', borderRadius: 9, whiteSpace: 'nowrap' } as const;
 
 export default function Home() {
   const { ws, plugins, has, refresh } = useWorkspace();
-  // the shell loads the workspace once; the numbers here must be fresh each time Home is opened or the tab comes back
-  // (an order or invoice made in an app's page meanwhile)
+  const [ob, setOb] = useState<Onboarding | null>(null);
+  const loadOb = useCallback(() => api<Onboarding>('/v1/onboarding').then(setOb).catch(() => setOb(null)), []);
+  // the shell loads the workspace once; the numbers and steps here must be fresh each time Home is opened or the tab
+  // comes back (an order made, a number connected in an app's page meanwhile)
   useEffect(() => {
-    void refresh();
-    const again = () => { if (document.visibilityState === 'visible') void refresh(); };
+    void refresh(); void loadOb();
+    const again = () => { if (document.visibilityState === 'visible') { void refresh(); void loadOb(); } };
     document.addEventListener('visibilitychange', again);
     return () => document.removeEventListener('visibilitychange', again);
-  }, [refresh]);
+  }, [refresh, loadOb]);
   if (!ws) return <p className="muted">Loading…</p>;
   const c = ws.counts;
-  const steps = [
-    { done: ws.profileComplete, title: 'Add your business details', text: 'Your name and GST number appear on every invoice.', href: '/app/settings', cta: 'Add details', show: can('settings.manage') },
-    { done: (c?.products ?? 0) > 0, title: 'Add your first product', text: 'What you sell, with its price and GST rate.', href: '/app/products', cta: 'Add a product', show: has('products') && can('product.write') },
-    { done: (c?.customers ?? 0) > 0, title: 'Add your first customer', text: 'The businesses you sell to.', href: '/app/customers', cta: 'Add a customer', show: has('customers') && can('customer.write') },
-    { done: (c?.orders ?? 0) > 0, title: 'Create your first order', text: 'Pick a customer and the products they want. Prices are worked out for you.', href: '/app/x/inventory/orders', cta: 'Create an order', show: has('inventory') && can('order.create') },
-    { done: (c?.invoices ?? 0) > 0, title: 'Send your first invoice', text: 'Turn an order into a GST invoice and record the payment when it arrives.', href: '/app/x/inventory/orders', cta: 'Open orders', show: has('inventory') && can('invoice.write') }
-  ].filter((s) => s.show);
-  const doneN = steps.filter((s) => s.done).length;
-  const next = steps.findIndex((s) => !s.done);
+  const setDismissed = async (dismissed: boolean) => { await api('/v1/onboarding', { body: { dismissed } }).catch(() => {}); void loadOb(); };
+  const setup = ob?.mode === 'setup';
+  const allDone = !!ob && setup && ob.total > 0 && ob.done === ob.total;
+  const showCard = !!ob && !ob.dismissed && ob.steps.length > 0 && !allDone;
+  const next = ob ? ob.steps.findIndex((s) => !s.done) : -1;
   const offered = plugins.filter((p) => !p.installed);
 
   return (<>
-    <PageHead title={`Welcome${ws.name ? `, ${ws.name}` : ''}`} sub={doneN === steps.length ? 'Everything is set up. Here is where things stand.' : 'Let us get you set up. Each step takes about a minute.'} />
-    {c && steps.length > 0 && doneN < steps.length && <div className="card">
-      <div className="row"><b>Getting started</b><span className="muted right">{doneN} of {steps.length} done</span></div>
-      <div className="progress"><i style={{ width: `${(doneN / steps.length) * 100}%` }} /></div>
+    <PageHead title={`Welcome${ws.name ? `, ${ws.name}` : ''}`} sub={!setup ? 'Here is where your work is.' : allDone ? 'Everything is set up. Here is where things stand.' : 'Let us get you set up. Each step takes about a minute.'} />
+    {showCard && setup && <div className="card welcome">
+      <div className="row"><b>Getting started</b><span className="muted">{ob!.done} of {ob!.total} done</span>
+        <button className="ghost small later" onClick={() => setDismissed(true)} title="Bring it back any time from ? Help">Later</button></div>
+      <span className="hi">Shuruaat: har kadam ek minute ka. Jo ho gaya, us par apne aap ✓ lagta hai.</span>
+      <div className="progress"><i style={{ width: `${(ob!.done / Math.max(1, ob!.total)) * 100}%` }} /></div>
       <ul className="steps">
-        {steps.map((s, i) => <li key={s.title} className={s.done ? 'done' : i === next ? 'next' : ''}>
+        {ob!.steps.map((s, i) => <li key={s.key} className={s.done ? 'done' : i === next ? 'next' : ''}>
           <span className="dot">{s.done ? '✓' : i + 1}</span>
-          <span className="t"><b>{s.title}</b><span className="muted">{s.text}</span></span>
-          {!s.done && <Link href={s.href} className={i === next ? 'primary' : 'ghost'} style={{ textDecoration: 'none', padding: '9px 16px', borderRadius: 9 }}>{s.cta}</Link>}
+          <span className="t"><b>{s.title}</b><span className="muted">{s.text}</span><span className="hi">{s.hi}</span></span>
+          {!s.done && <Link href={s.href} className={i === next ? 'primary' : 'ghost'} style={btn}>{s.cta}</Link>}
         </li>)}
       </ul>
     </div>}
+    {showCard && !setup && <div className="card welcome">
+      <div className="row"><b>Where your work is</b><button className="ghost small later" onClick={() => setDismissed(true)}>Got it</button></div>
+      <span className="hi">Aapka kaam yahan hai. Kisi bhi page par “?” dabakar madad dekhein.</span>
+      <ul className="steps">
+        {ob!.steps.map((s) => <li key={s.key}><span className="dot">→</span>
+          <span className="t"><b>{s.title}</b><span className="muted">{s.text}</span><span className="hi">{s.hi}</span></span>
+          <Link href={s.href} className="ghost" style={btn}>{s.cta}</Link></li>)}
+      </ul>
+    </div>}
     {ws.apps.length === 0 && <div className="card"><b>Your workspace is empty.</b> <span className="muted">Add the apps your business needs, starting with Customers and Products.</span>
-      {can('plugin.manage') && <div style={{ marginTop: 12 }}><Link href="/app/apps" className="primary" style={{ textDecoration: 'none', padding: '9px 16px', borderRadius: 9 }}>Browse apps</Link></div>}</div>}
-    {c && ws.apps.length > 0 && doneN === steps.length && <div className="grid" style={{ marginBottom: 16 }}>
-      <Link href="/app/customers" className="card stat"><div className="n">{c.customers}</div><div className="l">Customers</div></Link>
-      <Link href="/app/products" className="card stat"><div className="n">{c.products}</div><div className="l">Products</div></Link>
+      {can('plugin.manage') && <div style={{ marginTop: 12 }}><Link href="/app/apps" className="primary" style={btn}>Browse apps</Link></div>}</div>}
+    {c && ws.apps.length > 0 && (!showCard || !setup) && <div className="grid" style={{ marginBottom: 16 }}>
+      {has('customers') && can('customer.read') && <Link href="/app/customers" className="card stat"><div className="n">{c.customers}</div><div className="l">Customers</div></Link>}
+      {has('products') && can('product.read') && <Link href="/app/products" className="card stat"><div className="n">{c.products}</div><div className="l">Products</div></Link>}
       {has('inventory') && <><Link href="/app/x/inventory/orders" className="card stat"><div className="n">{c.orders}</div><div className="l">Orders</div></Link>
       <Link href="/app/x/inventory/invoices" className="card stat"><div className="n">{c.invoices}</div><div className="l">Invoices</div></Link></>}
     </div>}

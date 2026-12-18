@@ -59,7 +59,7 @@ function modal(title, body, footer = [], wide = false) {
   return close;
 }
 const field = (label, input, hint) => h('label', { class: 'f' }, h('span', {}, label), input, hint ? h('small', {}, hint) : null);
-const empty = (icon, title, text) => h('div', { class: 'card empty' }, h('div', { class: 'icon' }, icon), h('h3', {}, title), h('p', { class: 'muted' }, text));
+const empty = (icon, title, text, action) => h('div', { class: 'card empty' }, h('div', { class: 'icon' }, icon), h('h3', {}, title), h('p', { class: 'muted' }, text), action || null);
 const head = (title, sub, ...actions) => h('div', { class: 'row', style: 'margin-bottom:12px;align-items:flex-start' }, h('div', {}, h('h2', {}, title), h('p', { class: 'sub' }, sub)), h('div', { class: 'right row' }, ...actions));
 const fail = (e) => crm.toast(e.message, true);
 
@@ -69,7 +69,8 @@ async function ordersPage() {
   let rows;
   try { rows = (await api('/orders?limit=50')).data; } catch (e) { return [head('Orders', ''), h('p', { class: 'err' }, e.message)]; }
   const body = rows.length === 0
-    ? empty('🧾', 'No orders yet', 'Create an order by choosing a customer and what they want. Customers and products are added in the main menu.')
+    ? empty('🧾', 'No orders yet', 'Create an order by choosing a customer and what they want; prices and GST are worked out for you. Customers and products are added in the main menu.',
+        can('order.create') ? h('button', { class: 'primary', onclick: newOrder }, '+ Create the first order') : null)
     : h('div', { class: 'card' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Order'), h('th', {}, 'Customer'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'), h('th', {}, 'Date'))),
         h('tbody', {}, rows.map((o) => h('tr', { class: 'click', onclick: () => showOrder(o.id) },

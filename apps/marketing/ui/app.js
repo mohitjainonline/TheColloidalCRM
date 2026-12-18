@@ -176,7 +176,9 @@ async function renderSegments() {
   root.replaceChildren(h('h2', {}, 'Segments'), h('p', { class: 'sub' }, 'Saved groups of customers or leads by rules. The people in them are worked out again each time you use one.'), tabs('s'),
     meta.me.canSend ? h('button', { class: 'primary', onclick: () => editSegment(null) }, '+ New segment') : null,
     h('div', { class: 'card' }, list.length ? h('table', {}, h('tbody', {}, list.map((s) => h('tr', { class: 'click', onclick: () => editSegment(s) }, h('td', {}, h('b', {}, s.name), h('div', { class: 'muted' }, `${s.source} · ${s.rules.length} rule(s)`))))))
-      : h('p', { class: 'muted' }, 'No segments yet.')));
+      : h('div', { style: 'text-align:center;padding:20px' }, h('div', { style: 'font-size:2rem' }, '🎯'), h('h3', {}, 'No segments yet'),
+          h('p', { class: 'muted' }, 'A segment is a group by rules, for example "customers with no order in 60 days" or "leads in Interested". Make one, then send it a campaign.'),
+          meta.me.canSend ? h('button', { class: 'primary', onclick: () => editSegment(null) }, '+ Make the first segment') : null)));
 }
 function editSegment(s) {
   const source = h('select', {}, h('option', { value: 'customers' }, 'Customers'), meta.sources.leads ? h('option', { value: 'leads' }, 'Leads') : null);

@@ -144,3 +144,17 @@ button.linkish { background:none; border:0; color:var(--accent); cursor:pointer;
   .content table[data-rt] td[data-label=""] { justify-content:flex-end; }
   .content .panel { overflow-x:auto; }
 }
+
+/* N15 onboarding: "?" Help panel, welcome card */
+.help-btn { width:34px; height:34px; padding:0; border-radius:50%; font-weight:700; flex:none; }
+.help-overlay { justify-content:flex-end; align-items:stretch; padding:0; }
+.help-panel { background:var(--surface); width:min(460px,100%); height:100%; overflow:auto; padding:16px 20px 28px; box-shadow:var(--shadow-lg); }
+.help-panel header { display:flex; align-items:center; gap:6px; margin-bottom:10px; } .help-panel header .x { margin-left:auto; background:none; border:0; font-size:1.5rem; cursor:pointer; color:var(--muted); }
+.help-panel .search { width:100%; }
+.help-body h3 { margin:18px 0 6px; } .help-body section { line-height:1.55; } .help-body ul, .help-body ol { padding-left:20px; }
+.help-body .help-here { background:var(--accent-soft); border-radius:10px; padding:6px 12px 10px; margin:0 -12px; }
+.help-hits { list-style:none; padding:0; margin:6px 0; } .help-hits li { padding:10px 0; border-bottom:1px solid var(--line); }
+.linklike { background:none; border:0; padding:0; text-align:left; cursor:pointer; color:inherit; font:inherit; }
+.welcome .hi { color:var(--muted); font-size:.85rem; display:block; margin-top:2px; }
+.welcome .later { margin-left:auto; }
+@media (max-width:640px) { .help-panel { width:100%; padding:14px 14px 24px; } .steps li { flex-wrap:wrap; } .steps li > a { margin-left:42px; } }

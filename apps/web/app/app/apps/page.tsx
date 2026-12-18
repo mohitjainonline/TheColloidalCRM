@@ -57,6 +57,15 @@ export default function Apps() {
       void refresh();
     });
   }, [toast, refresh]);
+  // N15: the setup checklist links here with ?setup=<app> (e.g. whatsapp, ai): open that app's set-up straight away
+  useEffect(() => {
+    const want = new URLSearchParams(window.location.search).get('setup');
+    if (!want || !SETUP[want]) return;
+    const p = plugins.find((x) => x.slug === want && x.installed);
+    if (!p) return;
+    setSetup(p);
+    window.history.replaceState(null, '', '/app/apps');
+  }, [plugins]);
   const nameOf = (slug: string) => plugins.find((x) => x.slug === slug)?.name ?? slug;
   const names = (l: string[]) => l.map(nameOf).join(', ');
 

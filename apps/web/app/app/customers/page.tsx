@@ -45,7 +45,7 @@ export default function Customers() {
   return (<>
     <PageHead title="Customers" sub="The businesses you sell to." actions={add} />
     {rows === null ? <p className="muted">Loading…</p> : rows.length === 0 && !q ? (
-      <div className="card"><Empty icon="👥" title="No customers yet" text="Add the businesses you sell to. You can start with just a name; everything else can wait." action={add} /></div>
+      <div className="card"><Empty icon="👥" title="No customers yet" text="Add the businesses you sell to. You can start with just a name; add their WhatsApp number to let them order on WhatsApp. Everything else can wait." action={add} /></div>
     ) : (<>
       <p><input className="search" placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} /></p>
       <div className="card tablewrap" style={{ padding: 0 }}><table>
