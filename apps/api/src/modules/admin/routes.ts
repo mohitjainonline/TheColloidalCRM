@@ -52,7 +52,7 @@ export async function adminRoutes(app: FastifyInstance, d: { admin: AdminService
     const a = await withAdmin(req);
     await d.drive.requestNow(a.userId);
     const now = await d.drive.runPending('button');   // a set made earlier and not sent yet goes right away
-    return { requested: true, uploaded: now.uploaded, error: now.error ?? null };
+    return { requested: true, uploaded: now.uploaded, archive: now.archive, logs: now.logs, error: now.error ?? null };
   });
   // once: an encrypted archive of every database backup still on the server (the host makes it; the worker sends it)
   app.post('/v1/admin/backups/archive', async (req) => {

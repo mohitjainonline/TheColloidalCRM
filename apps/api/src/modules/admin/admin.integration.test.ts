@@ -1,7 +1,7 @@
 // Integration tests (N13): One Admin. Real core routes, vault and database; a fake Google answers OAuth and Drive.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createPool, type Pool } from '@crm/db';
@@ -33,7 +33,10 @@ const fakeGoogle = (async (input: string | URL | Request, init?: RequestInit) =>
     return json(200, { access_token: `at-${++n}`, expires_in: 3599, scope: GOOGLE_SCOPE });
   }
   if (url.startsWith('https://oauth2.googleapis.com/revoke')) return new Response('', { status: 200 });
-  if (url.startsWith('https://www.googleapis.com/drive/v3/files?fields=id,webViewLink') && method === 'POST') return json(200, { id: 'folder-1', webViewLink: 'https://drive.google.com/drive/folders/folder-1' });
+  if (url.startsWith('https://www.googleapis.com/drive/v3/files?fields=id,webViewLink') && method === 'POST') {
+    const fid = /Logs/.test(String(init?.body)) ? 'folder-logs' : 'folder-1';
+    return json(200, { id: fid, webViewLink: `https://drive.google.com/drive/folders/${fid}` });
+  }
   if (url.startsWith('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable') && method === 'POST') {
     if (uploadMode === 'full') return json(403, { error: { errors: [{ reason: 'storageQuotaExceeded' }] } });
     const meta = JSON.parse(String(init?.body)) as { name: string; parents: string[] };
@@ -166,7 +169,7 @@ test('BUSINESSES: metadata and numbers only, never a customer\'s name or phone',
   assert.deepEqual([hl.stale, hl.health.disk.usedPct, /saaf/.test(hl.digest)], [false, 51, true]);
 });
 
-test('DRIVE BACKUPS: connect (admin only), upload the newest encrypted set once, keep 8 of each kind, errors on the page', { skip }, async () => {
+test('DRIVE BACKUPS: connect (admin only), upload the newest encrypted daily set once, keep 14 of each kind, errors on the page', { skip }, async () => {
   const h = { 'x-admin-session': adminSession };
   assert.equal((await call('GET', '/v1/admin/backups', owner.accessToken, undefined, h)).json().connection, null);
   const st = await call('POST', '/v1/admin/backups/drive', owner.accessToken, undefined, h);
@@ -179,8 +182,8 @@ test('DRIVE BACKUPS: connect (admin only), upload the newest encrypted set once,
   assert.ok(!row.secret_enc.includes(Buffer.from('rt-c1')), 'refresh token in plaintext');
   // the state is single use
   assert.match(String((await call('GET', `/v1/data-stores/google/callback?state=${state}&code=c2`)).headers.location), /drive=error/);
-  // 9 older sets already on Drive (from earlier weeks); the host prepared a new one
-  for (let d = 1; d <= 9; d++) for (const k of ['backup', 'secrets']) drive.push({ id: `old-${k}-${d}`, name: `one-${k}-2026110${d}.tar.gpg`, parents: ['folder-1'], createdTime: new Date(2026, 10, d).toISOString(), trashed: false, bytes: 5 });
+  // 15 older daily sets already on Drive; the host prepared a new one
+  for (let d = 1; d <= 15; d++) for (const k of ['backup', 'secrets']) drive.push({ id: `old-${k}-${d}`, name: `one-${k}-202611${String(d).padStart(2, '0')}.tar.gpg`, parents: ['folder-1'], createdTime: new Date(2026, 10, d).toISOString(), trashed: false, bytes: 5 });
   await mkdir(path.join(dir, 'offsite'), { recursive: true });
   await writeFile(path.join(dir, 'offsite', 'one-backup-20261220.tar.gpg'), Buffer.alloc(1234, 7));
   await writeFile(path.join(dir, 'offsite', 'one-secrets-20261220.tar.gpg'), Buffer.alloc(99, 3));
@@ -190,7 +193,7 @@ test('DRIVE BACKUPS: connect (admin only), upload the newest encrypted set once,
   assert.deepEqual(up.map((f) => [f.name, f.bytes, f.parents[0]]).sort(), [['one-backup-20261220.tar.gpg', 1234, 'folder-1'], ['one-secrets-20261220.tar.gpg', 99, 'folder-1']]);
   for (const k of ['backup', 'secrets']) {
     const live = drive.filter((f) => !f.trashed && f.name.startsWith(`one-${k}-`));
-    assert.equal(live.length, 8, k);
+    assert.equal(live.length, 14, k);
     assert.ok(drive.find((f) => f.id === `old-${k}-1`)!.trashed && drive.find((f) => f.id === `old-${k}-2`)!.trashed);
   }
   // the same set is not sent twice; the button also asks the host for a fresh set (request file)
@@ -209,6 +212,49 @@ test('DRIVE BACKUPS: connect (admin only), upload the newest encrypted set once,
   uploadMode = 'ok';
   assert.equal((await call('POST', '/v1/admin/backups/run', owner.accessToken, undefined, h)).json().uploaded, '20261227');
   assert.equal((await call('GET', '/v1/admin/backups', owner.accessToken, undefined, h)).json().connection.status, 'connected');
+  // the one-time archive: the button asks the host (archive-request); the archive goes to the backups folder once and is
+  // never counted in (or trashed by) the 14 daily sets
+  assert.equal((await call('POST', '/v1/admin/backups/archive', owner.accessToken, undefined, h)).statusCode, 200);
+  assert.ok((await readFile(path.join(dir, 'offsite', 'archive-request'), 'utf8')).length > 10);
+  assert.ok((await call('GET', '/v1/admin/backups', owner.accessToken, undefined, h)).json().archive.requestedAt);
+  await writeFile(path.join(dir, 'offsite', 'one-backup-archive-20261227.tar.gpg'), Buffer.alloc(4321, 2));
+  // daily logs (cleaned + encrypted on the host): their own folder "One Logs (encrypted)", 90 days kept
+  for (let d = 1; d <= 90; d++) {
+    const day = new Date(Date.UTC(2026, 6, 1) + d * 86_400_000).toISOString().slice(0, 10).replace(/-/g, '');
+    drive.push({ id: `oldlog-${d}`, name: `one-logs-${day}.tar.gz.gpg`, parents: ['folder-logs'], createdTime: new Date(2026, 6, d).toISOString(), trashed: false, bytes: 3 });
+  }
+  await mkdir(path.join(dir, 'offsite', 'logs'), { recursive: true });
+  for (const day of ['20261226', '20261227']) await writeFile(path.join(dir, 'offsite', 'logs', `one-logs-${day}.tar.gz.gpg`), Buffer.alloc(77, 5));
+  const r3 = (await call('POST', '/v1/admin/backups/run', owner.accessToken, undefined, h)).json();
+  assert.equal(r3.archive, 'one-backup-archive-20261227.tar.gpg', JSON.stringify(r3));
+  assert.deepEqual(r3.logs, ['one-logs-20261226.tar.gz.gpg', 'one-logs-20261227.tar.gz.gpg']);
+  const arch = drive.find((f) => f.name === 'one-backup-archive-20261227.tar.gpg')!;
+  assert.deepEqual([arch.parents[0], arch.bytes, arch.trashed], ['folder-1', 4321, false]);
+  const sentLogs = drive.filter((f) => f.name.startsWith('one-logs-202612'));
+  assert.deepEqual(sentLogs.map((f) => f.parents[0]), ['folder-logs', 'folder-logs']);
+  assert.equal(drive.filter((f) => !f.trashed && f.name.startsWith('one-logs-')).length, 90);
+  assert.ok(drive.find((f) => f.id === 'oldlog-1')!.trashed && drive.find((f) => f.id === 'oldlog-2')!.trashed && !drive.find((f) => f.id === 'oldlog-3')!.trashed);
+  assert.equal(drive.filter((f) => !f.trashed && /^one-backup-2/.test(f.name)).length, 14, 'the archive changed the daily count');
+  assert.equal((await admin.query(`SELECT logs_folder_id FROM platform_drive WHERE id='backups'`)).rows[0].logs_folder_id, 'folder-logs');
+  // nothing is sent twice
+  const r4 = (await call('POST', '/v1/admin/backups/run', owner.accessToken, undefined, h)).json();
+  assert.deepEqual([r4.archive, r4.logs], [null, []]);
+  const s3 = (await call('GET', '/v1/admin/backups', owner.accessToken, undefined, h)).json();
+  assert.equal(s3.schedule, 'daily');
+  assert.equal(s3.keep, 14);
+  assert.equal(s3.archive.lastUpload.set, 'one-backup-archive-20261227.tar.gpg');
+  assert.deepEqual([s3.logs.lastUpload.set, s3.logs.keep, s3.logs.daysKept >= 2, s3.connection.logsFolderUrl], ['one-logs-20261227.tar.gz.gpg', 90, true, 'https://drive.google.com/drive/folders/folder-logs']);
+  assert.deepEqual([...new Set(s3.runs.map((x: { kind: string }) => x.kind))].sort(), ['archive', 'backup', 'logs']);
+  // a logs upload that fails shows on the page and does not stop the next day
+  uploadMode = 'full';
+  await writeFile(path.join(dir, 'offsite', 'logs', 'one-logs-20261228.tar.gz.gpg'), Buffer.alloc(10, 5));
+  assert.equal((await call('POST', '/v1/admin/backups/run', owner.accessToken, undefined, h)).json().error, 'drive_full');
+  assert.equal((await call('GET', '/v1/admin/backups', owner.accessToken, undefined, h)).json().logs.lastFailure.error, 'drive_full');
+  uploadMode = 'ok';
+  assert.deepEqual((await call('POST', '/v1/admin/backups/run', owner.accessToken, undefined, h)).json().logs, ['one-logs-20261228.tar.gz.gpg']);
+  // a non-admin cannot ask for the archive
+  const na = await signup(`notadmin-arch-${run}@t.example`, `NAA ${run}`);
+  assert.equal((await call('POST', '/v1/admin/backups/archive', na.accessToken, undefined, h)).statusCode, 403);
   // a connect started by someone who is not (or no longer) an admin is refused at the callback
   const other = await signup(`notadmin-drive-${run}@t.example`, `NA ${run}`);
   const ownerUser = (await admin.query('SELECT id FROM users WHERE email=$1', [`notadmin-drive-${run}@t.example`])).rows[0].id;
