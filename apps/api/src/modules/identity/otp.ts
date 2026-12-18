@@ -1,9 +1,12 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 
+/** Extra words for a mail: the business name; for feedback updates (N11) the ticket title and its new status. */
+export interface MailMeta { business?: string; title?: string; status?: string }
+
 /** OtpSender port: plug SMS/email providers (the tenant-independent platform sender) behind this. */
 export interface OtpSender {
-  /** `code` is the 6-digit code, or the link for 'team_invite'. `meta.business`: the business name, where there is one. */
-  send(to: { email?: string | null; mobile?: string | null }, code: string, purpose: string, meta?: { business?: string }): Promise<void>;
+  /** `code` is the 6-digit code, or the link for 'team_invite' / 'feedback_update'. `meta.business`: the business name, where there is one. */
+  send(to: { email?: string | null; mobile?: string | null }, code: string, purpose: string, meta?: MailMeta): Promise<void>;
 }
 
 /** Dev-only sender: prints the code to the server log. Never use in production. */

@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import type { OtpSender } from './otp.js';
+import type { MailMeta, OtpSender } from './otp.js';
 
 /**
  * The platform's email sender (owner's choice 2026-12-13: Gmail SMTP). Sends the email verification code and team
@@ -11,7 +11,15 @@ type Transport = { sendMail(m: { from: string; to: string; subject: string; text
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-export function composeMail(code: string, purpose: string, meta?: { business?: string }): { subject: string; text: string; html: string } {
+export function composeMail(code: string, purpose: string, meta?: MailMeta): { subject: string; text: string; html: string } {
+  if (purpose === 'feedback_update') {
+    const t = meta?.title ?? 'your message';
+    const subject = meta?.status === 'done' ? `Done: ${t}` : `Reply from the One team: ${t}`;
+    const what = meta?.status === 'done' ? 'what you asked for is ready in One' : 'the One team replied to your message';
+    const text = `Hello,\n\n${what}: "${t}".\n\nOpen it here:\n${code}\n\n— One by The Colloidal`;
+    const html = `<p>Hello,</p><p>${esc(what)}: <b>${esc(t)}</b>.</p><p><a href="${esc(code)}" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;border-radius:8px;text-decoration:none">Open</a></p><p style="color:#666">— One by The Colloidal</p>`;
+    return { subject, text, html };
+  }
   if (purpose === 'team_invite') {
     const who = meta?.business ? `${meta.business} has` : 'A business has';
     const subject = meta?.business ? `Join ${meta.business} on One` : 'You are invited to a team on One';
@@ -31,7 +39,7 @@ export class SmtpMailer implements OtpSender {
     this.t = transport ?? nodemailer.createTransport({ host: c.host, port: c.port, secure: c.port === 465, auth: { user: c.user, pass: c.pass },
       connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000 });
   }
-  async send(to: { email?: string | null; mobile?: string | null }, code: string, purpose: string, meta?: { business?: string }): Promise<void> {
+  async send(to: { email?: string | null; mobile?: string | null }, code: string, purpose: string, meta?: MailMeta): Promise<void> {
     if (!to.email) return;   // SMS is not set up; email only
     const m = composeMail(code, purpose, meta);
     await this.t.sendMail({ from: this.c.from ?? `One by The Colloidal <${this.c.user}>`, to: to.email, ...m });

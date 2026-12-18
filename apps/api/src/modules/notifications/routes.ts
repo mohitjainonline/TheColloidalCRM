@@ -25,7 +25,8 @@ export const notifyBody = z.object({
 }).strict();
 // $1 the person, $2 their permissions, $V the people whose records they see (N1b: own / team / chain; themselves at least):
 // a notification about one person's customer reaches that person and everyone whose scope includes them
-const visibleAt = (v: number) => `($2::text[] @> ARRAY['*'] OR n.perm = ANY($2)) AND (n.all_perm IS NULL OR $2::text[] @> ARRAY['*'] OR n.all_perm = ANY($2) OR n.user_id = ANY($${v}::uuid[]))`;
+// perm 'self' (core only, e.g. a reply to the person's own feedback ticket, N11): that one person only, nobody else
+const visibleAt = (v: number) => `(CASE WHEN n.perm = 'self' THEN n.user_id = $1 ELSE ($2::text[] @> ARRAY['*'] OR n.perm = ANY($2)) AND (n.all_perm IS NULL OR $2::text[] @> ARRAY['*'] OR n.all_perm = ANY($2) OR n.user_id = ANY($${v}::uuid[])) END)`;
 
 export async function notify(adminPool: Pool, tenantId: string, source: string, n: z.infer<typeof notifyBody>): Promise<string> {
   const c = await adminPool.connect();

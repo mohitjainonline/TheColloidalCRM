@@ -55,6 +55,8 @@ import { teamRoutes } from './modules/team/routes.js';
 import { AdminService, parseList } from './modules/admin/service.js';
 import { AdminDriveBackups } from './modules/admin/drive-backups.js';
 import { adminRoutes } from './modules/admin/routes.js';
+import { FeedbackService } from './modules/feedback/service.js';
+import { feedbackRoutes } from './modules/feedback/routes.js';
 import { callAppOp } from './modules/apps-clients/app-op.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
@@ -237,6 +239,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
     } });
   const adminDrive = new AdminDriveBackups({ adminPool, vault, google, platformDir });
   await adminRoutes(app, { admin, drive: adminDrive });
+  // N11: feedback and suggestions from subscribers to the One team (tickets, board, votes; the team answers in One Admin)
+  await feedbackRoutes(app, { svc: new FeedbackService({ adminPool, platformDir, mailer, publicUrl: config.PUBLIC_APP_URL }), admin, adminPool });
   await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },
     adminBackup: { connect: (state, code) => adminDrive.connect(state, code, async (uid) => !!(await admin.adminEmail(uid))) } });
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
