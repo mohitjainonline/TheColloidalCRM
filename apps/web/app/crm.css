@@ -157,4 +157,4 @@ button.linkish { background:none; border:0; color:var(--accent); cursor:pointer;
 .linklike { background:none; border:0; padding:0; text-align:left; cursor:pointer; color:inherit; font:inherit; }
 .welcome .hi { color:var(--muted); font-size:.85rem; display:block; margin-top:2px; }
 .welcome .later { margin-left:auto; }
-@media (max-width:640px) { .help-panel { width:100%; padding:14px 14px 24px; } .steps li { flex-wrap:wrap; } .steps li > a { margin-left:42px; } }
+@media (max-width:640px) { .help-panel { width:100%; padding:14px 14px 24px; } .steps li { flex-wrap:wrap; } .steps li .t { flex:1 1 calc(100% - 46px); } .steps li > a { margin-left:42px; } }

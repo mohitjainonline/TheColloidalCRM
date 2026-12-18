@@ -31,7 +31,7 @@ export default function Home() {
   const offered = plugins.filter((p) => !p.installed);
 
   return (<>
-    <PageHead title={`Welcome${ws.name ? `, ${ws.name}` : ''}`} sub={!setup ? 'Here is where your work is.' : allDone ? 'Everything is set up. Here is where things stand.' : 'Let us get you set up. Each step takes about a minute.'} />
+    <PageHead title={`Welcome${ws.name ? `, ${ws.name}` : ''}`} sub={!setup ? 'Here is where your work is.' : allDone ? 'Everything is set up. Here is where things stand.' : showCard ? 'Let us get you set up. Each step takes about a minute.' : 'Here is where things stand. The setup checklist is under ? Help whenever you want it.'} />
     {showCard && setup && <div className="card welcome">
       <div className="row"><b>Getting started</b><span className="muted">{ob!.done} of {ob!.total} done</span>
         <button className="ghost small later" onClick={() => setDismissed(true)} title="Bring it back any time from ? Help">Later</button></div>
