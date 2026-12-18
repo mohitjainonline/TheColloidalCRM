@@ -6,30 +6,41 @@ import { AppError, type SecretVault } from '@crm/shared';
 import type { GoogleSheets } from '../datastore/google.js';
 
 /**
- * N13: encrypted off-server backups in the platform owner's own Google Drive (owner 2026-12-17: "main usme tumhe Google
- * Drive ka access de dunga, tum wahan se meri Google Drive me data daal dena").
+ * N13: encrypted off-server backups and logs in the platform owner's own Google Drive (owner 2026-12-17: "main usme tumhe
+ * Google Drive ka access de dunga, tum wahan se meri Google Drive me data daal dena").
  *
  * Who does what (the backup passphrase never enters a container):
- *  - The HOST (root, systemd timer, deploy/admin-host.sh every 5 minutes) makes the encrypted set with GPG AES-256
- *    (deploy/offsite-prep.sh, passphrase /root/.crm-backup-passphrase): every Sunday after the nightly backup, and when
- *    "Send a backup now" asks (a request file). The set is two files in <platform dir>/offsite/:
- *    one-backup-<date>.tar.gpg (the database backup folder) and one-secrets-<date>.tar.gpg (already encrypted secrets).
- *  - CORE (worker, every 5 minutes; and the button) only reads those ciphertext files and uploads a set not sent yet to
- *    the folder "One Backups (encrypted)" (drive.file: One sees only what it created there), keeps the newest 8 of each
- *    kind and moves older ones to the Drive trash. The refresh token is in the vault (platform scope).
+ *  - The HOST (root, systemd timer, deploy/admin-host.sh every 5 minutes) makes the encrypted files with GPG AES-256
+ *    (passphrase /root/.crm-backup-passphrase) in <platform dir>/offsite/:
+ *      one-backup-<date>.tar.gpg + one-secrets-<date>.tar.gpg   EVERY DAY after the nightly backup (2026-12-18; was
+ *                                                               weekly), and when "Send a backup now" asks (request file)
+ *      one-backup-archive-<date>.tar.gpg                        all database backups on the server, once, when asked
+ *                                                               ("archive-request" file)
+ *      logs/one-logs-<date>.tar.gz.gpg                          one day's container logs, cleaned (redact-logs.py) first
+ *  - CORE (worker every 5 minutes, and the buttons) only reads those ciphertext files and uploads what is not sent yet:
+ *    backups and the archive to "One Backups (encrypted)", logs to "One Logs (encrypted)" (drive.file: One sees only what
+ *    it created). Keeps the newest 14 daily sets and 90 days of logs; older ones go to the Drive trash. The archive is
+ *    not counted. The refresh token is in the vault (platform scope).
  */
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
-export const KEEP = 8;
+export const KEEP = 14;          // daily database sets on Drive (owner-decisions 2026-12-18)
+export const LOGS_KEEP = 90;     // days of logs on Drive
 const SET = /^one-(backup|secrets)-(\d{8})\.tar\.gpg$/;
+const ARCHIVE = /^one-backup-archive-(\d{8})\.tar\.gpg$/;
+const LOG = /^one-logs-(\d{8})\.tar\.gz\.gpg$/;
+const FOLDER = 'application/vnd.google-apps.folder';
+type Kind = 'backup' | 'archive' | 'logs';
+type Sent = { name: string; bytes: number; driveId: string };
 
-interface DriveRow { secret_enc: Buffer | null; key_version: number | null; folder_id: string | null; folder_url: string | null; status: string; last_error: string | null; connected_at: Date }
+interface DriveRow { secret_enc: Buffer | null; key_version: number | null; folder_id: string | null; folder_url: string | null; logs_folder_id: string | null; logs_folder_url: string | null; status: string; last_error: string | null; connected_at: Date }
 
 export class AdminDriveBackups {
   private token: { accessToken: string; expiresAt: number } | null = null;
   constructor(private d: { adminPool: Pool; vault: SecretVault; google: GoogleSheets; platformDir: string; now?: () => number }) {}
   private now() { return (this.d.now ?? Date.now)(); }
   private get dir() { return path.join(this.d.platformDir, 'offsite'); }
+  private get logDir() { return path.join(this.dir, 'logs'); }
 
   /** Google's sign-in for the backup folder (the admin's own Google account). */
   start(tenantId: string, userId: string) { return this.d.google.start(tenantId, userId, null, 'admin_backup'); }
@@ -41,7 +52,8 @@ export class AdminDriveBackups {
     const old = await this.row();
     const { data, keyVersion } = this.d.vault.encrypt(JSON.stringify({ refreshToken: r.refreshToken }), 'platform:drive:backups');
     await this.d.adminPool.query(`INSERT INTO platform_drive (id, secret_enc, key_version, folder_id, folder_url, status, last_error, connected_by, connected_at)
-      VALUES ('backups',$1,$2,$3,$4,'connected',NULL,$5,now()) ON CONFLICT (id) DO UPDATE SET secret_enc=$1, key_version=$2, folder_id=$3, folder_url=$4, status='connected', last_error=NULL, connected_by=$5, connected_at=now()`,
+      VALUES ('backups',$1,$2,$3,$4,'connected',NULL,$5,now()) ON CONFLICT (id) DO UPDATE SET secret_enc=$1, key_version=$2, folder_id=$3, folder_url=$4,
+        logs_folder_id=NULL, logs_folder_url=NULL, status='connected', last_error=NULL, connected_by=$5, connected_at=now()`,
       [data, keyVersion, r.folderId, r.folderUrl, r.userId]);
     this.token = null;
     await this.d.adminPool.query('INSERT INTO platform_audit (admin_user_id, action, target) VALUES ($1,$2,$3)', [r.userId, 'backup.drive_connected', r.folderId]);
@@ -58,7 +70,7 @@ export class AdminDriveBackups {
   }
 
   private async row(): Promise<DriveRow | undefined> {
-    return (await this.d.adminPool.query<DriveRow>(`SELECT secret_enc, key_version, folder_id, folder_url, status, last_error, connected_at FROM platform_drive WHERE id='backups'`)).rows[0];
+    return (await this.d.adminPool.query<DriveRow>(`SELECT secret_enc, key_version, folder_id, folder_url, logs_folder_id, logs_folder_url, status, last_error, connected_at FROM platform_drive WHERE id='backups'`)).rows[0];
   }
   private refreshToken(r: DriveRow): string {
     return (JSON.parse(this.d.vault.decrypt(r.secret_enc!, r.key_version!, 'platform:drive:backups')) as { refreshToken: string }).refreshToken;
@@ -75,7 +87,7 @@ export class AdminDriveBackups {
     }
   }
 
-  /** The newest prepared set on disk (both files of one date), or null. */
+  /** The newest prepared daily set on disk (both files of one date), or null. */
   async preparedSet(): Promise<{ date: string; files: { name: string; bytes: number }[] } | null> {
     const names = (await readdir(this.dir).catch(() => [] as string[])).filter((n) => SET.test(n));
     const dates = [...new Set(names.map((n) => SET.exec(n)![2]!))].sort().reverse();
@@ -87,6 +99,10 @@ export class AdminDriveBackups {
     }
     return null;
   }
+  private async files(dir: string, rx: RegExp) {
+    const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => rx.test(n)).sort();
+    return Promise.all(names.map(async (name) => ({ name, bytes: (await stat(path.join(dir, name))).size })));
+  }
 
   /** "Send a backup now": the host makes a fresh encrypted set within 5 minutes; the worker then uploads it. */
   async requestNow(adminUserId: string) {
@@ -95,34 +111,99 @@ export class AdminDriveBackups {
     await this.d.adminPool.query('INSERT INTO platform_audit (admin_user_id, action) VALUES ($1,$2)', [adminUserId, 'backup.requested']);
     return { requested: true };
   }
+  /** "Send the old backups": the host makes ONE encrypted archive of every database backup on the server; the worker sends it. */
+  async requestArchive(adminUserId: string) {
+    await mkdir(this.dir, { recursive: true }).catch(() => {});
+    await writeFile(path.join(this.dir, 'archive-request'), new Date(this.now()).toISOString());
+    await this.d.adminPool.query('INSERT INTO platform_audit (admin_user_id, action) VALUES ($1,$2)', [adminUserId, 'backup.archive_requested']);
+    return { requested: true };
+  }
 
-  /**
-   * Upload the newest prepared set if it is not on Drive yet (worker every 5 minutes). Records a run either way it tries.
-   * Never throws for Google trouble: the run and the connection carry the error for the page.
-   */
-  async runPending(trigger: 'schedule' | 'button' = 'schedule'): Promise<{ uploaded: string | null; error?: string }> {
-    const r = await this.row();
-    if (!r || r.status === 'disconnected' || !r.secret_enc || !r.folder_id) return { uploaded: null };
-    const set = await this.preparedSet();
-    if (!set) return { uploaded: null };
-    const done = (await this.d.adminPool.query('SELECT 1 FROM platform_backup_runs WHERE set_name=$1 AND ok', [set.date])).rowCount;
-    if (done) return { uploaded: null };
+  private async sent(kind: Kind, name: string) {
+    return !!(await this.d.adminPool.query('SELECT 1 FROM platform_backup_runs WHERE kind=$1 AND set_name=$2 AND ok', [kind, name])).rowCount;
+  }
+
+  /** One upload run (any kind): recorded; Google trouble lands on the run and the connection, never thrown. */
+  private async send(kind: Kind, setName: string, trigger: 'schedule' | 'button', work: () => Promise<Sent[]>): Promise<{ ok: true } | { ok: false; error: string }> {
     const runId = randomUUID();
-    await this.d.adminPool.query('INSERT INTO platform_backup_runs (id, set_name, trigger) VALUES ($1,$2,$3)', [runId, set.date, trigger]);
+    await this.d.adminPool.query('INSERT INTO platform_backup_runs (id, set_name, trigger, kind) VALUES ($1,$2,$3,$4)', [runId, setName, trigger, kind]);
     try {
-      const token = await this.access(r);
-      const sent: { name: string; bytes: number; driveId: string }[] = [];
-      for (const f of set.files) sent.push({ ...f, driveId: await this.upload(token, r.folder_id, f.name, await readFile(path.join(this.dir, f.name))) });
-      await this.keepNewest(token, r.folder_id);
+      const sent = await work();
       await this.d.adminPool.query('UPDATE platform_backup_runs SET finished_at=now(), ok=true, files=$2 WHERE id=$1', [runId, JSON.stringify(sent)]);
       await this.d.adminPool.query(`UPDATE platform_drive SET status='connected', last_error=NULL WHERE id='backups'`);
-      return { uploaded: set.date };
+      return { ok: true };
     } catch (e) {
-      const msg = e instanceof AppError ? e.message : 'Google Drive did not take the backup.';
-      await this.d.adminPool.query('UPDATE platform_backup_runs SET finished_at=now(), ok=false, error=$2 WHERE id=$1', [runId, e instanceof AppError ? e.code : 'upload_failed']);
-      if (!(e instanceof AppError && e.code === 'drive_access_removed')) await this.fail(msg);
-      return { uploaded: null, error: e instanceof AppError ? e.code : 'upload_failed' };
+      const code = e instanceof AppError ? e.code : 'upload_failed';
+      await this.d.adminPool.query('UPDATE platform_backup_runs SET finished_at=now(), ok=false, error=$2 WHERE id=$1', [runId, code]);
+      if (!(e instanceof AppError && e.code === 'drive_access_removed')) await this.fail(e instanceof AppError ? e.message : 'Google Drive did not take the upload.');
+      return { ok: false, error: code };
     }
+  }
+
+  /** The logs folder ("One Logs (encrypted)"), made the first time logs go up after a connect. */
+  private async logsFolder(token: string, r: DriveRow): Promise<string> {
+    if (r.logs_folder_id) return r.logs_folder_id;
+    const res = await this.d.google.http(`${DRIVE}?fields=id,webViewLink`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'One Logs (encrypted)', mimeType: FOLDER }), signal: AbortSignal.timeout(15_000)
+    }).catch(() => { throw new AppError(502, 'google_unavailable', 'Google Drive did not answer.'); });
+    const j = await res.json().catch(() => ({})) as { id?: string; webViewLink?: string };
+    if (!res.ok || !j.id) throw new AppError(502, 'google_folder_failed', 'Google Drive did not create the logs folder.');
+    const url = j.webViewLink ?? `https://drive.google.com/drive/folders/${j.id}`;
+    await this.d.adminPool.query(`UPDATE platform_drive SET logs_folder_id=$1, logs_folder_url=$2 WHERE id='backups'`, [j.id, url]);
+    r.logs_folder_id = j.id; r.logs_folder_url = url;
+    return j.id;
+  }
+
+  /**
+   * Upload what the host prepared and Drive does not have yet (worker every 5 minutes; the buttons): the newest daily set,
+   * the archive (once), and daily logs (oldest first, up to 5 a run). Never throws for Google trouble.
+   */
+  async runPending(trigger: 'schedule' | 'button' = 'schedule'): Promise<{ uploaded: string | null; archive: string | null; logs: string[]; error?: string }> {
+    const r = await this.row();
+    if (!r || r.status === 'disconnected' || !r.secret_enc || !r.folder_id) return { uploaded: null, archive: null, logs: [] };
+    const folder = r.folder_id;
+    // 1. the newest daily database set
+    let uploaded: string | null = null;
+    const set = await this.preparedSet();
+    if (set && !(await this.sent('backup', set.date))) {
+      const res = await this.send('backup', set.date, trigger, async () => {
+        const token = await this.access(r);
+        const out: Sent[] = [];
+        for (const f of set.files) out.push({ ...f, driveId: await this.upload(token, folder, f.name, await readFile(path.join(this.dir, f.name))) });
+        await this.keepNewest(token, folder, 'backup');
+        return out;
+      });
+      if (!res.ok) return { uploaded: null, archive: null, logs: [], error: res.error };
+      uploaded = set.date;
+    }
+    // 2. the one-time archive of all server backups (not counted in the 14)
+    let archive: string | null = null;
+    const a = (await this.files(this.dir, ARCHIVE)).at(-1);
+    if (a && !(await this.sent('archive', a.name))) {
+      const res = await this.send('archive', a.name, trigger, async () => {
+        const token = await this.access(r);
+        return [{ ...a, driveId: await this.upload(token, folder, a.name, await readFile(path.join(this.dir, a.name))) }];
+      });
+      if (!res.ok) return { uploaded, archive: null, logs: [], error: res.error };
+      archive = a.name;
+    }
+    // 3. daily logs not sent yet, to their own folder; 90 days kept
+    const logs: string[] = [];
+    for (const f of await this.files(this.logDir, LOG)) {
+      if (logs.length >= 5) break;
+      if (await this.sent('logs', f.name)) continue;
+      const res = await this.send('logs', f.name, trigger, async () => {
+        const token = await this.access(r);
+        const lf = await this.logsFolder(token, r);
+        const id = await this.upload(token, lf, f.name, await readFile(path.join(this.logDir, f.name)));
+        await this.keepNewest(token, lf, 'logs');
+        return [{ ...f, driveId: id }];
+      });
+      if (!res.ok) return { uploaded, archive, logs, error: res.error };
+      logs.push(f.name);
+    }
+    return { uploaded, archive, logs };
   }
 
   /** Resumable upload (works for any size, unlike the 5 MB multipart upload). */
@@ -146,16 +227,18 @@ export class AdminDriveBackups {
     return j.id;
   }
 
-  /** The newest KEEP of each kind stay; older ones go to the Drive trash (restorable there for 30 days). */
-  private async keepNewest(token: string, folderId: string) {
+  /** In one folder the newest KEEP daily sets (per kind) / LOGS_KEEP log days stay; older go to the Drive trash (30 days there). */
+  private async keepNewest(token: string, folderId: string, what: 'backup' | 'logs') {
     const g = this.d.google.http;
-    const q = new URLSearchParams({ q: `'${folderId}' in parents and trashed = false`, fields: 'files(id,name,createdTime)', orderBy: 'createdTime desc', pageSize: '200' });
+    const q = new URLSearchParams({ q: `'${folderId}' in parents and trashed = false`, fields: 'files(id,name,createdTime)', orderBy: 'createdTime desc', pageSize: '500' });
     const res = await g(`${DRIVE}?${q}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return;   // best effort: the copies are sent, tidying waits for the next time
     const files = ((await res.json().catch(() => ({}))) as { files?: { id: string; name: string }[] }).files ?? [];
-    for (const kind of ['backup', 'secrets']) {
-      const mine = files.filter((f) => SET.exec(f.name)?.[1] === kind).sort((a, b) => b.name.localeCompare(a.name));
-      for (const old of mine.slice(KEEP)) {
+    const groups: [(n: string) => boolean, number][] = what === 'backup'
+      ? [[(n) => SET.exec(n)?.[1] === 'backup', KEEP], [(n) => SET.exec(n)?.[1] === 'secrets', KEEP]]
+      : [[(n) => LOG.test(n), LOGS_KEEP]];
+    for (const [mine, keep] of groups) {
+      for (const old of files.filter((f) => mine(f.name)).sort((x, y) => y.name.localeCompare(x.name)).slice(keep)) {
         await g(`${DRIVE}/${encodeURIComponent(old.id)}`, { method: 'PATCH', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }), signal: AbortSignal.timeout(15_000) }).catch(() => {});
       }
     }
@@ -163,16 +246,25 @@ export class AdminDriveBackups {
 
   async status() {
     const r = await this.row();
-    const runs = (await this.d.adminPool.query(`SELECT set_name AS "set", started_at AS "startedAt", finished_at AS "finishedAt", ok, files, error, trigger FROM platform_backup_runs ORDER BY started_at DESC LIMIT 12`)).rows;
-    const okRuns = runs.filter((x) => x.ok);
-    const requested = await stat(path.join(this.dir, 'request')).then((s) => s.mtime, () => null);
+    const q = this.d.adminPool;
+    const runs = (await q.query(`SELECT kind, set_name AS "set", started_at AS "startedAt", finished_at AS "finishedAt", ok, files, error, trigger FROM platform_backup_runs ORDER BY started_at DESC LIMIT 20`)).rows;
+    const lastOk = async (kind: Kind) => (await q.query(`SELECT set_name AS "set", finished_at AS "finishedAt", files FROM platform_backup_runs WHERE kind=$1 AND ok ORDER BY started_at DESC LIMIT 1`, [kind])).rows[0] ?? null;
+    const lastFail = async (kind: Kind) => (await q.query(`SELECT error, finished_at AS "at" FROM platform_backup_runs WHERE kind=$1 AND ok = false ORDER BY started_at DESC LIMIT 1`, [kind])).rows[0] ?? null;
+    const recent = async (kind: Kind, days: number) => Number((await q.query(`SELECT count(DISTINCT set_name) AS n FROM platform_backup_runs WHERE kind=$1 AND ok AND started_at > now() - make_interval(days => $2)`, [kind, days])).rows[0].n);
+    const fileTime = (name: string) => stat(path.join(this.dir, name)).then((s) => s.mtime, () => null);
     return {
       available: this.d.google.enabled,
-      connection: r && r.status !== 'disconnected' ? { folderUrl: r.folder_url, status: r.status, error: r.last_error, connectedAt: r.connected_at } : null,
+      connection: r && r.status !== 'disconnected' ? { folderUrl: r.folder_url, logsFolderUrl: r.logs_folder_url, status: r.status, error: r.last_error, connectedAt: r.connected_at } : null,
+      schedule: 'daily' as const,
       prepared: await this.preparedSet(),
-      lastUpload: okRuns[0] ?? null,
-      copiesKept: Math.min(KEEP, new Set(okRuns.map((x) => x.set)).size),
-      keep: KEEP, requestedAt: requested, runs
+      lastUpload: await lastOk('backup'),
+      copiesKept: Math.min(KEEP, await recent('backup', KEEP)),
+      keep: KEEP,
+      requestedAt: await fileTime('request'),
+      archive: { prepared: (await this.files(this.dir, ARCHIVE)).at(-1) ?? null, lastUpload: await lastOk('archive'), requestedAt: await fileTime('archive-request') },
+      logs: { prepared: (await this.files(this.logDir, LOG)).at(-1) ?? null, lastUpload: await lastOk('logs'), lastFailure: await lastFail('logs'),
+        daysKept: Math.min(LOGS_KEEP, await recent('logs', LOGS_KEEP)), keep: LOGS_KEEP },
+      runs
     };
   }
 }

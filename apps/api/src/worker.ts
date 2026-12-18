@@ -124,13 +124,18 @@ const inboundTimer = setInterval(() => {
     .catch((e) => console.error('inbound buffer failed', (e as Error).message)).finally(() => { inboundBusy = false; });
 }, 15000);
 
-// N13: the encrypted backup set the host prepared (weekly, or "Send a backup now") goes to the owner's Google Drive
+// N13: what the host prepared (daily encrypted backup set, the one-time archive, daily cleaned + encrypted logs) goes to the owner's Google Drive
 const adminDrive = new AdminDriveBackups({ adminPool, vault, platformDir: config.PLATFORM_DIR ?? path.join(config.STORAGE_LOCAL_PATH, '_platform'),
   google: new GoogleSheets({ adminPool, vault, config: { clientId: config.GOOGLE_CLIENT_ID, clientSecret: config.GOOGLE_CLIENT_SECRET, redirectUrl: config.GOOGLE_REDIRECT_URL } }) });
 let backupBusy = false;
 const backupTimer = setInterval(() => {
   if (backupBusy) return; backupBusy = true;
-  adminDrive.runPending('schedule').then((r) => { if (r.uploaded) console.log('offsite backup uploaded', r.uploaded); if (r.error) console.error('offsite backup failed', r.error); })
+  adminDrive.runPending('schedule').then((r) => {
+    if (r.uploaded) console.log('offsite backup uploaded', r.uploaded);
+    if (r.archive) console.log('offsite archive uploaded', r.archive);
+    if (r.logs.length) console.log('offsite logs uploaded', r.logs.length);
+    if (r.error) console.error('offsite upload failed', r.error);
+  })
     .catch((e) => console.error('offsite backup failed', (e as Error).message)).finally(() => { backupBusy = false; });
 }, 5 * 60_000);
 

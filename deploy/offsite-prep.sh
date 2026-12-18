@@ -25,6 +25,6 @@ tar -C "$(dirname "$DB")" -cf - "$(basename "$DB")" \
   | gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-file "$PASS" -o "$tmp"
 mv -f "$tmp" "$OUT/one-backup-$TS.tar.gpg"
 cp -p "$SEC" "$OUT/.one-secrets-$TS.tmp" && mv -f "$OUT/.one-secrets-$TS.tmp" "$OUT/one-secrets-$TS.tar.gpg"
-for k in one-backup one-secrets; do ls -1 "$OUT/$k-"*.tar.gpg 2>/dev/null | sort | head -n -"$KEEP" | xargs -r rm -f; done
+for k in one-backup one-secrets; do ls -1 "$OUT/$k-"2*.tar.gpg 2>/dev/null | sort | head -n -"$KEEP" | xargs -r rm -f; done
 if [ -n "${OWNER:-}" ]; then chown "$OWNER" "$OUT" "$OUT"/one-*.tar.gpg; chmod 750 "$OUT"; chmod 640 "$OUT"/one-*.tar.gpg; fi
 echo "prepared $TS (database $(basename "$DB"))"

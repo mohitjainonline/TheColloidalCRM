@@ -54,6 +54,12 @@ export async function adminRoutes(app: FastifyInstance, d: { admin: AdminService
     const now = await d.drive.runPending('button');   // a set made earlier and not sent yet goes right away
     return { requested: true, uploaded: now.uploaded, error: now.error ?? null };
   });
+  // once: an encrypted archive of every database backup still on the server (the host makes it; the worker sends it)
+  app.post('/v1/admin/backups/archive', async (req) => {
+    const a = await withAdmin(req);
+    await d.drive.requestArchive(a.userId);
+    return { requested: true };
+  });
 
   // the weekly tester's suggestions (N14): the owner decides; approved ones go to the task list
   app.get('/v1/admin/tester', async (req) => {
