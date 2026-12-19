@@ -11,4 +11,5 @@ A scheduled review (09:17 IST, this Claude session) reads it, fixes code issues 
 - `Failed to find Server Action` in crm-web: a browser tab opened before a web deploy; goes away on reload.
 - `google sheet connect failed [google_sheet_failed]` / `google_sheets_api_disabled`: until the Google Sheets API is
   enabled in Google Cloud project thecolloidal (owner's action, 2026-12-12).
+- Caddy `aborting with incomplete response` (a few a day): the browser closed the connection mid-response (tab closed, phone network); not our error.
 - Caddy `tls` info lines about ACME renewal information: normal.
