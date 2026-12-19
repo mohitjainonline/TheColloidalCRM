@@ -132,7 +132,7 @@ const TRANSITIONS: Record<string, string[]> = {
 /** Move an order on. The caller has checked the person may see this customer (assigned) where needed. */
 export async function changeStatus(t: RecordsTx, a: Actor, orderId: string, to: string, opts: { reason?: string } = {}) {
   const db = t.rec;
-  const o = await db.get('orders', orderId, { forUpdate: true }) as { id: string; status: string; created_by: string | null; approval_status: string } | undefined;
+  const o = await db.get('orders', orderId, { forUpdate: true }) as { id: string; status: string; created_by: string | null; approval_status: string; customer_id?: string; order_no?: string } | undefined;
   if (!o) throw notFound('Order');
   if (!TRANSITIONS[o.status]?.includes(to)) throw new HttpError(409, 'invalid_transition', `Cannot move order from ${o.status} to ${to}`);
   if (o.status === 'pending_approval' && to === 'confirmed') {
@@ -151,7 +151,7 @@ export async function changeStatus(t: RecordsTx, a: Actor, orderId: string, to: 
   }
   await db.update('orders', { id: orderId }, { status: to, updated_at: now() });
   await history(db, a, orderId, o.status, to, opts.reason ?? null);
-  await t.publish('order.status_changed', { orderId, from: o.status, to });
+  await t.publish('order.status_changed', { orderId, from: o.status, to, customerId: o.customer_id ?? null, orderNo: o.order_no ?? null });   // customer + number: the Helpdesk asks for feedback after delivery (N10)
   return loadOrder(db, orderId);
 }
 
