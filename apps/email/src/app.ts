@@ -179,6 +179,7 @@ export function buildEmailApp(o: EmailAppOptions) {
       }
       await store.records(({ rec }) => rec.update('mailboxes', { id: m.id as string }, { status: 'connected', last_error: null, last_sync_at: now(), updated_at: now() }));
       await leadMails(tid, s, fresh).catch(() => {});   // never stops the mailbox's sync
+      await ticketMails(tid, s, fresh).catch(() => {});   // N10: Helpdesk tickets from mails with the business's words
     } catch (e) {
       dropSession(tid, m.id);
       await store.records(({ rec }) => rec.update('mailboxes', { id: m.id as string }, { status: 'error', last_error: `Could not read the mailbox: ${serverReason(e)}`, updated_at: now() }));
@@ -211,6 +212,28 @@ export function buildEmailApp(o: EmailAppOptions) {
       let text = '';
       if (raw) { try { const p = await simpleParser(raw); text = (p.text ?? '').slice(0, 20_000); } catch { text = ''; } }
       await core.call('leads', '/mail_in', { tenantId: tid, method: 'POST', body: { from: { address: f.fromAddr, name: f.from === f.fromAddr ? '' : f.from.slice(0, 200) }, subject: f.subject.slice(0, 300), text, messageId: f.messageId } }).catch(() => {});
+    }
+  }
+  /**
+   * Helpdesk tickets from mail (N10): new inbox mails whose subject / sender has one of the business's words
+   * ("complaint", "damaged"…, Helpdesk → Settings) go to the Helpdesk app (a new ticket, or the sender's open one).
+   * The words are asked from the Helpdesk app (a minute's cache); a business without it costs nothing.
+   */
+  const ticketWordsCache = new Map<string, { at: number; words: string[] }>();
+  async function ticketMails(tid: string, s: MailSession, fresh: { folder: string; uid: number; fromAddr: string; subject: string; messageId: string | null; from: string }[]) {
+    if (!fresh.length) return;
+    let hit = ticketWordsCache.get(tid);
+    if (!hit || Date.now() - hit.at > 60_000) {
+      const r = await core.call<{ enabled: boolean; words: string[] }>('helpdesk', '/mail_rules', { tenantId: tid, method: 'POST', body: {} }).catch(() => ({ enabled: false, words: [] }));
+      hit = { at: Date.now(), words: r.enabled ? r.words.map((w) => w.toLowerCase()) : [] };
+      ticketWordsCache.set(tid, hit);
+    }
+    if (!hit.words.length) return;
+    for (const f of fresh.filter((x) => hit!.words.some((w) => `${x.subject} ${x.fromAddr} ${x.from}`.toLowerCase().includes(w))).slice(0, 20)) {
+      const raw = await s.source(f.folder, f.uid).catch(() => null);
+      let text = '';
+      if (raw) { try { const p = await simpleParser(raw); text = (p.text ?? '').slice(0, 20_000); } catch { text = ''; } }
+      await core.call('helpdesk', '/mail_in', { tenantId: tid, method: 'POST', body: { from: { address: f.fromAddr, name: f.from === f.fromAddr ? '' : f.from.slice(0, 200) }, subject: f.subject.slice(0, 300), text, messageId: f.messageId } }).catch(() => {});
     }
   }
   const rulesCache = new Map<string, { at: number; rules: LeadMailRule[] }>();
@@ -459,6 +482,31 @@ export function buildEmailApp(o: EmailAppOptions) {
         if (r.threadId) await store.records(({ rec }) => rec.update('threads', { id: r.threadId as string }, { lead_id: b.leadId, lead_name: b.leadName }));
         return { sent: true, ...r };
       },
+      // the Helpdesk app (N10, for a ticket the person sees — checked there): the customer's mail threads, sending a reply
+      ticket_threads: async (req) => {
+        const b = z.object({ email: z.string().trim().toLowerCase().email().max(254) }).strict().parse(req.body);
+        const store = await req.store();
+        const m = await store.records(({ rec }) => mailboxOf(rec));
+        if (!m) return { connected: false };
+        const ownerOnly = !!req.ctx.userId && !switchOn(req.ctx, 'email_private');
+        const out = await store.records(async ({ rec }) => (await rec.find('threads', { mailbox_id: m.id as string }, { orderBy: [['last_date', 'desc']], limit: 5000 }))
+          .filter((t) => arr<string>(t.participants).includes(b.email) && !(t.private && ownerOnly)).slice(0, 20).map((t) => ({ ...threadView(t, new Map()), messages: [] as unknown[] })));
+        const ids = out.slice(0, 10).map((t) => t.id as string);
+        const msgs = ids.length ? await store.records(({ rec }) => rec.find('messages', { thread_id: { in: ids } }, { orderBy: [['date', 'desc']], limit: 100 })) : [];
+        for (const t of out) t.messages = msgs.filter((x) => x.thread_id === t.id).map((x) => ({ id: x.id, from: x.from_addr, fromName: x.from_name, subject: x.subject, date: x.date, snippet: x.snippet, outgoing: !!x.outgoing }));
+        const tpl = await store.records(({ rec }) => rec.find('templates', {}, { orderBy: [['name', 'asc']], limit: 200 }));
+        return { connected: true, mailbox: m.email, threads: out, templates: tpl.map((t) => ({ id: t.id, name: t.name, subject: t.subject, body: t.body, variables: variablesIn(String(t.subject), String(t.body)) })) };
+      },
+      ticket_send: async (req) => {
+        if (req.ctx.userId && !can(req.ctx, 'email.send')) throw new HttpError(403, 'forbidden', 'Needs permission email.send');
+        const b = z.object({ to: addr, subject: z.string().trim().max(250).default(''), text: z.string().max(100_000), threadId: uuid.optional(), replyTo: uuid.optional() }).strict().parse(req.body);
+        if (!b.text.trim()) throw new HttpError(400, 'empty', 'Write something first.');
+        const store = await req.store();
+        const m = await store.records(({ rec }) => mailboxOf(rec));
+        if (!m) throw new HttpError(422, 'no_mailbox', 'Connect your business mailbox first (Email app).');
+        const r = await deliver(req.ctx.tenantId, m, { to: [b.to], cc: [], bcc: [], subject: b.subject, text: b.text, threadId: b.threadId, replyTo: b.replyTo, attachments: [] }, req.ctx.userId ?? null);
+        return { sent: true, ...r };
+      },
       // the Marketing app (N5): one campaign mail to one person, from the business mailbox, with a one-click unsubscribe
       // (List-Unsubscribe + List-Unsubscribe-Post, RFC 8058) and the unsubscribe link at the end of the text
       mkt_send: async (req) => {
@@ -609,6 +657,18 @@ export function buildEmailApp(o: EmailAppOptions) {
         return core.call<{ lead: { id: string; number: string }; duplicate: boolean }>('leads', '/from_email', { tenantId: req.ctx.tenantId, method: 'POST', userId: req.ctx.userId ?? undefined,
           body: { from: { address: String(first.from_addr ?? ''), name: String(first.from_name ?? '') }, subject: String(first.subject ?? ''), text: String(first.snippet ?? ''), threadId: id } })
           .catch((e: unknown) => { const m = e instanceof Error ? e.message : ''; if (/app_not_subscribed/.test(m)) throw new HttpError(409, 'no_leads_app', 'Add the Leads app first (App Store → Leads).'); throw e; });
+      });
+      // N10: a Helpdesk ticket from this mail (the person who presses it; their rights go along)
+      app.post('/threads/:id/ticket', async (req) => {
+        requirePerm(req.ctx, 'email.read');
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        await visibleThread(req, id);
+        const msgs = await (await req.store()).records(({ rec }) => rec.find('messages', { thread_id: id }, { orderBy: [['date', 'asc']] }));
+        const first = msgs.find((x) => !x.outgoing) ?? msgs[0];
+        if (!first) throw new HttpError(404, 'not_found', 'Mail not found');
+        return core.call<{ ticket: { id: string; number: string }; existing: boolean }>('helpdesk', '/from_email', { tenantId: req.ctx.tenantId, method: 'POST', userId: req.ctx.userId ?? undefined,
+          body: { from: { address: String(first.from_addr ?? ''), name: String(first.from_name ?? '') }, subject: String(first.subject ?? ''), text: String(first.snippet ?? ''), threadId: id } })
+          .catch((e: unknown) => { const m = e instanceof Error ? e.message : ''; if (/app_not_subscribed/.test(m)) throw new HttpError(409, 'no_helpdesk_app', 'Add the Helpdesk app first (App Store → Helpdesk).'); throw e; });
       });
       // the full message, from the mail server (not kept in One); HTML made safe; marked read
       app.get('/messages/:id/body', async (req) => {

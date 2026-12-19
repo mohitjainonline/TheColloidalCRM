@@ -88,23 +88,24 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['UPI request on invoices: pay page, QR, WhatsApp message', 'UTR check with approve / reject and history', 'Payments dashboard', 'Razorpay payment links (optional)'] },
   // its own container (apps/whatsapp, P17); core keeps Meta's one webhook address and the number registry
   { slug: 'whatsapp', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
-    permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr', 'payments:pay_link'],
+    permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr', 'payments:pay_link', 'helpdesk:create'],
     provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }, { name: 'lead_thread', scope: 'whatsapp:lead', write: true }, { name: 'lead_send', scope: 'whatsapp:lead', write: true },
-      { name: 'mkt_templates', scope: 'whatsapp:marketing' }, { name: 'mkt_send', scope: 'whatsapp:marketing', write: true }, { name: 'mkt_status', scope: 'whatsapp:marketing' }, { name: 'mkt_template_create', scope: 'whatsapp:marketing', write: true }], emits: ['whatsapp.unknown_contact'], consumes: ['product.created', 'product.updated', 'product.deleted'],
+      { name: 'ticket_thread', scope: 'whatsapp:ticket', write: true }, { name: 'ticket_send', scope: 'whatsapp:ticket', write: true }, { name: 'ticket_templates', scope: 'whatsapp:ticket' },
+      { name: 'mkt_templates', scope: 'whatsapp:marketing' }, { name: 'mkt_send', scope: 'whatsapp:marketing', write: true }, { name: 'mkt_status', scope: 'whatsapp:marketing' }, { name: 'mkt_template_create', scope: 'whatsapp:marketing', write: true }], emits: ['whatsapp.unknown_contact', 'whatsapp.message_in'], consumes: ['product.created', 'product.updated', 'product.deleted'],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'WhatsApp chats', path: '/', icon: '💬' }, { label: 'WhatsApp templates', path: '/templates', icon: '📝' }, { label: 'WhatsApp catalog', path: '/catalog', icon: '🛍️' }] },
     name: 'WhatsApp Business', icon: '💬', tagline: 'Take orders and chat on WhatsApp.', setup: 'connect', connectKind: 'whatsapp', dependsOn: ['inventory'], priceMonthlyInr: 499, trialDays: 14,
     description: 'Customers message your business number; known customers can place orders by chat. Uses your own WhatsApp Business number.',
     adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here', 'Message templates (English + Hindi ready-made): approved by Meta, sent any time'] },
   // its own container (apps/ai, P18); the AI connections (keys) stay in core's vault
   { slug: 'ai', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
-    provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }, { name: 'lead_assist', scope: 'ai:lead_assist', write: true }, { name: 'marketing_assist', scope: 'ai:marketing_assist', write: true }],   // N7 / N4 / N5: the Email and Leads apps' AI help, for the person who asks
+    provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }, { name: 'lead_assist', scope: 'ai:lead_assist', write: true }, { name: 'marketing_assist', scope: 'ai:marketing_assist', write: true }, { name: 'helpdesk_assist', scope: 'ai:helpdesk_assist', write: true }],   // N7 / N4 / N5 / N10: the Email and Leads apps' AI help, for the person who asks
     name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
     description: 'Your own AI account: one "Connect with OpenRouter" button (Claude, Gemini, OpenAI), or your own OpenAI / Claude / Gemini / Azure key. Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
   // its own container (apps/email, N7): the business's own mailbox (IMAP / SMTP; password sealed by core's vault); only an
   // index is kept in the business's store, full mail is read from the mail server when opened
-  { slug: 'email', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail'],
-    provides: [{ name: 'setup', scope: 'email:setup' }, { name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true },
+  { slug: 'email', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail', 'helpdesk:create', 'helpdesk:mail'],
+    provides: [{ name: 'setup', scope: 'email:setup' }, { name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true }, { name: 'ticket_threads', scope: 'email:ticket' }, { name: 'ticket_send', scope: 'email:ticket', write: true },
       { name: 'mkt_send', scope: 'email:marketing', write: true }, { name: 'mkt_status', scope: 'email:marketing' }],
     userPermissions: [
       { key: 'email.read', label: 'Read email (whose mail: "Kya dikhe" → Email)', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support', 'read_only'] },
@@ -134,6 +135,23 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     name: 'Leads', icon: '🎯', tagline: 'Every enquiry, from every source, followed up.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 299, trialDays: 14,
     description: 'All your enquiries in one place: IndiaMART, Facebook / Instagram lead ads, your website or any tool (webhook link, Pabbly, Zapier), your own web form, CSV files and new WhatsApp numbers. Your own stages and fields, leads given to the right team automatically (round-robin or least busy), follow-up reminders and escalation, and one click from Won to customer. AI summaries, follow-up drafts and scores with your own AI key.',
     adds: ['Leads list and pipeline (kanban)', 'Lead Sources: webhook, CSV, web form, WhatsApp, email, IndiaMART, Facebook / Instagram lead ads', 'Assignment rules by product, source or city', 'Follow-ups, reminders and escalation', 'Your own fields and public forms', 'Won → customer'] },
+  // its own container (apps/helpdesk, N10): the business's own customers' tickets (WhatsApp, email, web form, by hand),
+  // assignment + SLA with escalation, replies on WhatsApp / email, feedback (CSAT after a ticket / delivery, NPS)
+  { slug: 'helpdesk', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+    permissions: ['core:customers_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'inventory:read', 'whatsapp:ticket', 'email:ticket', 'ai:helpdesk_assist'],
+    provides: [{ name: 'setup', scope: 'helpdesk:setup' }, { name: 'form_page', scope: 'helpdesk:inbound' }, { name: 'form_submit', scope: 'helpdesk:inbound', write: true }, { name: 'tick', scope: 'helpdesk:tick', write: true },
+      { name: 'from_whatsapp', scope: 'helpdesk:create', write: true }, { name: 'from_email', scope: 'helpdesk:create', write: true }, { name: 'mail_rules', scope: 'helpdesk:mail' }, { name: 'mail_in', scope: 'helpdesk:mail', write: true }, { name: 'count', scope: 'helpdesk:read' }],
+    emits: ['ticket.created', 'ticket.updated', 'ticket.solved'], consumes: ['whatsapp.message_in', 'order.status_changed'],
+    userPermissions: [
+      { key: 'helpdesk.read', label: 'See tickets (whose: "Kya dikhe" → Helpdesk)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'accounts', 'read_only'] },
+      { key: 'helpdesk.write', label: 'Open, answer and solve tickets', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'accounts'] },
+      { key: 'helpdesk.assign', label: 'Give tickets to people (within their team)', roles: ['admin', 'sales_manager'] },
+      { key: 'helpdesk.manage', label: 'Categories, SLA, assignment rules, feedback and the web form', roles: ['admin'] }],
+    visibility: [{ key: 'helpdesk', label: 'Helpdesk tickets (their own, their team\'s, everyone below them, or all)', switches: [{ key: 'helpdesk_unassigned', label: 'See tickets nobody has yet' }] }],
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'Helpdesk', path: '/', icon: '🎫' }, { label: 'Helpdesk dashboard', path: '/dashboard', icon: '📊' }] },
+    name: 'Helpdesk', icon: '🎫', tagline: 'Complaints and questions from your customers, solved on time.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 199, trialDays: 14,
+    description: 'Every complaint or question from your customers as a ticket: from a WhatsApp chat (a button, or a keyword you choose), a mail, your own web form, or by hand after a call. Each category has its time to reply and to solve; late tickets go up to the manager. Reply on WhatsApp or email from the ticket, with AI drafts. After a ticket is solved and after an order is delivered, One asks the customer for a rating on WhatsApp; a bad rating opens a ticket by itself.',
+    adds: ['Tickets from WhatsApp, email, your web form or by hand', 'Categories with their own reply / solve time (SLA) and team', 'Assignment rules, escalation to the manager', 'Reply on WhatsApp / email from the ticket, AI drafts', 'Ratings after a ticket and after delivery; NPS', 'Dashboard: open, late, by category / person, ratings'] },
   // its own container (apps/marketing, N5 + N6 marketing agent): segments of customers / leads, WhatsApp and email
   // campaigns (consent kept by the WhatsApp app, unsubscribe here), approval, pace, results; AI with the person's key
   { slug: 'marketing', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],

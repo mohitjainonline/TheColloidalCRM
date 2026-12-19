@@ -108,6 +108,12 @@ const leadsTimer = setInterval(() => {
   if (leadsBusy) return; leadsBusy = true;
   pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'leads', 'tick').catch((e) => console.error('leads tick failed', (e as Error).message)).finally(() => { leadsBusy = false; });
 }, 60_000);
+// N10: the Helpdesk app's tick every minute (rating questions out, late tickets marked + escalated, solved → closed, NPS)
+let helpdeskBusy = false;
+const helpdeskTimer = setInterval(() => {
+  if (helpdeskBusy) return; helpdeskBusy = true;
+  pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'helpdesk', 'tick').catch((e) => console.error('helpdesk tick failed', (e as Error).message)).finally(() => { helpdeskBusy = false; });
+}, 60_000);
 // Email (N7): new mail into each business's index and scheduled mail sent; the app reads a mailbox at most every 2 minutes
 let emailBusy = false;
 const emailTimer = setInterval(() => {
@@ -147,6 +153,7 @@ const shutdown = async () => {
   clearInterval(webhookTimer);
   clearInterval(emailTimer);
   clearInterval(leadsTimer);
+  clearInterval(helpdeskTimer);
   clearInterval(marketingTimer);
   clearInterval(lifecycleTimer);
   clearInterval(busTimer);

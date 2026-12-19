@@ -45,14 +45,15 @@ export function leadChat(d: LeadChatDeps) {
     (await numberConsent(rec, phone)) === 'opted_out' || (customerId ? (await d.customerConsent(rec, customerId)) === 'opted_out' : false);
 
   /** The lead's chat (last 50 messages), whether free text may go now, and the approved templates with their blanks. */
-  async function thread(tid: string, raw: unknown) {
+  async function thread(tid: string, raw: unknown, o: { mark?: boolean } = {}) {
+    const mark = o.mark !== false;                     // a Helpdesk ticket reads the same chat without marking it as a lead's
     const b = leadThreadBody.parse(raw);
     const a = await account(tid);
     if (!a) return { connected: false };
     const store = await d.stores.forTenant(tid);
     return store.records(async ({ rec }) => {
       const conv = (await rec.find('conversations', { wa_account_id: a.waAccountId, contact_address: b.phone }, { limit: 1 }))[0];
-      if (conv && (conv.lead_id !== b.leadId || conv.lead_name !== b.leadName)) await rec.update('conversations', { id: conv.id as string }, { lead_id: b.leadId, lead_name: b.leadName });
+      if (mark && conv && (conv.lead_id !== b.leadId || conv.lead_name !== b.leadName)) await rec.update('conversations', { id: conv.id as string }, { lead_id: b.leadId, lead_name: b.leadName });
       const msgs = conv ? await rec.find('messages', { conversation_id: conv.id as string }, { orderBy: [['created_at', 'desc'], ['id', 'desc']], limit: 50 }) : [];
       const wrote = msgs.some((m) => m.direction === 'in') || (conv ? (await rec.count('messages', { conversation_id: conv.id as string, direction: 'in' })) > 0 : false);
       const tpl = (await rec.find('templates', { status: 'APPROVED' }, { orderBy: [['name', 'asc']], limit: 200 })).map((t) => {
@@ -75,7 +76,8 @@ export function leadChat(d: LeadChatDeps) {
   }
 
   /** A text (inside the window) or an approved template to the lead's number, queued and sent now. */
-  async function send(tid: string, raw: unknown, userId: string | null) {
+  async function send(tid: string, raw: unknown, userId: string | null, o: { mark?: boolean; fill?: Record<string, string> } = {}) {
+    const mark = o.mark !== false;
     const b = leadSendBody.parse(raw);
     const a = await account(tid);
     if (!a) throw new HttpError(422, 'whatsapp_not_connected', 'Connect your WhatsApp number first (App Store → WhatsApp Business).');
@@ -90,7 +92,7 @@ export function leadChat(d: LeadChatDeps) {
       let template: Record<string, unknown> | null = null;
       if (b.text) {
         if (!conv?.window_expires_at || new Date(conv.window_expires_at as Date).getTime() < Date.now())
-          throw new HttpError(422, 'outside_24h_window', 'More than 24 hours since this lead wrote (or they never wrote): send an approved template instead.');
+          throw new HttpError(422, 'outside_24h_window', `More than 24 hours since this ${mark ? 'lead' : 'customer'} wrote (or they never wrote): send an approved template instead.`);
       } else {
         const t = await rec.get('templates', b.templateId!);
         if (!t) throw new HttpError(404, 'not_found', 'Template not found');
@@ -100,15 +102,29 @@ export function leadChat(d: LeadChatDeps) {
           if (!wrote) throw new HttpError(422, 'no_marketing_consent', 'Offers (MARKETING templates) go only to numbers that have written to you on WhatsApp. Use a UTILITY template.');
         }
         const draft = fromComponents({ name: t.name as string, language: t.language as string, category: t.category as string, components: typeof t.components === 'string' ? JSON.parse(t.components) : t.components });
+        // an automatic message (a Helpdesk rating question): blanks filled from the template's own field choices, else in order
+        if (o.fill) {
+          const mapRow = (await rec.find('template_fields', {})).find((f) => String(f.id).endsWith(`:${t.name}:${t.language}`));
+          const map = (mapRow ? (typeof mapRow.fields === 'string' ? JSON.parse(mapRow.fields) : mapRow.fields) : {}) as Record<string, string>;
+          const order = ['customer.name', 'ticket.number', 'order.number', 'business.name'];
+          let i = 0;
+          for (const sl of slots(draft)) {
+            if ((b.values[sl.key] ?? '').trim()) continue;
+            const fromMap = map[sl.key] ? o.fill[map[sl.key]!] : undefined;
+            let v = fromMap;
+            while (!v && i < order.length) v = o.fill[order[i++]!] || undefined;
+            b.values[sl.key] = v || '-';
+          }
+        }
         const missing = slots(draft).filter((s) => !(b.values[s.key] ?? '').trim()).map((s) => s.label);
         if (missing.length) throw new HttpError(422, 'template_values_missing', `Fill in: ${missing.join(', ')}.`);
         preview = render(draft, b.values);
         template = { name: t.name, language: t.language, category: t.category, components: sendComponents(draft, b.values) };
       }
       if (!conv) {
-        conv = { id: uuidv7(), wa_account_id: a.waAccountId, contact_address: b.phone, customer_id: null, customer_name: null, state: {}, window_expires_at: null, last_message_at: now, created_at: now, lead_id: b.leadId, lead_name: b.leadName };
+        conv = { id: uuidv7(), wa_account_id: a.waAccountId, contact_address: b.phone, customer_id: null, customer_name: null, state: {}, window_expires_at: null, last_message_at: now, created_at: now, lead_id: mark ? b.leadId : null, lead_name: mark ? b.leadName : null };
         await rec.insert('conversations', conv);
-      } else await rec.update('conversations', { id: conv.id as string }, { last_message_at: now, lead_id: b.leadId, lead_name: b.leadName });
+      } else await rec.update('conversations', { id: conv.id as string }, { last_message_at: now, ...(mark ? { lead_id: b.leadId, lead_name: b.leadName } : {}) });
       await rec.insert('messages', { id, conversation_id: conv.id as string, direction: 'out', type: template ? 'template' : 'text', body: preview, status: 'queued', provider_message_id: null,
         error: null, attempts: 0, force_send: false, sent_by: userId, created_at: now, template: template as Record<string, unknown> | null });
     });

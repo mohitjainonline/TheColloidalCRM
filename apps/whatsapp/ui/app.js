@@ -85,8 +85,15 @@ function drawPane() {
   // an approved template goes any time, also after 24 hours (only to known customers)
   const tplBtn = can('comms.send') && cur.customer_id ? h('button', { class: 'ghost small', type: 'button', style: 'margin-top:8px',
     onclick: () => openSend({ customer: { id: cur.customer_id, name: cur.business_name || cur.contact_address, whatsapp: cur.contact_address } }) }, '📝 Send a template') : null;
+  // N10: the chat becomes a Helpdesk ticket (or opens the customer's open one)
+  const ticketBtn = (ctx.apps || []).includes('helpdesk') && can('helpdesk.write') ? h('button', { class: 'ghost small', type: 'button', style: 'margin:8px 0 0 6px', onclick: async () => {
+    const r = await crm.api(`/conversations/${cur.id}/ticket`, { method: 'POST', body: {} });
+    if (r.status >= 400) return crm.toast(r.data?.error?.message || 'Could not make the ticket', true);
+    crm.toast(r.data.existing ? `Open ticket ${r.data.ticket.number}` : `Ticket ${r.data.ticket.number} made`);
+    if (crm.go) crm.go('helpdesk', `/t/${r.data.ticket.id}`);
+  } }, '🎫 Make ticket') : null;
   paneEl.replaceChildren(back, h('b', { style: 'margin-bottom:8px' }, cur.business_name || cur.contact_address, !cur.business_name && cur.lead_name ? h('span', { class: 'muted', style: 'font-weight:400' }, ` · 🎯 Lead: ${cur.lead_name}`) : null), bubbles,
-    !can('comms.send') ? null : cur.window_open ? form : h('div', { class: 'notice' }, 'The customer has not written in the last 24 hours, so WhatsApp allows only an approved template. Use “Send a template”.'), tplBtn);
+    !can('comms.send') ? null : cur.window_open ? form : h('div', { class: 'notice' }, 'The customer has not written in the last 24 hours, so WhatsApp allows only an approved template. Use “Send a template”.'), tplBtn, ticketBtn);
   drawBubbles(true);
 }
 

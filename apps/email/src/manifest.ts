@@ -14,14 +14,14 @@ export const manifest = defineManifest({
   engines: ['postgres', 'mysql', 'sheets'],
   // the mailbox password is sealed by core's vault; customers to link mail to; orders / invoices / pay links for
   // template variables; the AI app writes drafts with the person's own AI key; the bell for new mail
-  permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail'],
+  permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail', 'helpdesk:create', 'helpdesk:mail'],
   userPermissions: [
     { key: 'email.read', label: 'Read email (whose mail: "Kya dikhe" → Email)', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support', 'read_only'] },
     { key: 'email.send', label: 'Send email and use templates', roles: ['admin', 'sales_manager', 'salesperson', 'accounts', 'support'] },
     { key: 'email.manage', label: 'Connect the mailbox, give mail to people, link mail to customers', roles: ['admin'] }
   ],
   // core's worker asks for new mail and due scheduled mail regularly
-  provides: [{ name: 'setup', scope: 'email:setup' }, { name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true },
+  provides: [{ name: 'setup', scope: 'email:setup' }, { name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true }, { name: 'ticket_threads', scope: 'email:ticket' }, { name: 'ticket_send', scope: 'email:ticket', write: true },
     { name: 'mkt_send', scope: 'email:marketing', write: true }, { name: 'mkt_status', scope: 'email:marketing' }],
   events: { emits: [], consumes: [] },
   ui: { bundle: '/ui/app.js', nav: [{ label: 'Email', path: '/', icon: '✉️' }, { label: 'Email templates', path: '/templates', icon: '🧩' }] },

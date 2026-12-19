@@ -124,6 +124,8 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         return 'unknown_contact';
       }
 
+      // N10: the Helpdesk hears every message of a known customer (a keyword ticket, their open ticket, a rating answer)
+      if (m.text) await publish('whatsapp.message_in', { customerId: customer.id, customerName: customer.business_name ?? null, phone, text: m.text.slice(0, 4000), messageId: m.id, conversationId: convId });
       // consent: the customer wrote to us first (opt-in recorded once); STOP / START respected
       const text = (m.text ?? '').trim();
       const word = text.toLowerCase();
@@ -241,7 +243,7 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
     const store = await req.store();
     const c = await store.records(({ rec }) => rec.get('conversations', id));
     if (!c) throw notFound('Conversation');
-    const conv = { id: c.id as string, customer_id: c.customer_id as string | null, window_expires_at: c.window_expires_at as Date | null };
+    const conv = { id: c.id as string, customer_id: c.customer_id as string | null, window_expires_at: c.window_expires_at as Date | null, contact_address: c.contact_address as string, customer_name: (c.customer_name as string | null) ?? null, lead_name: (c.lead_name as string | null) ?? null };
     const vis = await visibleCustomers(req.ctx);
     if (vis && (!conv.customer_id || !vis.has(conv.customer_id))) throw notFound('Conversation');
     return { store, conv, open: !!conv.window_expires_at && new Date(conv.window_expires_at).getTime() > Date.now() };
@@ -313,6 +315,23 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         if (req.ctx.userId && !can(req.ctx, 'comms.send')) throw new HttpError(403, 'forbidden', 'Needs permission comms.send to send WhatsApp messages');
         return leads.send(req.ctx.tenantId, req.body, req.ctx.userId ?? null);
       },
+      // the Helpdesk app (N10, for a ticket the person sees — checked there): the customer's chat, sending, approved templates.
+      // Same WhatsApp rules as for leads (24-hour window, STOP, offers only to those who wrote); the chat is not marked.
+      ticket_thread: async (req) => {
+        const b = z.object({ phone: z.string().regex(/^\+\d{8,15}$/), ticketId: uuid, ticketTitle: z.string().trim().min(1).max(200) }).strict().parse(req.body);
+        return leads.thread(req.ctx.tenantId, { phone: b.phone, leadId: b.ticketId, leadName: b.ticketTitle }, { mark: false });
+      },
+      ticket_send: async (req) => {
+        if (req.ctx.userId && !can(req.ctx, 'comms.send')) throw new HttpError(403, 'forbidden', 'Needs permission comms.send to send WhatsApp messages');
+        const b = z.object({ phone: z.string().regex(/^\+\d{8,15}$/), ticketId: uuid, ticketTitle: z.string().trim().min(1).max(200), text: z.string().trim().min(1).max(1000).optional(),
+          templateId: z.string().regex(/^\d{1,30}$/).optional(), values: z.record(z.string().max(40), z.string().max(1000)).default({}), fill: z.record(z.string().max(40), z.string().max(300)).optional() }).strict().parse(req.body);
+        return leads.send(req.ctx.tenantId, { phone: b.phone, leadId: b.ticketId, leadName: b.ticketTitle, ...(b.text ? { text: b.text } : {}), ...(b.templateId ? { templateId: b.templateId } : {}), values: b.values },
+          req.ctx.userId ?? null, { mark: false, ...(b.fill ? { fill: b.fill } : {}) });
+      },
+      ticket_templates: async (req) => {
+        const conns = (await core.connections.list(req.ctx.tenantId, 'whatsapp').catch(() => [])).filter((c) => c.secrets.accessToken && c.config.waAccountId);
+        return { connected: conns.length > 0, data: conns.length ? await templates.approved(req.ctx.tenantId) : [] };
+      },
       // ---- the Marketing app (N5): approved templates, one campaign message, statuses / replies, an AI-drafted template
       mkt_templates: async (req) => {
         const conns = (await core.connections.list(req.ctx.tenantId, 'whatsapp').catch(() => [])).filter((c) => c.secrets.accessToken && c.config.waAccountId);
@@ -371,6 +390,16 @@ export function buildWhatsAppApp(o: { corePublicKey: KeyInput; stores: StoreMana
         const cols = ['id', 'direction', 'type', 'body', 'status', 'error', 'created_at'] as const;
         return { data: (await store.records(({ rec }) => rec.find('messages', { conversation_id: conv.id }, { orderBy: [['created_at', 'asc'], ['id', 'asc']], limit: 200 })))
           .map((m) => Object.fromEntries(cols.map((k) => [k, m[k] ?? null]))) };
+      });
+      // N10: "Make ticket" from a chat (the Helpdesk app; the person's rights go along)
+      app.post('/conversations/:id/ticket', async (req) => {
+        requirePerm(req.ctx, 'comms.read');
+        const { store, conv } = await conversationFor(req);
+        const last = (await store.records(({ rec }) => rec.find('messages', { conversation_id: conv.id, direction: 'in' }, { orderBy: [['created_at', 'desc']], limit: 5 })));
+        const text = last.map((x) => String(x.body ?? '')).filter(Boolean).reverse().join('\n').slice(0, 4000);
+        return core.call<{ ticket: { id: string; number: string }; existing: boolean }>('helpdesk', '/from_whatsapp', { tenantId: req.ctx.tenantId, method: 'POST', userId: req.ctx.userId ?? undefined,
+          body: { phone: conv.contact_address, customerId: (conv.customer_id as string) ?? null, name: (conv.customer_name as string) ?? (conv.lead_name as string) ?? null, text, messageId: (last[0]?.provider_message_id as string) ?? null } })
+          .catch((e: unknown) => { const msg = e instanceof Error ? e.message : ''; if (/app_not_subscribed/.test(msg)) throw new HttpError(409, 'no_helpdesk_app', 'Add the Helpdesk app first (App Store → Helpdesk).'); throw e; });
       });
       app.post('/conversations/:id/messages', async (req, reply) => {
         requirePerm(req.ctx, 'comms.send');
