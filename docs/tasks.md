@@ -36,6 +36,9 @@ Auto pilot: ek waqt me ek agent, kaam ban ke main me (sirf us module ke tests), 
 11. [ ] N3 Accounts app
 (Deploy ke liye taiyar, live nahi: N15 onboarding pehla hissa.)
 
+
+- **LIVE 2026-12-19 (deploy, bina agent — token bachane):** N15 onboarding pehla hissa, N11 feedback tickets, N13 Drive roz backup + logs, N10 Helpdesk app (naya container + key). Migrations 029–031 pehle backup copy pe phir live; Helpdesk key `/data/crm.env` + secrets backup; api, worker, web, site, WhatsApp, Email, AI, Inventory, Leads, Payments dobara. Live check: onboarding checklist 200, feedback ticket 201, Helpdesk ticket 201, admin bina login 401; logs 0 error; check workspaces hataye; website: Helpdesk page + guides (helpdesk, feedback, getting-started). Rollback: images `*:before-hd-20261219`, backup `/data/backups/db/20261219-231002`, env `/root/crm.env.before-hd-20261219`. N9 Public API paused (branch `n9-public-api`, adhoora, tests nahi chale) — owner ne token bachane ke liye agents roke.
+
 ## Har prompt ke niyam
 Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests jodo, docs update, commit + push. Secrets badle to
 `deploy/backup-secrets.sh`. Live deploy sirf user ke bolne pe.
