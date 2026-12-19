@@ -58,6 +58,8 @@ import { AdminDriveBackups } from './modules/admin/drive-backups.js';
 import { adminRoutes } from './modules/admin/routes.js';
 import { FeedbackService } from './modules/feedback/service.js';
 import { feedbackRoutes } from './modules/feedback/routes.js';
+import { publicApiRoutes, newInnerSecret } from './modules/public-api/routes.js';
+import { ApiKeys } from './modules/public-api/keys.js';
 import { callAppOp } from './modules/apps-clients/app-op.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
@@ -65,6 +67,7 @@ export interface AuthClaims {
   sub: string;           // user id
   tid: string;           // tenant id
   perms: string[];       // permissions resolved at login from the role
+  api?: string;          // N9: set only on core's own short tokens for a Public API call (the key id); perms are then the key's cap
 }
 
 declare module '@fastify/jwt' {
@@ -103,7 +106,10 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await app.register(helmet);
   // per client IP. Not for core's internal API: every app container calls it from ONE address for all workspaces, it is
   // reachable only on the internal network (the public proxy refuses /internal/*), and every call is signed by the app's key
-  await app.register(rateLimit, { max: 300, timeWindow: '1 minute', allowList: (req) => req.url.startsWith('/internal/') });
+  // N9: the Public API has its own limits per key / business (and its calls into core's routes come from inside, marked
+  // with a per-process secret), so the per-IP limit does not apply to them
+  const innerSecret = newInnerSecret();
+  await app.register(rateLimit, { max: 300, timeWindow: '1 minute', allowList: (req) => req.url.startsWith('/internal/') || req.url.startsWith('/public/v1/') || req.headers['x-one-inner'] === innerSecret });
   await app.register(jwt, { secret: config.JWT_SECRET });
 
   // N2 step 4: while a workspace's customers and products move into their apps, changing them waits (503 `moving`; reading
@@ -241,6 +247,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const adminDrive = new AdminDriveBackups({ adminPool, vault, google, platformDir });
   await adminRoutes(app, { admin, drive: adminDrive });
   // N11: feedback and suggestions from subscribers to the One team (tickets, board, votes; the team answers in One Admin)
+  await publicApiRoutes(app, { adminPool, keys: new ApiKeys({ adminPool, vault }), innerSecret });
   await feedbackRoutes(app, { svc: new FeedbackService({ adminPool, platformDir, mailer, publicUrl: config.PUBLIC_APP_URL }), admin, adminPool });
   await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },
     adminBackup: { connect: (state, code) => adminDrive.connect(state, code, async (uid) => !!(await admin.adminEmail(uid))) } });
