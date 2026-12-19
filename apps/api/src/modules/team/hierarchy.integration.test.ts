@@ -109,7 +109,7 @@ test('HIERARCHY: Agent → TL → AM → Manager; teams; per-person override; th
   const team = (await call(tok, 'GET', '/v1/team')).json();
   assert.equal(team.members.find((m: { id: string }) => m.id === a1.id).reportsTo, tl.id);
   assert.deepEqual(team.members.find((m: { id: string }) => m.id === a1.id).teams, [pid]);
-  assert.deepEqual(team.visibility.modules.map((m: { key: string }) => m.key), ['customers', 'email', 'leads']);   // Email (N7) and Leads (N4) declare their own modules
+  assert.deepEqual(team.visibility.modules.map((m: { key: string }) => m.key), ['customers', 'email', 'leads', 'helpdesk']);   // Email (N7), Helpdesk (N10) and Leads (N4) declare their own modules
   assert.ok(team.visibility.switches.some((s: { key: string }) => s.key === 'export'));
   assert.ok(!JSON.stringify(team).includes(other.tenantId));
   // every change is in the activity log

@@ -52,7 +52,7 @@ test('NEW WORKSPACE IS EMPTY: no apps at all, and every app route (Customers inc
   const w = (await call('GET', '/v1/workspace', t.accessToken)).json();
   assert.deepEqual([w.apps, w.profileComplete, w.dataStore.connected], [[], false, false]);
   const list = await apps(t);
-  assert.deepEqual(list.map((a) => a.slug), ['customers', 'products', 'inventory', 'payments', 'whatsapp', 'ai', 'email', 'leads', 'marketing', 'webhooks']);
+  assert.deepEqual(list.map((a) => a.slug), ['customers', 'products', 'inventory', 'payments', 'whatsapp', 'ai', 'email', 'leads', 'helpdesk', 'marketing', 'webhooks']);
   assert.ok(list.every((a) => !a.installed && a.status === null));
   assert.deepEqual(list.find((a) => a.slug === 'inventory')!.missingDependencies, ['customers', 'products']);
   assert.equal((await admin.query('SELECT count(*)::int n FROM app_subscriptions WHERE tenant_id=$1', [t.tenantId])).rows[0].n, 0);

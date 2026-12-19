@@ -239,6 +239,14 @@ for (const eng of engines) {
     assert.deepEqual((await leadOp('lead_threads', { email: 'new@lead.example.com', leadId: LEAD, leadName: 'New Lead' })).json().threads, []);
     assert.equal((await leadOp('lead_threads', { email: 'new@lead.example.com', leadId: LEAD, leadName: 'New Lead' }, SP1, ['email.read'], ['email_private'])).json().threads.length, 1);
     await as(OWN, 'PATCH', `/threads/${lead.id}`, { private: false });
+    // the Helpdesk app (N10, scope email:ticket): the customer's threads (private ones only with the switch) and a reply
+    const tkOp = (name: string, body: object, perms = ['email.send', 'helpdesk.write'], vsw: string[] = []) => app.inject({ method: 'POST', url: `/_api/${name}`, payload: body,
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'email', sub: 'app:helpdesk', tid: T, uid: SP1, perms, vsw, scopes: ['email:ticket'], mode: 'full' }) } });
+    assert.equal((await tkOp('ticket_threads', { email: 'new@lead.example.com' })).json().threads.length, 1);
+    const ts = await tkOp('ticket_send', { to: { address: 'new@lead.example.com', name: 'New Lead' }, subject: '[TK-00001] Damaged tins', text: 'We are sending a replacement.' });
+    assert.equal(ts.statusCode, 200, ts.body);
+    assert.equal(ts.json().sent, true);
+    assert.equal((await tkOp('ticket_send', { to: 'new@lead.example.com', text: 'x' }, ['helpdesk.write'])).statusCode, 403);   // needs email.send
 
     // ---- disconnect: the index goes; the mail stays on the server
     assert.equal((await as(OWN, 'DELETE', '/mailbox')).statusCode, 200);

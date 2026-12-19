@@ -101,5 +101,20 @@ for (const eng of engines) {
     // START lets messages go again
     await inbound({ messages: [{ id: `wamid.in.${randomUUID()}`, from: '919822200088', waAccountId: WA, type: 'text', text: 'START' }] });
     assert.equal((await op(T, 'lead_thread', ref2)).json().optedOut, false);
+
+    // the Helpdesk app (N10, scope whatsapp:ticket): the same chat without marking it as a lead's; an automatic rating
+    // question fills the template's blanks by itself (name, then ticket number, then business)
+    const opT = (name: string, body: object) => app.inject({ method: 'POST', url: `/_api/${name}`, payload: body,
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'whatsapp', sub: 'app:helpdesk', tid: T, scopes: ['whatsapp:ticket'], mode: 'full' }) } });
+    const tref = { phone: '+919833300077', ticketId: randomUUID(), ticketTitle: 'Tin leaking' };
+    await inbound({ messages: [{ id: `wamid.in.${randomUUID()}`, from: '919833300077', waAccountId: WA, type: 'text', text: 'tin leaking' }] });
+    assert.equal((await opT('ticket_thread', tref)).json().windowOpen, true);
+    const tq = await opT('ticket_send', { ...tref, templateId: '81001', fill: { 'customer.name': 'Sharma Traders', 'ticket.number': 'TK-00009', 'order.number': '', 'business.name': 'Colloidal Paints' } });
+    assert.equal(tq.statusCode, 200, tq.body);
+    assert.equal(tq.json().preview, 'Hello Sharma Traders, thanks for asking about TK-00009. Colloidal Paints team');
+    const tconv = (await owner('GET', '/conversations')).json().data.find((c: { contact_address: string }) => c.contact_address === '+919833300077');
+    assert.equal(tconv.lead_name, null);
+    assert.equal((await opT('ticket_templates', {})).json().data.some((x: { id: string }) => x.id === '81001'), true);
+    assert.equal((await opT('ticket_send', { ...tref, text: 'x', templateId: '81001' })).statusCode, 400);
   });
 }
