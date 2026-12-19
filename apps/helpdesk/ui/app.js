@@ -7,6 +7,11 @@ const perms = new Set(ctx.perms || []);
 const can = (p) => perms.has('*') || perms.has(p);
 const hasApp = (s) => (ctx.apps || []).includes(s);
 
+// append / replaceChildren skip null / false (so "cond ? el : null" never shows the word "null")
+for (const fn of ['append', 'prepend', 'replaceChildren']) {
+  const orig = Element.prototype[fn];
+  Element.prototype[fn] = function (...kids) { return orig.apply(this, kids.flat().filter((k) => k != null && k !== false)); };
+}
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -34,7 +39,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
 .stat b{display:block;font-size:1.5rem}.overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:flex-start;justify-content:center;padding:20px 8px;overflow:auto;z-index:10}
 .dialog{background:var(--surface);border-radius:14px;padding:16px;width:min(640px,100%)}.actbar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px}.actbar button{min-height:38px}
 .bub{max-width:85%;padding:7px 10px;border-radius:12px;background:var(--soft);white-space:pre-wrap;margin:4px 0}.bub.out{margin-left:auto;background:var(--ok-soft,#dcfce7)}.chat{max-height:280px;overflow:auto;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;padding:6px;margin:8px 0}
-.mono{font-family:ui-monospace,monospace;font-size:.82rem;word-break:break-all}.pre{white-space:pre-wrap}
+.mono{font-family:ui-monospace,monospace;font-size:.82rem;word-break:break-all}.pre{white-space:pre-wrap}.card textarea,.card>input{width:100%;box-sizing:border-box}.scroll{overflow-x:auto}.scroll table{min-width:520px}.scroll td input:not([type=number]){min-width:130px}
 @media(max-width:760px){.grid2{grid-template-columns:1fr}.hide-sm{display:none}th,td{padding:6px 4px}
 .actbar{position:fixed;left:0;right:0;bottom:0;margin:0;padding:8px;background:var(--surface);border-top:1px solid var(--line);z-index:5;justify-content:space-around;flex-wrap:nowrap}.actbar button{flex:1;min-width:0;min-height:48px;padding:4px 2px;font-size:.8rem}
 .page-t{padding-bottom:76px}}`));
@@ -78,7 +83,7 @@ async function renderList() {
   const tab = (k, l) => h('button', { class: filters.tab === k ? 'on' : '', onclick: () => { filters.tab = k; renderList(); } }, l);
   const search = h('input', { placeholder: 'Search: number, customer, order, phone', value: filters.q, style: 'min-width:220px', onkeydown: (e) => { if (e.key === 'Enter') { filters.q = e.target.value.trim(); renderList(); } } });
   const rows = r.data.map((t) => h('tr', { class: 'click', onclick: () => go(`/t/${t.id}`) },
-    h('td', {}, h('b', {}, t.number), h('div', { class: 'muted', style: 'font-size:.8rem' }, SRC[t.source] || t.source)),
+    h('td', {}, h('b', { style: 'white-space:nowrap' }, t.number), h('div', { class: 'muted', style: 'font-size:.8rem' }, SRC[t.source] || t.source)),
     h('td', {}, h('div', {}, t.title), h('div', { class: 'muted', style: 'font-size:.85rem' }, t.customer_name || t.phone || t.email || '')),
     h('td', { class: 'hide-sm' }, catLabel(t.category), t.priority !== 'normal' ? h('div', { class: 'muted', style: 'font-size:.8rem' }, PRIO[t.priority]) : null),
     h('td', {}, sBadge(t.status), ' ', slaBadge(t.sla)),
@@ -225,7 +230,7 @@ async function renderSettings() {
   root.replaceChildren(
     h('div', { class: 'row' }, h('h2', {}, 'Helpdesk settings'), h('button', { class: 'right', onclick: () => go('/') }, '← Tickets')),
     h('div', { class: 'card form' }, h('h3', { style: 'margin-top:0' }, 'Categories and their time (SLA)'), h('p', { class: 'muted' }, 'Hours to the first reply and to solve; late tickets go to the person above the owner. The team gets new tickets of that category in turn.'),
-      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Category'), h('th', {}, 'Reply (h)'), h('th', {}, 'Solve (h)'), h('th', {}, 'Team'))), tbody),
+      h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Category'), h('th', {}, 'Reply (h)'), h('th', {}, 'Solve (h)'), h('th', {}, 'Team'))), tbody)),
       h('div', { class: 'row' }, newKey, newLabel, h('button', { onclick: () => { if (!/^[a-z][a-z0-9_]{1,29}$/.test(newKey.value) || !newLabel.value.trim()) return crm.toast('Key: small letters / digits; and a label', true); const r = { key: newKey.value, label: h('input', { value: newLabel.value }), fr: h('input', { type: 'number', value: '8', style: 'width:80px' }), sv: h('input', { type: 'number', value: '48', style: 'width:80px' }), team: teamSel(null) }; catRows.push(r); tbody.append(h('tr', {}, h('td', {}, r.label), h('td', {}, r.fr), h('td', {}, r.sv), h('td', {}, r.team))); newKey.value = ''; newLabel.value = ''; } }, '+ Add')),
       h('button', { class: 'primary', onclick: safe(async () => { await api('/categories', { method: 'PUT', body: catRows.map((r) => ({ key: r.key, label: r.label.value.trim(), firstReplyHours: Number(r.fr.value), solveHours: Number(r.sv.value), teamId: r.team.value || null })) }); crm.toast('Saved'); render('/settings'); }) }, 'Save categories')),
     h('div', { class: 'card form' }, h('h3', { style: 'margin-top:0' }, 'Feedback (ratings on WhatsApp)'),
@@ -239,9 +244,9 @@ async function renderSettings() {
     h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Your web form'), forms.data.length ? forms.data.map((f) => h('div', { class: 'row' }, h('b', {}, f.name), h('span', { class: 'mono' }, f.link), h('button', { onclick: () => crm.copy(f.link) }, 'Copy link'))) : h('p', { class: 'muted' }, 'Customers can send you a problem from a link (on your website, WhatsApp status, a QR on the bill).'),
       !forms.data.length ? h('button', { class: 'primary', onclick: safe(async () => { await api('/forms', { method: 'POST', body: { name: 'Support form' } }); render('/settings'); }) }, '+ Make my form') : null),
     h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Assignment rules'), h('p', { class: 'muted' }, 'First matching rule wins; then the category\'s team; else nobody yet (managers see it).'),
-      rules.data.length ? h('table', {}, h('tbody', {}, rules.data.map((r) => h('tr', {}, h('td', {}, r.name), h('td', { class: 'muted' }, [r.conditions.categories?.map(catLabel).join(', '), r.conditions.words?.join(', ')].filter(Boolean).join(' · ') || 'everything'),
+      rules.data.length ? h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, rules.data.map((r) => h('tr', {}, h('td', {}, r.name), h('td', { class: 'muted' }, [r.conditions.categories?.map(catLabel).join(', '), r.conditions.words?.join(', ')].filter(Boolean).join(' · ') || 'everything'),
         h('td', {}, r.teamId ? meta.teams.find((x) => x.id === r.teamId)?.name || 'Team' : r.userIds.map(personName).join(', ')), h('td', {}, r.method === 'least_load' ? 'Least busy' : 'In turn'),
-        h('td', {}, h('button', { onclick: safe(async () => { await api(`/rules/${r.id}`, { method: 'DELETE' }); render('/settings'); }) }, 'Remove')))))) : null,
+        h('td', {}, h('button', { onclick: safe(async () => { await api(`/rules/${r.id}`, { method: 'DELETE' }); render('/settings'); }) }, 'Remove'))))))) : null,
       h('button', { onclick: () => { const name = h('input', { placeholder: 'e.g. Billing to Accounts' }); const cats = h('select', { multiple: true, size: '5' }, meta.categories.map((c) => h('option', { value: c.key }, c.label))); const team = teamSel(null); const method = h('select', {}, h('option', { value: 'round_robin' }, 'In turn'), h('option', { value: 'least_load' }, 'Least busy'));
         dialog('New rule', h('div', {}, h('label', {}, 'Name'), name, h('label', {}, 'Categories'), cats, h('label', {}, 'Team'), team, h('label', {}, 'How'), method), async () => {
           if (!team.value) { crm.toast('Choose a team', true); return false; }
