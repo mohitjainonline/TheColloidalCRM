@@ -15,6 +15,13 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 | 2026-12-18 | N13 Drive | DB backup Drive pe **roz**, aakhri **14 din** (pehle hafte me, 8); server pe aakhri 3 encrypted set | `KEEP` in `drive-backups.ts` |
 | 2026-12-18 | N13 Drive | Logs Drive pe roz, **90 din**, alag folder "One Logs (encrypted)"; emails / phone numbers / tokens kaat ke, phir encrypt | `LOGS_KEEP` in `drive-backups.ts`, `deploy/redact-logs.py` |
 | 2026-12-18 | N13 Drive | Purane backups ka archive sirf button se (ek baar; dobara dabao to naya), 14 ki ginti me nahi | One Admin → Backups |
+| 2026-12-19 | N10 Helpdesk | Customer portal abhi nahi (WhatsApp / email / web form kaafi) | Baad me |
+| 2026-12-19 | N10 Helpdesk | Rating dono pe ON: ticket Solved ke baad + order delivered ke baad; par jab tak rating template na chuno kuch nahi jaata | Helpdesk → Settings → Feedback |
+| 2026-12-19 | N10 Helpdesk | NPS aur Google review link default band; NPS din me max 50 customers, har ek 90 din me ek baar | Settings |
+| 2026-12-19 | N10 Helpdesk | Default categories + SLA (ghante, reply / solve): Delivery 4/48, Quality 4/72, Billing 8/72, Return 8/120, Question 8/48, Other 24/120; Solved → Closed 7 din | Settings |
+| 2026-12-19 | N10 Helpdesk | Kharab rating = 1–2 (NPS 0–6) → naya ticket "Quality", high priority; rating ka jawab 3 din tak gina jaata hai | Settings (category) |
+| 2026-12-19 | N10 Helpdesk | WhatsApp keyword / mail words khaali — sirf "Make ticket" button se ticket, jab tak business shabd na daale | Settings |
+| 2026-12-19 | N10 Helpdesk | Daam placeholder ₹199 | Registry |
 
 ## Owner ke bina nahi ho sakta (account / kharcha / review)
 - Gmail SMTP: platform ka Gmail + App password

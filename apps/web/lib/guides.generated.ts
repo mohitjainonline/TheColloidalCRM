@@ -333,6 +333,67 @@ export const GUIDES: Guide[] = [
   ]
  },
  {
+  "slug": "helpdesk",
+  "title": "Helpdesk",
+  "url": "https://www.thecolloidal.com/guides/helpdesk",
+  "sections": [
+   {
+    "id": "intro",
+    "heading": "Helpdesk",
+    "html": "<p>Every complaint or question from your customers becomes a <strong>ticket</strong>, so nothing is forgotten: who has it, by when it must be answered, and what was said. After a ticket is solved, and after an order is delivered, One can ask the customer for a rating on WhatsApp.</p>\n",
+    "text": "Every complaint or question from your customers becomes a ticket , so nothing is forgotten: who has it, by when it must be answered, and what was said. After a ticket is solved, and after an order is delivered, One can ask the customer for a rating on WhatsApp."
+   },
+   {
+    "id": "what-you-need",
+    "heading": "What you need",
+    "html": "<ul>\n<li>The <strong>Helpdesk</strong> app (App Store). It needs <strong>Customers</strong>.</li>\n<li>For replies on WhatsApp: the <strong>WhatsApp Business</strong> app with your number connected. For replies by mail: the <strong>Email</strong> app with your mailbox. Without them you can still call the customer and keep notes.</li>\n<li>For AI drafts and summaries: the <strong>AI assistant</strong> app with your AI key (Google Gemini&#39;s free key works).</li>\n</ul>\n",
+    "text": "The Helpdesk app (App Store). It needs Customers . For replies on WhatsApp: the WhatsApp Business app with your number connected. For replies by mail: the Email app with your mailbox. Without them you can still call the customer and keep notes. For AI drafts and summaries: the AI assistant app with your AI key (Google Gemini s free key works)."
+   },
+   {
+    "id": "1-categories-and-their-time-sla",
+    "heading": "1. Categories and their time (SLA)",
+    "html": "<p>Open <strong>Helpdesk → Settings</strong>. Six categories are ready (Delivery, Quality / damage, Billing / payment, Return / replacement, Question, Other). For each one set:</p>\n<ul>\n<li><strong>Reply (h)</strong>: within how many hours the customer must get a first answer.</li>\n<li><strong>Solve (h)</strong>: within how many hours it must be solved.</li>\n<li><strong>Team</strong>: the team that handles it. New tickets of that category go to its members in turn (the team lead hands out, and does not get them).</li>\n</ul>\n<p>A ticket that passes its time is marked <strong>Late</strong>: the person who has it and the person above them (their &quot;Reports to&quot;) get a notification once.</p>\n<p>You can add your own categories (for example &quot;Warranty&quot;) and your own fields.</p>\n",
+    "text": "Open Helpdesk → Settings . Six categories are ready (Delivery, Quality / damage, Billing / payment, Return / replacement, Question, Other). For each one set: Reply (h) : within how many hours the customer must get a first answer. Solve (h) : within how many hours it must be solved. Team : the team that handles it. New tickets of that category go to its members in turn (the team lead hands out, and does not get them). A ticket that passes its time is marked Late : the person who has it and the person above them (their Reports to ) get a notification once. You can add your own categories (for example Warranty ) and your own fields."
+   },
+   {
+    "id": "2-where-tickets-come-from",
+    "heading": "2. Where tickets come from",
+    "html": "<ul>\n<li><strong>WhatsApp</strong>: in a chat press <strong>🎫 Make ticket</strong>. Or set words in <strong>Settings → Tickets by themselves</strong> (for example &quot;complaint, shikayat, damaged&quot;): a customer&#39;s message with one of them opens a ticket by itself. When the customer already has an open ticket, their new messages appear on it.</li>\n<li><strong>Email</strong>: on a mail thread press <strong>🎫 Make ticket</strong>. Or set words for mail: a new mail with one of them in the subject or sender opens a ticket; a reply from the same sender goes on the open ticket.</li>\n<li><strong>Your web form</strong>: <strong>Settings → Your web form → Make my form</strong>, then share the link (on your website, WhatsApp status, a QR on your bill). The customer gives name, phone, the order number and the problem.</li>\n<li><strong>By hand</strong>: <strong>+ New ticket</strong> after a phone call or a visit. Choose the customer, and their order or invoice if it is about one.</li>\n</ul>\n",
+    "text": "WhatsApp : in a chat press 🎫 Make ticket . Or set words in Settings → Tickets by themselves (for example complaint, shikayat, damaged ): a customer s message with one of them opens a ticket by itself. When the customer already has an open ticket, their new messages appear on it. Email : on a mail thread press 🎫 Make ticket . Or set words for mail: a new mail with one of them in the subject or sender opens a ticket; a reply from the same sender goes on the open ticket. Your web form : Settings → Your web form → Make my form , then share the link (on your website, WhatsApp status, a QR on your bill). The customer gives name, phone, the order number and the problem. By hand : + New ticket after a phone call or a visit. Choose the customer, and their order or invoice if it is about one."
+   },
+   {
+    "id": "3-working-on-a-ticket",
+    "heading": "3. Working on a ticket",
+    "html": "<p>The ticket page has buttons at the top (on a phone, at the bottom):</p>\n<ul>\n<li><strong>💬 WhatsApp</strong>: reply inside WhatsApp&#39;s 24-hour window, or send an approved template after that. <strong>✨ AI draft</strong> writes a reply in Hindi, English or Hinglish; read it before sending.</li>\n<li><strong>✉️ Email</strong>: reply from your mailbox.</li>\n<li><strong>📞 Call</strong>: call from your phone, then log how it went.</li>\n<li><strong>📝 Note</strong>: a note only your team sees.</li>\n<li><strong>✨ Summary</strong>: the AI sums up the problem and the next step.</li>\n<li><strong>✅ Solved</strong> when it is done.</li>\n</ul>\n<p>The first reply (WhatsApp, email, or a call where you spoke) stops the &quot;first reply&quot; clock. A solved ticket closes by itself after 7 days (Settings). If the customer writes again, reopen it.</p>\n<p>For a <strong>return or replacement</strong>, use the category &quot;Return / replacement&quot; and open the order in Inventory to arrange it. A credit note from the ticket comes later.</p>\n",
+    "text": "The ticket page has buttons at the top (on a phone, at the bottom): 💬 WhatsApp : reply inside WhatsApp s 24-hour window, or send an approved template after that. ✨ AI draft writes a reply in Hindi, English or Hinglish; read it before sending. ✉️ Email : reply from your mailbox. 📞 Call : call from your phone, then log how it went. 📝 Note : a note only your team sees. ✨ Summary : the AI sums up the problem and the next step. ✅ Solved when it is done. The first reply (WhatsApp, email, or a call where you spoke) stops the first reply clock. A solved ticket closes by itself after 7 days (Settings). If the customer writes again, reopen it. For a return or replacement , use the category Return / replacement and open the order in Inventory to arrange it. A credit note from the ticket comes later."
+   },
+   {
+    "id": "4-ratings-feedback",
+    "heading": "4. Ratings (feedback)",
+    "html": "<ol>\n<li>In <strong>WhatsApp templates</strong> make a UTILITY template for the question, for example: &quot;Hi {{1}}, how was your experience with {{2}}? Please reply with a number from 1 to 5.&quot; Wait until Meta approves it.</li>\n<li>In <strong>Helpdesk → Settings → Feedback</strong> choose it as the rating question. Ask after a ticket is solved and / or after an order is delivered (both on by default).</li>\n</ol>\n<p>The blanks are filled with the customer&#39;s name, then the ticket or order number, then your business name. The customer answers with a number (1–5), stars, 👍 / 👎 or words like &quot;accha&quot; / &quot;bekar&quot;. A rating of 1 or 2 opens a ticket by itself, with high priority. Optionally, after a 4 or 5, One sends your Google review link.</p>\n<p><strong>NPS</strong> (&quot;how likely are you to recommend us, 0–10&quot;) can be switched on: at most 50 customers a day are asked, each once in 3 months.</p>\n",
+    "text": "In WhatsApp templates make a UTILITY template for the question, for example: Hi {{1}}, how was your experience with {{2}}? Please reply with a number from 1 to 5. Wait until Meta approves it. In Helpdesk → Settings → Feedback choose it as the rating question. Ask after a ticket is solved and / or after an order is delivered (both on by default). The blanks are filled with the customer s name, then the ticket or order number, then your business name. The customer answers with a number (1–5), stars, 👍 / 👎 or words like accha / bekar . A rating of 1 or 2 opens a ticket by itself, with high priority. Optionally, after a 4 or 5, One sends your Google review link. NPS ( how likely are you to recommend us, 0–10 ) can be switched on: at most 50 customers a day are asked, each once in 3 months."
+   },
+   {
+    "id": "5-who-sees-which-ticket",
+    "heading": "5. Who sees which ticket",
+    "html": "<p><strong>Settings → Roles → &quot;Kya dikhe&quot; → Helpdesk</strong>: their own tickets, their team&#39;s, everyone below them, or all. Tickets nobody has yet are seen only by those who see all, or who have the switch &quot;See tickets nobody has yet&quot;. The AI only reads tickets the person can see.</p>\n",
+    "text": "Settings → Roles → Kya dikhe → Helpdesk : their own tickets, their team s, everyone below them, or all. Tickets nobody has yet are seen only by those who see all, or who have the switch See tickets nobody has yet . The AI only reads tickets the person can see."
+   },
+   {
+    "id": "6-dashboard",
+    "heading": "6. Dashboard",
+    "html": "<p><strong>Helpdesk dashboard</strong> shows open, late and at-risk tickets, by category, by person and by source, the average time to solve, the share solved on time, the average rating, NPS and unhappy customers. <strong>✨ Ask the AI</strong> tells you what the complaints are mostly about.</p>\n",
+    "text": "Helpdesk dashboard shows open, late and at-risk tickets, by category, by person and by source, the average time to solve, the share solved on time, the average rating, NPS and unhappy customers. ✨ Ask the AI tells you what the complaints are mostly about."
+   },
+   {
+    "id": "not-yet",
+    "heading": "Not yet",
+    "html": "<ul>\n<li>A customer portal (customers logging in to see their tickets): WhatsApp, email and the form cover it for now.</li>\n<li>Click-to-call through a call provider from the ticket page (calls go from your phone).</li>\n<li>A credit note or replacement order made from the ticket.</li>\n</ul>\n",
+    "text": "A customer portal (customers logging in to see their tickets): WhatsApp, email and the form cover it for now. Click-to-call through a call provider from the ticket page (calls go from your phone). A credit note or replacement order made from the ticket."
+   }
+  ]
+ },
+ {
   "slug": "leads",
   "title": "Leads",
   "url": "https://www.thecolloidal.com/guides/leads",

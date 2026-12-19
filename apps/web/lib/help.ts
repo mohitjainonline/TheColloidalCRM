@@ -8,7 +8,7 @@ export interface HelpTarget { slug: string; section?: string }
 /** An app's guide (slug → guide file). Apps without their own guide use a "Getting started" section. */
 export const APP_GUIDE: Record<string, HelpTarget> = {
   whatsapp: { slug: 'whatsapp' }, payments: { slug: 'online-payments' }, ai: { slug: 'ai-assistant' }, webhooks: { slug: 'connect-other-tools' },
-  leads: { slug: 'leads' }, marketing: { slug: 'marketing' }, email: { slug: 'email' },
+  leads: { slug: 'leads' }, marketing: { slug: 'marketing' }, email: { slug: 'email' }, helpdesk: { slug: 'helpdesk' },
   inventory: { slug: 'getting-started', section: '4-orders-and-invoices' },
   customers: { slug: 'getting-started', section: '3-customers-and-products' }, products: { slug: 'getting-started', section: '3-customers-and-products' }
 };
