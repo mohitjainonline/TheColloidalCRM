@@ -178,7 +178,7 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         const key = req.headers['idempotency-key'] ?? idempotencyKey;
         if (typeof key !== 'string' || key.length < 8 || key.length > 200) throw new HttpError(400, 'idempotency_key_required', 'Send an Idempotency-Key header (8-200 characters)');
         const a = actorOf(req.ctx);
-        const r = await createOrder(core, await req.store(), a, { ...orderIn.parse(body), source: can(a, 'order.approve') ? 'crm_admin' : 'crm_sales' }, key);
+        const r = await createOrder(core, await req.store(), a, { ...orderIn.parse(body), source: req.ctx.caller?.startsWith('api:') ? 'api' : can(a, 'order.approve') ? 'crm_admin' : 'crm_sales' }, key);
         return reply.code(r.replayed ? 200 : 201).header('idempotent-replay', String(r.replayed)).send(r.order);
       });
       const move = (to: string, perm: string) => async (req: FastifyRequest) => {

@@ -101,9 +101,13 @@ export async function gatewayRoutes(app: FastifyInstance, d: GatewayDeps): Promi
       // the person's permissions and whose records they see, as of now (a role or team change applies at once)
       const who = d.adminPool ? await memberAccess(d.adminPool, req.user.tid, req.user.sub) : null;
       if (d.adminPool && !who) throw new AppError(401, 'unauthenticated', 'Your access to this business has ended. Sign in again.');
+      // N9: a Public API call (core's own short token with the key id): the key's capped permissions, never more than the person's
+      const api = (req.user as { api?: string }).api;
+      let perms = who?.perms ?? req.user.perms;
+      if (api) { const cap = new Set(req.user.perms); perms = cap.has('*') ? perms : perms.includes('*') ? [...cap] : perms.filter((p) => cap.has(p)); }
       headers[INTERNAL_HEADER] = signToken(d.signingKey, {
-        iss: 'core', aud: slug, sub: `user:${req.user.sub}`, tid: req.user.tid, uid: req.user.sub,
-        perms: who?.perms ?? req.user.perms, ...(who ? { vis: who.vis, vsw: who.vsw } : {}), mode: access
+        iss: 'core', aud: slug, sub: api ? `api:${api}` : `user:${req.user.sub}`, tid: req.user.tid, uid: req.user.sub,
+        perms, ...(who ? { vis: who.vis, vsw: who.vsw } : {}), mode: access
       }, 60);
       headers['x-request-id'] = String(req.id);
       headers['x-forwarded-for'] = req.ip;
