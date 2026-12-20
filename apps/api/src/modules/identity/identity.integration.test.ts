@@ -18,12 +18,14 @@ const run = Date.now().toString(36);
 const mail = (n: string) => `${n}-${run}@test.example`;
 const PW = 'correct-horse-battery';
 
+let adminDb: ReturnType<typeof createPool>;
 before(async () => {
   if (!enabled) return;
   const config = loadConfig();
-  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 3), adminPool: createPool(config.DATABASE_ADMIN_URL!, 3), otpSender: sender });
+  adminDb = createPool(config.DATABASE_ADMIN_URL!, 3);
+  app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 3), adminPool: adminDb, otpSender: sender });
 });
-after(async () => { if (app) await app.close(); });
+after(async () => { if (app) await app.close(); if (adminDb) await adminDb.end(); });
 
 const post = (url: string, payload: unknown, token?: string) =>
   app.inject({ method: 'POST', url, payload: payload as object, headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -70,16 +72,21 @@ test('tenants are isolated: user B never sees tenant A data', { skip }, async ()
   assert.notEqual(ma.tenant_id, mb.tenant_id);
 });
 
-test('refresh rotates; reuse of old token revokes all sessions', { skip }, async () => {
+test('refresh rotates; an old token right away (two tabs) is only refused; replayed later it revokes all sessions', { skip }, async () => {
   const t = await signup('erin');
   const r1 = await post('/v1/auth/refresh', { refreshToken: t.refreshToken });
   assert.equal(r1.statusCode, 200);
   const t2 = r1.json() as { refreshToken: string };
   assert.notEqual(t2.refreshToken, t.refreshToken);
-  // replaying the old token = theft signal
+  // the old token again right away = another tab refreshing at the same moment: refused, but nobody is logged out
   assert.equal((await post('/v1/auth/refresh', { refreshToken: t.refreshToken })).statusCode, 401);
-  // ...which also kills the new one
+  const r2 = await post('/v1/auth/refresh', { refreshToken: t2.refreshToken });
+  assert.equal(r2.statusCode, 200, 'a near-simultaneous refresh from another tab must not end the session');
+  const t3 = r2.json() as { refreshToken: string };
+  // the old token replayed later (> 2 minutes after it was rotated) = theft signal, which kills every session
+  await adminDb.query(`UPDATE sessions SET revoked_at = now() - interval '5 minutes' WHERE id=$1`, [t2.refreshToken.split('.')[0]]);
   assert.equal((await post('/v1/auth/refresh', { refreshToken: t2.refreshToken })).statusCode, 401);
+  assert.equal((await post('/v1/auth/refresh', { refreshToken: t3.refreshToken })).statusCode, 401);
 });
 
 test('logout revokes the refresh token', { skip }, async () => {

@@ -18,14 +18,37 @@ export function perms(): string[] {
 export const can = (p: string) => { const l = perms(); return l.includes('*') || l.includes(p); };
 
 let refreshing: Promise<boolean> | null = null;
+/**
+ * One refresh at a time across ALL tabs (Web Locks): tabs share the session in localStorage, so a tab that waited
+ * re-reads it and uses the token another tab just got instead of sending the old one again (which the server would
+ * take as a stolen token). If the refresh really fails, the session is over: go to the login page.
+ */
 async function refresh(): Promise<boolean> {
-  const s = getSession();
-  if (!s) return false;
-  refreshing ??= fetch('/api/v1/auth/refresh', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: s.refreshToken }) })
-    .then(async (r) => { if (!r.ok) return false; setSession(await r.json()); return true; })
-    .catch(() => false)
-    .finally(() => { refreshing = null; });
+  const before = getSession();
+  if (!before) return false;
+  const run = async (): Promise<boolean> => {
+    const s = getSession();
+    if (!s) return false;
+    if (s.refreshToken !== before.refreshToken) return true;   // another tab refreshed while we waited
+    try {
+      const r = await fetch('/api/v1/auth/refresh', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: s.refreshToken }) });
+      if (r.ok) { setSession(await r.json()); return true; }
+      if (r.status === 401) {
+        const now = getSession();
+        if (now && now.refreshToken !== s.refreshToken) return true;   // another tab won the race
+        sessionOver();
+      }
+      return false;
+    } catch { return false; }
+  };
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: { request: (n: string, f: () => Promise<boolean>) => Promise<unknown> } }).locks : undefined;
+  refreshing ??= (locks ? (locks.request('one-auth-refresh', run) as unknown as Promise<boolean>) : run()).finally(() => { refreshing = null; });
   return refreshing;
+}
+function sessionOver() {
+  if (typeof window === 'undefined') return;
+  clearSession();
+  if (!window.location.pathname.startsWith('/login')) window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}&expired=1`;
 }
 
 /** Like api(), but never throws for an HTTP error: returns the status and the body (JSON when it is JSON, else text). */

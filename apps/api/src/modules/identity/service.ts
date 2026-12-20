@@ -312,17 +312,20 @@ export class IdentityService {
     const [sid, secret] = refreshToken.split('.');
     if (!sid || !secret || !/^[0-9a-f-]{36}$/i.test(sid)) throw unauthorized();
 
-    // Reuse detection: presenting an already-revoked token => revoke the whole user's sessions.
-    const reused = await this.admin.query<{ user_id: string }>(
-      `SELECT user_id FROM sessions WHERE id=$1 AND revoked_at IS NOT NULL AND revoked_reason IS NULL AND refresh_token_hash=$2`, [sid, sha256(secret)]);   // ended by the team (inactive, PIN reset): just refused
-    if (reused.rowCount) {
-      await this.admin.query('UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [reused.rows[0]!.user_id]);
+    // Reuse detection: presenting an already-revoked token => revoke the whole user's sessions. Ended by the team
+    // (inactive, PIN reset): just refused. Just rotated (< 2 min ago): two tabs refreshing at the same moment, not theft
+    // (2026-12-20: this logged the owner out everywhere) — just refused; the other tab already holds the new token.
+    const reused = (await this.admin.query<{ user_id: string; revoked_reason: string | null; recent: boolean }>(
+      `SELECT user_id, revoked_reason, revoked_at > now() - interval '2 minutes' AS recent FROM sessions WHERE id=$1 AND revoked_at IS NOT NULL AND refresh_token_hash=$2`, [sid, sha256(secret)])).rows[0];
+    if (reused) {
+      const theft = reused.revoked_reason === null || (reused.revoked_reason === 'rotated' && !reused.recent);
+      if (theft) await this.admin.query(`UPDATE sessions SET revoked_at=now(), revoked_reason='reuse_detected' WHERE user_id=$1 AND revoked_at IS NULL`, [reused.user_id]);
       throw unauthorized();
     }
 
     return withTx(this.admin, async (c) => {
       const s = (await c.query<{ user_id: string; tenant_id: string; refresh_token_hash: string }>(
-        `UPDATE sessions SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL AND expires_at>now()
+        `UPDATE sessions SET revoked_at=now(), revoked_reason='rotated' WHERE id=$1 AND revoked_at IS NULL AND expires_at>now()
           RETURNING user_id, tenant_id, refresh_token_hash`, [sid])).rows[0];
       if (!s) throw unauthorized();
       const a = Buffer.from(s.refresh_token_hash), b = Buffer.from(sha256(secret));
@@ -335,7 +338,7 @@ export class IdentityService {
   async logout(refreshToken: string): Promise<void> {
     const [sid, secret] = refreshToken.split('.');
     if (!sid || !secret || !/^[0-9a-f-]{36}$/i.test(sid)) return;
-    await this.admin.query('UPDATE sessions SET revoked_at=now() WHERE id=$1 AND refresh_token_hash=$2 AND revoked_at IS NULL', [sid, sha256(secret)]);
+    await this.admin.query(`UPDATE sessions SET revoked_at=now(), revoked_reason='logout' WHERE id=$1 AND refresh_token_hash=$2 AND revoked_at IS NULL`, [sid, sha256(secret)]);
   }
 
   private async issueSession(c: PoolClient, userId: string, tenantId: string, ctx: RequestCtx): Promise<Tokens> {
