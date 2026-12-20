@@ -57,6 +57,7 @@ import { teamRoutes } from './modules/team/routes.js';
 import { AdminService, parseList } from './modules/admin/service.js';
 import { AdminDriveBackups } from './modules/admin/drive-backups.js';
 import { adminRoutes } from './modules/admin/routes.js';
+import { setupRoutes } from './modules/setup/routes.js';
 import { FeedbackService } from './modules/feedback/service.js';
 import { feedbackRoutes } from './modules/feedback/routes.js';
 import { callAppOp } from './modules/apps-clients/app-op.js';
@@ -242,6 +243,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
     } });
   const adminDrive = new AdminDriveBackups({ adminPool, vault, google, platformDir });
   await adminRoutes(app, { admin, drive: adminDrive, coupons });
+  await setupRoutes(app, { gate, signingKey, adminPool, ...appTarget });   // N20 Setup Assistant
   // N11: feedback and suggestions from subscribers to the One team (tickets, board, votes; the team answers in One Admin)
   await feedbackRoutes(app, { svc: new FeedbackService({ adminPool, platformDir, mailer, publicUrl: config.PUBLIC_APP_URL }), admin, adminPool });
   await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },

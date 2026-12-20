@@ -7,6 +7,7 @@ import { AiGateway } from './gateway.js';
 import { AiError, type FetchLike } from './types.js';
 import { emailAssist } from './email-assist.js';
 import { leadAssist } from './lead-assist.js';
+import { setupAssist } from './setup-assist.js';
 import { helpdeskAssist } from './helpdesk-assist.js';
 import { marketingAssist } from './marketing-assist.js';
 import { aiHttpError, commandSchema, confirmBody, confirmProposal, createOrderProposal, extractItems, getProposal, listProposals, matchItems, rejectProposal, runCommand, viewProposal, visibleCustomer, type User } from './assistant.js';
@@ -56,6 +57,7 @@ export function buildAiApp(o: { corePublicKey: KeyInput; stores: StoreManager; c
       },
       // N4: the Leads app asks for a summary + next step, a follow-up draft or a score, for the person in the call
       lead_assist: async (req) => ai(() => leadAssist({ gateway }, user(req), req.body)),
+      setup_assist: async (req) => ai(() => setupAssist({ gateway }, user(req), req.body)),   // N20
       helpdesk_assist: async (req) => ai(() => helpdeskAssist({ gateway }, user(req), req.body)),
       marketing_assist: async (req) => ai(() => marketingAssist({ gateway }, user(req), req.body))
     },
