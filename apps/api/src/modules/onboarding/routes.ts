@@ -46,7 +46,7 @@ export async function onboardingSteps(d: Deps, tid: string, uid: string, perms: 
   const app = <T,>(slug: string, fallback: T) => (has(slug) ? callAppOp<T>(d, slug, 'setup', tid, {}).catch(() => fallback) : Promise.resolve(fallback));
   const [counts, prof, conns, team, pay, mail, leads] = await Promise.all([
     workspaceCounts(d, tid, visible),
-    d.adminPool.query<{ legal_name: string | null; gstin: string | null; sc: string | null }>(`SELECT legal_name, gstin, settings->>'stateCode' AS sc FROM tenants WHERE id=$1`, [tid]),
+    d.adminPool.query<{ legal_name: string | null; gstin: string | null; sc: string | null; setup: string | null }>(`SELECT legal_name, gstin, settings->>'stateCode' AS sc, settings->'setupAssistant'->>'type' AS setup FROM tenants WHERE id=$1`, [tid]),
     d.adminPool.query<{ kind: string }>(`SELECT DISTINCT kind FROM connections WHERE tenant_id=$1 AND status <> 'disconnected' AND kind IN ('whatsapp', 'ai')`, [tid]),
     d.adminPool.query<{ n: number }>(`SELECT count(*)::int AS n FROM memberships WHERE tenant_id=$1 AND status <> 'deactivated'`, [tid]),
     app('payments', { upi: false }), app('email', { mailbox: false }), app('leads', { source: false })
@@ -55,6 +55,8 @@ export async function onboardingSteps(d: Deps, tid: string, uid: string, perms: 
   const kinds = new Set(conns.rows.map((r) => r.kind));
   const steps: Step[] = [];
   const add = (show: boolean, s: Step) => { if (show) steps.push(s); };
+  // N20: a few questions and One sets the business up (apps, roles, people, team, Leads / Helpdesk / Email)
+  add(can('team.manage'), { key: 'setup', title: 'Set up One for your business', text: 'Answer a few questions; One adds the right apps, roles, your team and ready-made settings.', hi: 'Kuch sawaal, aur One aapke business ke hisaab se apne aap set ho jayega.', href: '/app/setup', cta: 'Start set-up', done: !!t?.setup });
   add(can('settings.manage'), { key: 'details', title: 'Add your business details', text: 'Your name, GST number and state appear on every invoice.', hi: 'Business ka naam, GST aur state: har invoice par aate hain.', href: '/app/settings', cta: 'Add details', done: !!(t?.legal_name && (t.gstin || t.sc)) });
   add(can('plugin.manage'), { key: 'apps', title: 'Choose your apps', text: 'Start with Customers and Products; add the rest when you need them.', hi: 'Apps chunein: Customers aur Products se shuru karein.', href: '/app/apps', cta: 'Open App Store', done: [...visible].some((s) => s !== 'hello' && !s.startsWith('demo-')) });
   add(has('products'), { key: 'product', title: 'Add your first product', text: 'What you sell, with its price and GST rate (or import a CSV).', hi: 'Pehla product daalein: daam aur GST ke saath.', href: '/app/products', cta: 'Add a product', done: (counts?.products ?? 0) > 0 });

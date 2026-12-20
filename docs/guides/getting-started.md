@@ -2,6 +2,12 @@
 
 Your workspace starts empty. On **Home**, the **Getting started** checklist shows the next step for your business; every step opens the right page with one click, and ticks itself when the work is done. Press **Later** to close it; bring it back from **? Help → Setup checklist**.
 
+## Quickest: the Setup Assistant
+
+Home → **Set up One for your business** (or **?** → **🧭 Setup Assistant**). Answer a few questions — what kind of business, what you sell, who works with you, where orders come from, GST, where to keep data — each can be skipped. One shows a summary of what it will set up: the right apps (free trial), roles with the names you use, logins for your people (an employee code + PIN, or an email invite), a team, your Leads stages and fields, Helpdesk categories with response times, and ready-made email templates. WhatsApp templates are suggested; you send them to Meta after connecting your number. Press **Yes, set it up**. Running it again adds only what is missing.
+
+No AI is needed. If you have connected your AI (AI assistant app), it reads what you sell and suggests better Leads fields.
+
 ## 1. Business details
 
 **Settings → Business details**: your business name, GST number (or your state) and address. They appear on every invoice.

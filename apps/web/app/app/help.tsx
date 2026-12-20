@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { api } from '../../lib/api';
+import { api, can } from '../../lib/api';
 import { helpFor } from '../../lib/help';
 import type { Guide } from '../../lib/guides.generated';
 
@@ -48,6 +48,7 @@ function HelpPanel({ onClose }: { onClose: () => void }) {
         <input className="search" placeholder="Search the guides (e.g. UPI, template, team)" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
         <div className="row" style={{ margin: '8px 0', flexWrap: 'wrap' }}>
           <button className="ghost small" onClick={checklist}>✅ Setup checklist</button>
+          {can('team.manage') && <a className="ghost small" href="/app/setup" style={{ textDecoration: 'none' }}>🧭 Setup Assistant</a>}
           {g && <a className="ghost small" href={g.url} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>Full guide on the website ↗</a>}
         </div>
         {!guides ? <p className="muted">Loading…</p> : q.trim().length >= 2 ? (
