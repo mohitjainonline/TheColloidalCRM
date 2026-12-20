@@ -19,6 +19,7 @@ const NAV = [
   { href: '/admin/health', label: 'Health', icon: '🩺' },
   { href: '/admin/backups', label: 'Backups', icon: '🗄️' },
   { href: '/admin/feedback', label: 'Feedback', icon: '💬' },
+  { href: '/admin/coupons', label: 'Coupons', icon: '🎟️' },
   { href: '/admin/tester', label: 'Tester', icon: '🧪' },
   { href: '/admin/audit', label: 'Audit log', icon: '📜' }
 ];

@@ -22,7 +22,7 @@ export interface MarketplaceDeps {
 
 /** Fields billing may set on a subscription row (webhooks, lifecycle job). */
 export interface StatusPatch {
-  status?: SubStatus; source?: 'razorpay'; trial_ends_at?: Date | null; current_period_end?: Date | null; grace_ends_at?: Date | null;
+  status?: SubStatus; source?: 'razorpay' | 'coupon'; trial_ends_at?: Date | null; current_period_end?: Date | null; grace_ends_at?: Date | null;
   read_only_since?: Date | null; cancel_at_period_end?: boolean; cancelled_at?: Date | null;
   provider_subscription_id?: string | null; provider_status?: string | null;
 }

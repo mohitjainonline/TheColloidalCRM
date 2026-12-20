@@ -9,7 +9,7 @@ const slugParam = z.object({ slug: z.string().min(1).max(40) });
 const subscribeBody = z.object({ withDependencies: z.boolean().optional() }).strict().default({});
 
 /** App Store API (under /v1/marketplace; /v1/apps/<slug>/* belongs to the gateway): list with this workspace's status, subscribe, cancel. */
-export async function marketplaceRoutes(app: FastifyInstance, d: AppOpDeps & { pool: Pool; marketplace: Marketplace }): Promise<void> {
+export async function marketplaceRoutes(app: FastifyInstance, d: AppOpDeps & { pool: Pool; marketplace: Marketplace; onAppsAdded?: (tenantId: string, slugs: string[]) => Promise<void> }): Promise<void> {
   app.get('/v1/marketplace/apps', { preHandler: authenticate }, async (req) => {
     const tid = req.user.tid;
     const conns = await withTenant(d.pool, tid, async (c) => (await c.query<{ kind: string; n: number }>(
@@ -26,6 +26,7 @@ export async function marketplaceRoutes(app: FastifyInstance, d: AppOpDeps & { p
   app.post('/v1/marketplace/apps/:slug/subscribe', { preHandler: requirePerm('plugin.manage') }, async (req) => {
     const { slug } = slugParam.parse(req.params);
     const r = await d.marketplace.subscribe(req.user.tid, slug, req.user.sub, subscribeBody.parse(req.body ?? {}));
+    await d.onAppsAdded?.(req.user.tid, r.added).catch(() => {});   // a running 100 % coupon covers new apps too
     return { slug, ...r };
   });
 

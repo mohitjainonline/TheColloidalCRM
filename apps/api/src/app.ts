@@ -36,6 +36,7 @@ import { ProductsPlace } from './modules/apps-clients/products.js';
 import { CustomersPlace } from './modules/apps-clients/customers.js';
 import { InventoryClient } from './modules/apps-clients/inventory.js';
 import { BillingService, billingConfig } from './modules/saas-billing/service.js';
+import { CouponService } from './modules/saas-billing/coupons.js';
 import { RazorpayPlatformHttp, type PlatformRazorpay } from './modules/saas-billing/razorpay.js';
 import { saasBillingRoutes } from './modules/saas-billing/routes.js';
 import { internalRoutes } from './modules/internal/routes.js';
@@ -185,7 +186,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const devApps = parseDevApps(config.DEV_APPS);
   const marketplace = new Marketplace({ adminPool, pool, vault, gate, hooks: dataStoreHooks, devApps,
     billing: { on: billingOn, cancelProvider: (id, atCycleEnd) => rzp ? rzp.cancelSubscription(id, atCycleEnd) : Promise.resolve() } });
-  const billing = new BillingService({ adminPool, marketplace, gate, razorpay: rzp, config: bcfg });
+  const coupons = new CouponService({ adminPool, marketplace });
+  const billing = new BillingService({ adminPool, marketplace, gate, razorpay: rzp, config: bcfg, coupons });
   exposeBilling?.(billing);
   // hosted (platform starter) stores for container apps of workspaces without a database of their own
   const hosted = new HostedStores({ adminPool, vault, config: { enabled: config.HOSTED_DB_ENABLED, ownerUrl: config.DATABASE_OWNER_URL, host: config.HOSTED_DB_HOST, port: config.HOSTED_DB_PORT, limitMb: config.HOSTED_DB_LIMIT_MB } });
@@ -211,10 +213,10 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await workspaceRoutes(app, { pool, adminPool, data: router, vault, gate, hooks: dataStoreHooks, inventory, products, customers });
   // N15: the setup checklist (steps worked out from real data; only the person's own "closed" is stored)
   await onboardingRoutes(app, { adminPool, data: router, gate, inventory, products, customers, signingKey, ...appTarget });
-  await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName });
+  await saasBillingRoutes(app, { billing, sellerName: bcfg.legalName, coupons });
   // apps that run in their own container: /v1/apps/<slug>/* is forwarded there after auth + entitlement
   await gatewayRoutes(app, { gate, devApps, signingKey, adminPool, ...appTarget });
-  await marketplaceRoutes(app, { pool, marketplace, gate, signingKey, ...appTarget });
+  await marketplaceRoutes(app, { pool, marketplace, gate, signingKey, ...appTarget, onAppsAdded: (t, s) => coupons.onAppsAdded(t, s) });
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
   const payKey = payLinkKey(config.MASTER_KEY);
@@ -239,7 +241,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
       return { customers: cust, products: prod, leads, orders: sales?.orders ?? null, invoices: sales?.invoices ?? null };
     } });
   const adminDrive = new AdminDriveBackups({ adminPool, vault, google, platformDir });
-  await adminRoutes(app, { admin, drive: adminDrive });
+  await adminRoutes(app, { admin, drive: adminDrive, coupons });
   // N11: feedback and suggestions from subscribers to the One team (tickets, board, votes; the team answers in One Admin)
   await feedbackRoutes(app, { svc: new FeedbackService({ adminPool, platformDir, mailer, publicUrl: config.PUBLIC_APP_URL }), admin, adminPool });
   await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },

@@ -5,7 +5,8 @@ import { Empty, PageHead, day, money, openProtected, useToast, useWorkspace } fr
 
 type AppBill = { slug: string; name: string; icon: string; status: string | null; access: 'full' | 'read_only' | null; trialEndsAt: string | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; paid: boolean; priceMonthlyInr: number | null; priceWithGstInr: string | null };
 type Invoice = { id: string; number: string; app_slug: string; amount: string; issued_at: string; period_start: string | null; period_end: string | null };
-type Summary = { enabled: boolean; keyId: string | null; seller: string; apps: AppBill[]; invoices: Invoice[] };
+type Coupon = { code: string; percent: number; apps: string[] | null; endsAt: string | null };
+type Summary = { enabled: boolean; keyId: string | null; seller: string; apps: AppBill[]; invoices: Invoice[]; coupon: Coupon | null };
 
 declare global { interface Window { Razorpay?: new (o: Record<string, unknown>) => { open(): void } } }
 const loadCheckout = () => new Promise<boolean>((ok) => {
@@ -26,6 +27,7 @@ export default function Billing() {
   const toast = useToast(); const { refresh: refreshWs } = useWorkspace();
   const [s, setS] = useState<Summary | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [code, setCode] = useState('');
   const load = useCallback(async () => { try { setS(await api('/v1/billing')); } catch (x) { toast(errText(x), true); } }, [toast]);
   useEffect(() => { void load(); }, [load]);
 
@@ -41,11 +43,26 @@ export default function Billing() {
     } catch (x) { toast(errText(x), true); } finally { setBusy(null); }
   }
 
+  async function applyCoupon() {
+    setBusy('coupon');
+    try { const r = await api<Coupon>('/v1/billing/coupon', { body: { code } }); setCode('');
+      toast(r.percent === 100 ? `Coupon applied: free${r.endsAt ? ` until ${day(r.endsAt)}` : ''}.` : `Coupon applied: ${r.percent}% off${r.endsAt ? ` until ${day(r.endsAt)}` : ''}.`);
+      await load(); void refreshWs();
+    } catch (x) { toast(errText(x), true); } finally { setBusy(null); }
+  }
+
   if (!s) return <p className="muted">Loading…</p>;
   const payable = (a: AppBill) => s.enabled && !!a.priceMonthlyInr && !a.cancelAtPeriodEnd && (!a.paid || a.access === 'read_only' || a.status === 'cancelled');
   return (<>
     <PageHead title="Billing" sub="Each app is billed monthly. Prices include 18% GST. Your data stays safe even if a payment fails." />
     {!s.enabled && <div className="notice">Payments are not switched on yet. Your apps are free for now.</div>}
+    {s.coupon ? <div className="notice">🎟️ Coupon <b>{s.coupon.code}</b>: {s.coupon.percent === 100 ? 'free' : `${s.coupon.percent}% off`}
+      {s.coupon.apps ? ` on ${s.coupon.apps.map((x) => s.apps.find((a) => a.slug === x)?.name ?? x).join(', ')}` : ' on all apps'}
+      {s.coupon.endsAt ? ` until ${day(s.coupon.endsAt)}` : ''}. <span className="muted">Coupon laga hai.</span></div>
+    : <div className="card" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+      <span>🎟️ Have a coupon code? <span className="muted">(Coupon code hai?)</span></span>
+      <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="CODE" maxLength={32} style={{ width: 160, textTransform: 'uppercase' }} />
+      <button className="primary small" disabled={code.trim().length < 3 || busy === 'coupon'} onClick={applyCoupon}>{busy === 'coupon' ? 'Applying…' : 'Apply'}</button></div>}
     {s.apps.length === 0 ? <Empty icon="🧾" title="No apps yet" text="Add apps from the Apps page; they appear here with their price." /> :
       <div className="card"><table className="table"><thead><tr><th>App</th><th>Status</th><th className="num">Per month</th><th /></tr></thead><tbody>
         {s.apps.map((a) => { const [label, tone] = state(a); return <tr key={a.slug}>

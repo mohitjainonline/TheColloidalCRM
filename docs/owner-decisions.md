@@ -23,6 +23,9 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 | 2026-12-19 | N10 Helpdesk | WhatsApp keyword / mail words khaali — sirf "Make ticket" button se ticket, jab tak business shabd na daale | Settings |
 | 2026-12-19 | N10 Helpdesk | Daam placeholder ₹199 | Registry |
 
+| 2026-12-20 | Coupons | 1–99 % coupon khatam hone ke baad subscriber normal daam pe dobara "Pay" kare (Razorpay ka plan utne hi charges ka); 100 % "hamesha" = 2099 tak trial | — |
+| 2026-12-20 | Coupons / GST | 100 % = ₹0 invoice (GST ₹0); partial = GST chhoot ke baad wale daam pe — CA se pakka karein | CA |
+
 ## Owner ke bina nahi ho sakta (account / kharcha / review)
 - Gmail SMTP: platform ka Gmail + App password
 - Meta App Review: catalog_management, whatsapp_business_management, leads_retrieval; Leads ke liye Login for Business config ID
@@ -30,3 +33,4 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 - Google Sheets API enable; Search Console sitemap
 - LinkedIn Lead Sync API apply
 - 8 GB server; privacy policy / lawyer
+- Platform billing chalu karna: Razorpay platform keys (key id, secret, webhook secret) — tab tak sab free

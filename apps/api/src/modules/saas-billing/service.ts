@@ -4,6 +4,7 @@ import type { EntitlementGate, SubStatus } from '../marketplace/entitlements.js'
 import { appBySlug, isOffered } from '../marketplace/registry.js';
 import type { Marketplace } from '../marketplace/service.js';
 import { validWebhookSignature, type PlatformRazorpay } from './razorpay.js';
+import type { CouponService } from './coupons.js';
 import { financialYear, priceWithGstPaise, rupees, splitInclusive, stateFromGstin } from './tax.js';
 
 export interface BillingConfig {
@@ -15,7 +16,7 @@ export const billingConfig = (c: Config): BillingConfig => ({
   keyId: c.RAZORPAY_PLATFORM_KEY_ID, webhookSecret: c.RAZORPAY_PLATFORM_WEBHOOK_SECRET && c.RAZORPAY_PLATFORM_KEY_SECRET ? c.RAZORPAY_PLATFORM_WEBHOOK_SECRET : undefined,
   legalName: c.PLATFORM_LEGAL_NAME, gstin: c.PLATFORM_GSTIN, stateCode: c.PLATFORM_STATE_CODE, graceDays: c.BILLING_GRACE_DAYS, readOnlyDays: c.BILLING_READ_ONLY_DAYS
 });
-export interface BillingDeps { adminPool: Pool; marketplace: Marketplace; gate: EntitlementGate; razorpay?: PlatformRazorpay; config: BillingConfig }
+export interface BillingDeps { adminPool: Pool; marketplace: Marketplace; gate: EntitlementGate; razorpay?: PlatformRazorpay; config: BillingConfig; coupons?: CouponService }
 
 interface SubRow {
   id: string; tenant_id: string; app_slug: string; status: SubStatus; trial_ends_at: Date | null; current_period_end: Date | null;
@@ -39,8 +40,13 @@ export class BillingService {
   get on(): boolean { return !!(this.d.razorpay && this.d.config.keyId && this.d.config.webhookSecret); }
 
   /** The Razorpay plan for an app at its current price (a new plan when the price changed). */
-  private async planFor(slug: string): Promise<{ planId: string; amountPaise: number }> {
+  private async planFor(slug: string, percentOff = 0): Promise<{ planId: string; amountPaise: number }> {
     const app = appBySlug(slug)!;
+    if (percentOff > 0 && percentOff < 100) {   // a coupon: a plan at the lower price (Razorpay has no per-subscription discount through the API)
+      const amountPaise = Math.round(priceWithGstPaise(app.priceMonthlyInr!) * (100 - percentOff) / 100);
+      const plan = await this.d.razorpay!.createPlan({ name: `${app.name} (monthly, ${percentOff}% off)`, description: `${app.name} app, incl. 18% GST, coupon`, amountPaise });
+      return { planId: plan.id, amountPaise };
+    }
     const amountPaise = priceWithGstPaise(app.priceMonthlyInr!);
     const cur = (await this.d.adminPool.query<{ razorpay_plan_id: string | null; razorpay_plan_amount_paise: number | null }>(
       'SELECT razorpay_plan_id, razorpay_plan_amount_paise FROM apps WHERE slug=$1', [slug])).rows[0];
@@ -61,7 +67,10 @@ export class BillingService {
     if (missing.length) throw new AppError(409, 'app_dependency_missing', `${app.name} needs ${missing.map((m) => appBySlug(m)!.name).join(' and ')} first.`);
 
     const row = (await this.d.adminPool.query<SubRow>('SELECT * FROM app_subscriptions WHERE tenant_id=$1 AND app_slug=$2', [tenantId, slug])).rows[0];
-    const { planId, amountPaise } = await this.planFor(slug);
+    const coupon = await this.d.coupons?.current(tenantId);
+    const off = coupon && this.d.coupons!.covers(coupon, slug) && coupon.percent < 100 ? coupon.percent : 0;
+    if (coupon && coupon.percent === 100 && this.d.coupons!.covers(coupon, slug)) throw new AppError(409, 'free_with_coupon', `${app.name} is free with coupon ${coupon.code} until ${coupon.ends_at ? coupon.ends_at.toISOString().slice(0, 10) : 'further notice'}.`);
+    const { planId, amountPaise } = await this.planFor(slug, off);
     if (row?.provider_subscription_id && row.provider_status && !FINAL_PROVIDER.has(row.provider_status)) {
       if (row.cancel_at_period_end) throw new AppError(409, 'ends_at_period_end', `${app.name} was cancelled and runs until ${row.current_period_end?.toISOString().slice(0, 10)}. Buy it again after that date.`);
       if (row.provider_status !== 'created') throw new AppError(409, 'already_paid', `${app.name} already has a payment plan.`);
@@ -69,7 +78,9 @@ export class BillingService {
     }
     const startsAt = row?.status === 'trial' && row.trial_ends_at && row.trial_ends_at.getTime() > Date.now() + 60_000 ? row.trial_ends_at : null;
     const sub = await this.d.razorpay!.createSubscription({
-      planId, totalCount: TOTAL_CYCLES, startAt: startsAt ? Math.floor(startsAt.getTime() / 1000) : undefined, notes: { tenant_id: tenantId, app_slug: slug } });
+      // a limited coupon: that many cheaper monthly charges; the business is told before it ends and then buys at the normal price
+      planId, totalCount: off && coupon?.ends_at ? Math.max(1, Math.round((coupon.ends_at.getTime() - Date.now()) / days(30))) : TOTAL_CYCLES,
+      startAt: startsAt ? Math.floor(startsAt.getTime() / 1000) : undefined, notes: { tenant_id: tenantId, app_slug: slug, ...(off ? { coupon: coupon!.code } : {}) } });
     // no access is granted here: only a verified webhook turns a payment into access
     await this.d.marketplace.applyStatus(tenantId, slug, { ...(row ? {} : { status: 'cancelled' }), provider_subscription_id: sub.id, provider_status: sub.status });
     return { subscriptionId: sub.id, keyId: this.d.config.keyId!, shortUrl: sub.shortUrl, amountPaise, startsAt };
@@ -179,7 +190,8 @@ export class BillingService {
       apps: apps.map((a) => ({ slug: a.slug, name: a.name, icon: a.icon, status: a.status, access: a.access, trialEndsAt: a.trialEndsAt,
         currentPeriodEnd: a.currentPeriodEnd, cancelAtPeriodEnd: a.cancelAtPeriodEnd, paid: a.paid,
         priceMonthlyInr: a.priceMonthlyInr, priceWithGstInr: a.priceMonthlyInr ? rupees(priceWithGstPaise(a.priceMonthlyInr)) : null })),
-      invoices
+      invoices,
+      coupon: await this.d.coupons?.current(tenantId).then((c) => c && { code: c.code, percent: c.percent, apps: c.apps, endsAt: c.ends_at }) ?? null
     };
   }
 

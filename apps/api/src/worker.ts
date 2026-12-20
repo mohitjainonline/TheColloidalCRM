@@ -9,6 +9,7 @@ import { pollOutboxOnce } from './modules/events/outbox.js';
 import { EntitlementGate } from './modules/marketplace/entitlements.js';
 import { Marketplace } from './modules/marketplace/service.js';
 import { BillingService, billingConfig } from './modules/saas-billing/service.js';
+import { CouponService } from './modules/saas-billing/coupons.js';
 import { RazorpayPlatformHttp } from './modules/saas-billing/razorpay.js';
 import { EventBus, bridgeLegacyEvent } from './modules/bus/bus.js';
 import { loadSigningKey, parseEndpoints } from './modules/gateway/gateway.js';
@@ -37,7 +38,8 @@ const rzp = config.RAZORPAY_PLATFORM_KEY_ID && config.RAZORPAY_PLATFORM_KEY_SECR
 const billingOn = !!(rzp && bcfg.keyId && bcfg.webhookSecret);
 const gate = new EntitlementGate(adminPool, { billingOn }); // each tenant's business data: their own database, or the platform database
 const marketplace = new Marketplace({ adminPool, pool: appPool, vault, gate, billing: { on: billingOn, cancelProvider: (id, atEnd) => rzp ? rzp.cancelSubscription(id, atEnd) : Promise.resolve() } });
-const billing = new BillingService({ adminPool, marketplace, gate, razorpay: rzp, config: bcfg });
+const coupons = new CouponService({ adminPool, marketplace });
+const billing = new BillingService({ adminPool, marketplace, gate, razorpay: rzp, config: bcfg, coupons });
 // app event bus: deliveries to app containers; events of the modules still inside core are bridged onto it
 const bus = new EventBus({ adminPool, gate, signingKey: loadSigningKey(config.CORE_SIGNING_KEY), devApps: parseDevApps(config.DEV_APPS),
   endpoints: parseEndpoints(config.APP_ENDPOINTS), timeoutMs: config.GATEWAY_TIMEOUT_MS });
@@ -91,7 +93,10 @@ const busTimer = setInterval(() => {
   bus.deliverDue().catch((e) => console.error('app event delivery failed', (e as Error).message)).finally(() => { busBusy = false; });
 }, 2000);
 
-const lifecycleTimer = setInterval(() => { billing.runLifecycle().catch((e) => console.error('billing lifecycle failed', (e as Error).message)); }, 10 * 60_000);
+const lifecycleTimer = setInterval(() => {
+  billing.runLifecycle().catch((e) => console.error('billing lifecycle failed', (e as Error).message));
+  coupons.remind().catch((e) => console.error('coupon reminders failed', (e as Error).message));   // 7 days before a coupon ends
+}, 10 * 60_000);
 
 // webhook deliveries (Connect other tools, P19): the app sends what is due for each workspace that has it
 const webhookTimer = setInterval(() => { pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'webhooks', 'deliver').catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 10000);

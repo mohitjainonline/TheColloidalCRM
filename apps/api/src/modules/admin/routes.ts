@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticate } from '../identity/guards.js';
 import type { Admin, AdminService } from './service.js';
 import type { AdminDriveBackups } from './drive-backups.js';
+import type { CouponService } from '../saas-billing/coupons.js';
 
 /** The visitor's address: Caddy (on our private network) passes it on in X-Forwarded-For; anyone else is taken as is. */
 export function clientIp(req: FastifyRequest): string {
@@ -16,7 +17,7 @@ export function clientIp(req: FastifyRequest): string {
  * N13 One Admin API (/v1/admin/*). Every route needs the person's login; all but me / 2-step need an admin session
  * (header X-Admin-Session) opened with the 2-step code. Admin pages show platform metadata only.
  */
-export async function adminRoutes(app: FastifyInstance, d: { admin: AdminService; drive: AdminDriveBackups }) {
+export async function adminRoutes(app: FastifyInstance, d: { admin: AdminService; drive: AdminDriveBackups; coupons?: CouponService }) {
   const withAdmin = async (req: FastifyRequest): Promise<Admin> => {
     await authenticate(req);
     return d.admin.check(req.user.sub, req.headers['x-admin-session'] as string | undefined, clientIp(req));
@@ -33,6 +34,45 @@ export async function adminRoutes(app: FastifyInstance, d: { admin: AdminService
   app.post('/v1/admin/logout', async (req, reply) => { await d.admin.logout(await withAdmin(req)); return reply.status(204).send(); });
 
   // businesses: metadata only
+  // coupons (owner 2026-12-20): make codes, see who used them, switch off; apply to / remove from a business
+  const couponBody = z.object({
+    code: z.string().trim().min(3).max(32), percent: z.number().int().min(1).max(100), months: z.number().int().min(1).max(60).nullable().optional(),
+    apps: z.array(z.string().min(1).max(40)).max(30).nullable().optional(), maxUses: z.number().int().min(1).max(100000).nullable().optional(),
+    validUntil: z.string().datetime().nullable().optional(), note: z.string().trim().max(300).nullable().optional() }).strict();
+  app.get('/v1/admin/coupons', async (req) => { await withAdmin(req); return { data: await d.coupons!.list() }; });
+  app.post('/v1/admin/coupons', async (req, reply) => {
+    const a = await withAdmin(req); const b = couponBody.parse(req.body);
+    const c = await d.coupons!.create(req.user.sub, b);
+    await d.admin.audit(req.user.sub, 'admin.coupon_created', clientIp(req), c.id, { code: c.code, percent: c.percent, months: c.months }); void a;
+    return reply.code(201).send(c);
+  });
+  app.patch('/v1/admin/coupons/:id', async (req) => {
+    await withAdmin(req);
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params); const { active } = z.object({ active: z.boolean() }).strict().parse(req.body);
+    await d.coupons!.setActive(id, active); await d.admin.audit(req.user.sub, active ? 'admin.coupon_on' : 'admin.coupon_off', clientIp(req), id);
+    return { ok: true };
+  });
+  app.get('/v1/admin/coupons/:id/uses', async (req) => {
+    await withAdmin(req); const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    return { data: await d.coupons!.redemptions(id) };
+  });
+  app.post('/v1/admin/businesses/:id/coupon', async (req) => {
+    await withAdmin(req);
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params); const { code } = z.object({ code: z.string().trim().min(3).max(32) }).strict().parse(req.body);
+    const r = await d.coupons!.apply(id, code, { kind: 'admin', userId: req.user.sub });
+    await d.admin.audit(req.user.sub, 'admin.coupon_applied', clientIp(req), id, { code: r.code });
+    return r;
+  });
+  app.delete('/v1/admin/businesses/:id/coupon', async (req) => {
+    await withAdmin(req); const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    await d.coupons!.remove(id, req.user.sub); await d.admin.audit(req.user.sub, 'admin.coupon_removed', clientIp(req), id);
+    return { ok: true };
+  });
+  app.get('/v1/admin/businesses/:id/coupon', async (req) => {
+    await withAdmin(req); const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    return { coupon: await d.coupons!.current(id) };
+  });
+
   app.get('/v1/admin/businesses', async (req) => { await withAdmin(req); return { data: await d.admin.businesses() }; });
   app.get('/v1/admin/businesses/:id', async (req) => {
     const a = await withAdmin(req);
