@@ -8,6 +8,7 @@ A scheduled review (09:17 IST, this Claude session) reads it, fixes code issues 
 ## Known noise (do not re-investigate)
 - `outbox drain failed [28P01]` (or `[3D000] database does not exist`) / `store unreachable` in an app + Postgres `password authentication failed`, a burst
   for ~40 s right after a workspace is deleted (its database roles are dropped; the SDK forgets the tenant within ~40 s).
+- `outbox drain failed [core_unavailable]` once in an app: crm-api was being recreated in a deploy for a few seconds; the next drain succeeds.
 - `Failed to find Server Action` in crm-web: a browser tab opened before a web deploy; goes away on reload.
 - `google sheet connect failed [google_sheet_failed]` / `google_sheets_api_disabled`: until the Google Sheets API is
   enabled in Google Cloud project thecolloidal (owner's action, 2026-12-12).
