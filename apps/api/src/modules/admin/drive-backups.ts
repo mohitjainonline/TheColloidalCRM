@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, readdir, stat, writeFile, mkdir } from 'node:fs/promises';
+import { open, readdir, stat, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Pool } from '@crm/db';
 import { AppError, type SecretVault } from '@crm/shared';
@@ -170,7 +170,7 @@ export class AdminDriveBackups {
       const res = await this.send('backup', set.date, trigger, async () => {
         const token = await this.access(r);
         const out: Sent[] = [];
-        for (const f of set.files) out.push({ ...f, driveId: await this.upload(token, folder, f.name, await readFile(path.join(this.dir, f.name))) });
+        for (const f of set.files) out.push({ ...f, driveId: await this.upload(token, folder, f.name, path.join(this.dir, f.name)) });
         await this.keepNewest(token, folder, 'backup');
         return out;
       });
@@ -183,7 +183,7 @@ export class AdminDriveBackups {
     if (a && !(await this.sent('archive', a.name))) {
       const res = await this.send('archive', a.name, trigger, async () => {
         const token = await this.access(r);
-        return [{ ...a, driveId: await this.upload(token, folder, a.name, await readFile(path.join(this.dir, a.name))) }];
+        return [{ ...a, driveId: await this.upload(token, folder, a.name, path.join(this.dir, a.name)) }];
       });
       if (!res.ok) return { uploaded, archive: null, logs: [], error: res.error };
       archive = a.name;
@@ -196,7 +196,7 @@ export class AdminDriveBackups {
       const res = await this.send('logs', f.name, trigger, async () => {
         const token = await this.access(r);
         const lf = await this.logsFolder(token, r);
-        const id = await this.upload(token, lf, f.name, await readFile(path.join(this.logDir, f.name)));
+        const id = await this.upload(token, lf, f.name, path.join(this.logDir, f.name));
         await this.keepNewest(token, lf, 'logs');
         return [{ ...f, driveId: id }];
       });
@@ -207,8 +207,14 @@ export class AdminDriveBackups {
   }
 
   /** Resumable upload (works for any size, unlike the 5 MB multipart upload). */
-  private async upload(token: string, folderId: string, name: string, body: Buffer): Promise<string> {
+  /**
+   * Resumable upload in 8 MB pieces read from the file (2026-12-24: reading a 134 MB backup whole into memory killed the
+   * worker every 5 minutes). Google answers 308 for each piece and 200/201 with the file id after the last one.
+   */
+  private async upload(token: string, folderId: string, name: string, file: string): Promise<string> {
     const g = this.d.google.http;
+    const size = (await stat(file)).size;
+    const body = { length: size };
     const init = await g(`${UPLOAD}?uploadType=resumable&fields=id`, {
       method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'application/octet-stream', 'x-upload-content-length': String(body.length) },
       body: JSON.stringify({ name, parents: [folderId], mimeType: 'application/octet-stream' }), signal: AbortSignal.timeout(30_000)
@@ -220,11 +226,22 @@ export class AdminDriveBackups {
       if (j.error?.errors?.some((x) => x.reason === 'storageQuotaExceeded')) throw new AppError(507, 'drive_full', 'Google Drive is full.');
       throw new AppError(502, 'google_upload_failed', 'Google Drive did not start the upload.');
     }
-    const put = await g(loc, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'content-length': String(body.length) }, body: new Uint8Array(body), signal: AbortSignal.timeout(10 * 60_000) })
-      .catch(() => { throw new AppError(502, 'google_unavailable', 'Google Drive did not answer.'); });
-    const j = await put.json().catch(() => ({})) as { id?: string };
-    if (!put.ok || !j.id) throw new AppError(502, 'google_upload_failed', 'Google Drive did not take the file.');
-    return j.id;
+    const PIECE = 8 * 1024 * 1024;   // a multiple of 256 KB, as Google requires for all but the last piece
+    const fh = await open(file, 'r');
+    try {
+      for (let start = 0; ; start += PIECE) {
+        const len = Math.min(PIECE, size - start);
+        const buf = Buffer.alloc(Math.max(len, 0));
+        if (len > 0) await fh.read(buf, 0, len, start);
+        const range = size === 0 ? 'bytes */0' : `bytes ${start}-${start + len - 1}/${size}`;
+        const put = await g(loc, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'content-length': String(len), 'content-range': range }, body: new Uint8Array(buf), signal: AbortSignal.timeout(5 * 60_000) })
+          .catch(() => { throw new AppError(502, 'google_unavailable', 'Google Drive did not answer.'); });
+        if (put.status === 308 && start + len < size) continue;
+        const j = await put.json().catch(() => ({})) as { id?: string };
+        if (!put.ok || !j.id) throw new AppError(502, 'google_upload_failed', 'Google Drive did not take the file.');
+        return j.id;
+      }
+    } finally { await fh.close(); }
   }
 
   /** In one folder the newest KEEP daily sets (per kind) / LOGS_KEEP log days stay; older go to the Drive trash (30 days there). */

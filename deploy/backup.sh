@@ -33,7 +33,9 @@ for db in $HOSTED; do
   docker exec -i "$PG_CONTAINER" pg_restore --list < "$OUT/hosted/$db.dump" > /dev/null
 done
 
-[ -d "$DATA_DIR/files" ] && tar -C "$DATA_DIR" -czf "$OUT/files.tar.gz" files
+# _platform holds One Admin's own copies of these backups (encrypted, for Google Drive): leaving it in made every
+# backup contain the previous ones and double in size each day (2026-12-24: 34 -> 67 -> 128 MB)
+[ -d "$DATA_DIR/files" ] && tar -C "$DATA_DIR" --exclude='files/_platform' -czf "$OUT/files.tar.gz" files
 # secrets go in ENCRYPTED (see backup-secrets.sh); a dump without its MASTER_KEY cannot decrypt tenant credentials
 [ -e "$DATA_DIR/backups/secrets/latest.tar.gpg" ] && cp -L "$DATA_DIR/backups/secrets/latest.tar.gpg" "$OUT/secrets.tar.gpg"
 (cd "$OUT" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS)

@@ -20,6 +20,7 @@ const ADMIN = `admin-${run}@t.example`;
 const REDIRECT = 'https://one.example.com/api/v1/data-stores/google/callback';
 
 // ---------------------------------------------------------------- fake Google (OAuth + Drive)
+let pieces = 0;
 type DFile = { id: string; name: string; createdTime: string; parents: string[]; trashed: boolean; bytes: number };
 const drive: DFile[] = [];
 let uploadMode: 'ok' | 'full' = 'ok';
@@ -46,7 +47,10 @@ const fakeGoogle = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (url.startsWith('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=') && method === 'PUT') {
     const id = new URL(url).searchParams.get('upload_id')!;
-    const f = drive.find((x) => x.id === id)!; f.bytes = (init!.body as Uint8Array).byteLength;
+    // resumable pieces (Content-Range): 308 until the last byte arrives, then 200 with the id
+    const f = drive.find((x) => x.id === id)!; f.bytes += (init!.body as Uint8Array).byteLength; pieces++;
+    const r = /bytes (\d+)-(\d+)\/(\d+)/.exec(String((init!.headers as Record<string, string>)['content-range'] ?? ''));
+    if (r && Number(r[2]) + 1 < Number(r[3])) return new Response('', { status: 308 });
     return json(200, { id });
   }
   if (url.startsWith('https://www.googleapis.com/drive/v3/files?') && method === 'GET') {
@@ -185,12 +189,14 @@ test('DRIVE BACKUPS: connect (admin only), upload the newest encrypted daily set
   // 15 older daily sets already on Drive; the host prepared a new one
   for (let d = 1; d <= 15; d++) for (const k of ['backup', 'secrets']) drive.push({ id: `old-${k}-${d}`, name: `one-${k}-202611${String(d).padStart(2, '0')}.tar.gpg`, parents: ['folder-1'], createdTime: new Date(2026, 10, d).toISOString(), trashed: false, bytes: 5 });
   await mkdir(path.join(dir, 'offsite'), { recursive: true });
-  await writeFile(path.join(dir, 'offsite', 'one-backup-20261220.tar.gpg'), Buffer.alloc(1234, 7));
+  const BIG = 20 * 1024 * 1024 + 5;   // a big backup goes up in 8 MB pieces, never read whole into memory (2026-12-24 worker OOM)
+  await writeFile(path.join(dir, 'offsite', 'one-backup-20261220.tar.gpg'), Buffer.alloc(BIG, 7));
   await writeFile(path.join(dir, 'offsite', 'one-secrets-20261220.tar.gpg'), Buffer.alloc(99, 3));
   const r1 = await call('POST', '/v1/admin/backups/run', owner.accessToken, undefined, h);
   assert.equal(r1.json().uploaded, '20261220', r1.body);
   const up = drive.filter((f) => f.name.endsWith('20261220.tar.gpg'));
-  assert.deepEqual(up.map((f) => [f.name, f.bytes, f.parents[0]]).sort(), [['one-backup-20261220.tar.gpg', 1234, 'folder-1'], ['one-secrets-20261220.tar.gpg', 99, 'folder-1']]);
+  assert.deepEqual(up.map((f) => [f.name, f.bytes, f.parents[0]]).sort(), [['one-backup-20261220.tar.gpg', BIG, 'folder-1'], ['one-secrets-20261220.tar.gpg', 99, 'folder-1']]);
+  assert.ok(pieces >= 4, 'the big file went up in pieces');
   for (const k of ['backup', 'secrets']) {
     const live = drive.filter((f) => !f.trashed && f.name.startsWith(`one-${k}-`));
     assert.equal(live.length, 14, k);
