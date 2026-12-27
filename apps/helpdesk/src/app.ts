@@ -146,7 +146,7 @@ export function buildHelpdeskApp(o: HelpdeskAppOptions) {
       }
     }
     // 2. the customer already has an open ticket: the message goes on its timeline (a "waiting" ticket is theirs to answer → open)
-    const open = await openTicketOf(t.rec, { customerId, phone });
+    const open = await openTicketOf(t.rec, { customerId, phone }, at);
     if (open) {
       await t.rec.insert('activities', { id: uuidv7(), ticket_id: open.id as string, kind: 'customer', body: text.slice(0, 4000), detail: { channel: 'whatsapp', messageId: p.messageId ?? null } as Row[string], by_user: null, at });
       await t.rec.update('tickets', { id: open.id as string }, { last_activity_at: at, updated_at: at, ...(open.status === 'waiting' ? { status: 'open' } : {}) });
@@ -499,7 +499,7 @@ export function buildHelpdeskApp(o: HelpdeskAppOptions) {
         const b = z.object({ phone: z.string().max(30), customerId: uuid.nullable().default(null), name: z.string().max(200).nullable().default(null), text: z.string().max(4000).default(''), messageId: z.string().max(120).nullable().default(null) }).parse(req.body);
         const phone = normPhone(b.phone); if (!phone) throw new HttpError(400, 'bad_phone', 'Phone number looks wrong');
         const store = await req.store();
-        const open = await store.records(({ rec }) => openTicketOf(rec, { customerId: b.customerId, phone }));
+        const open = await store.records(({ rec }) => openTicketOf(rec, { customerId: b.customerId, phone }, now()));
         if (open && seesTicket(c, open)) return { ticket: { id: open.id, number: open.number }, existing: true };
         const r = await ingest(req.ctx.tenantId, store, { source: 'whatsapp', sourceRef: b.messageId ? `wa:${b.messageId}` : null, data: { title: (b.text || 'WhatsApp message').replace(/\s+/g, ' ').slice(0, 80), description: b.text || null, customerId: b.customerId, customerName: b.name, phone },
           defaults: { userId: c.userId && visibleUsers(c, 'helpdesk') ? c.userId : null } }, 'From a WhatsApp chat', c, 'whatsapp');
@@ -535,7 +535,7 @@ export function buildHelpdeskApp(o: HelpdeskAppOptions) {
         if (!set.mailWords.some((w: string) => hay.includes(w))) return { status: 'no_rule' };
         const email = normEmail(b.from.address); if (!email) return { status: 'bad_sender' };
         // a reply on an open ticket of the same sender: on its timeline
-        const open = await store.records(({ rec }) => openTicketOf(rec, { email }));
+        const open = await store.records(({ rec }) => openTicketOf(rec, { email }, now()));
         if (open) {
           await store.records(async ({ rec }) => { await rec.insert('activities', { id: uuidv7(), ticket_id: open.id as string, kind: 'customer', body: `${b.subject}\n${b.text}`.slice(0, 4000), detail: { channel: 'email', messageId: b.messageId } as Row[string], by_user: null, at: now() });
             await rec.update('tickets', { id: open.id as string }, { last_activity_at: now(), updated_at: now(), ...(open.status === 'waiting' ? { status: 'open' } : {}) }); });

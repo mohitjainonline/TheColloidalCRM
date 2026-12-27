@@ -260,11 +260,12 @@ export interface Incoming {
 export interface CreateResult { ticket: Record<string, unknown>; existing: boolean; assignedTo: string | null }
 
 /** An open ticket of the same customer (or number) from the same channel in the last 3 days: a new message joins it. */
-export async function openTicketOf(rec: Records, by: { customerId?: string | null; phone?: string | null; email?: string | null }): Promise<Row | undefined> {
+/** A customer's open ticket from the last 3 days. `at` = the app's clock (not Date.now(): tests and the app share one clock). */
+export async function openTicketOf(rec: Records, by: { customerId?: string | null; phone?: string | null; email?: string | null }, at: Date = new Date()): Promise<Row | undefined> {
   for (const [col, v] of [['customer_id', by.customerId], ['phone', by.phone], ['email', by.email]] as const) {
     if (!v) continue;
     const hit = (await rec.find('tickets', { [col]: v, deleted_at: null }, { orderBy: [['created_at', 'desc']], limit: 10 }))
-      .find((t) => t.status !== 'resolved' && t.status !== 'closed' && Date.now() - new Date(t.created_at as string).getTime() < 3 * 86400_000);
+      .find((t) => t.status !== 'resolved' && t.status !== 'closed' && at.getTime() - new Date(t.created_at as string).getTime() < 3 * 86400_000);
     if (hit) return hit;
   }
   return undefined;
