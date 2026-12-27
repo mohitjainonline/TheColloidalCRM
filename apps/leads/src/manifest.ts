@@ -18,6 +18,8 @@ export const OPS = [{ name: 'setup', scope: 'leads:setup' },
   { name: 'call_status', scope: 'leads:inbound', write: true },
   // other apps: a lead from a mail thread (Email app), counts for the home page
   { name: 'from_email', scope: 'leads:create', write: true },
+  // the Workflow app (N21): read a lead, make one, change its stage / owner (the workflow maker's rights)
+  { name: 'wf_lead', scope: 'leads:create', write: true },
   { name: 'count', scope: 'leads:read', write: false },
   // the Email app: which mails count (the business's rules) and each matching lead email
   { name: 'mail_rules', scope: 'leads:mail', write: false },

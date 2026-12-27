@@ -515,6 +515,16 @@ export function buildHelpdeskApp(o: HelpdeskAppOptions) {
           defaults: { userId: c.userId && visibleUsers(c, 'helpdesk') ? c.userId : null } }, 'From a mail', c, 'email');
         return { ticket: { id: r.ticket.id, number: r.ticket.number }, existing: r.existing };
       },
+      // the Workflow app (N21): a ticket made by a workflow step, with the rights of the person who made the workflow
+      wf_ticket: async (req) => {
+        const c = ctxOf(req); need(c, 'helpdesk.write');
+        const b = z.object({ title: z.string().trim().min(1).max(200), description: z.string().max(4000).nullable().default(null), customerId: uuid.nullable().default(null),
+          customerName: z.string().max(200).nullable().default(null), phone: z.string().max(30).nullable().default(null), ref: z.string().max(120).nullable().default(null) }).strict().parse(req.body);
+        const r = await ingest(req.ctx.tenantId, await req.store(), { source: 'manual', sourceRef: b.ref ? `wf:${b.ref}` : null,
+          data: { title: b.title, description: b.description, customerId: b.customerId, customerName: b.customerName, phone: b.phone ? normPhone(b.phone) : null },
+          defaults: { userId: c.userId && visibleUsers(c, 'helpdesk') ? c.userId : null } }, 'Made by a workflow', c, 'workflow');
+        return { ticket: { id: r.ticket.id, number: r.ticket.number }, existing: r.existing };
+      },
       // the Email app asks which mails make tickets (words in the subject / sender), then hands each matching new mail over
       mail_rules: async (req) => { const s = await (await req.store()).records(({ rec }) => settings(rec)); return { enabled: s.mailWords.length > 0, words: s.mailWords }; },
       mail_in: async (req) => {

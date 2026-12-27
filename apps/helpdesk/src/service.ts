@@ -385,7 +385,7 @@ export async function updateTicket(t: RecordsTx, id: string, p: z.infer<typeof t
   await rec.update('tickets', { id }, patch);
   for (const a of acts) await rec.insert('activities', { id: uuidv7(), ticket_id: id, kind: a.kind, body: (a.body ?? null) as Row[string], detail: (a.detail ?? null) as Row[string], by_user: c.userId ?? null, at: now });
   const row = (await rec.get('tickets', id))!;
-  await t.publish(solved ? 'ticket.solved' : 'ticket.updated', { ticketId: id, fields: Object.keys(p), status: row.status });
+  await t.publish(solved ? 'ticket.solved' : 'ticket.updated', { ticketId: id, fields: Object.keys(p), status: row.status, number: row.number, customerId: row.customer_id ?? null });
   return { ticket: shape(row, now), solved };
 }
 

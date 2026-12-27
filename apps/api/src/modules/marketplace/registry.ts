@@ -98,7 +98,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here', 'Message templates (English + Hindi ready-made): approved by Meta, sent any time'] },
   // its own container (apps/ai, P18); the AI connections (keys) stay in core's vault
   { slug: 'ai', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
-    provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }, { name: 'lead_assist', scope: 'ai:lead_assist', write: true }, { name: 'marketing_assist', scope: 'ai:marketing_assist', write: true }, { name: 'helpdesk_assist', scope: 'ai:helpdesk_assist', write: true }, { name: 'setup_assist', scope: 'ai:setup_assist', write: true }],   // N7 / N4 / N5 / N10: the Email and Leads apps' AI help, for the person who asks
+    provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }, { name: 'lead_assist', scope: 'ai:lead_assist', write: true }, { name: 'marketing_assist', scope: 'ai:marketing_assist', write: true }, { name: 'helpdesk_assist', scope: 'ai:helpdesk_assist', write: true }, { name: 'setup_assist', scope: 'ai:setup_assist', write: true }, { name: 'workflow_assist', scope: 'ai:workflow_assist', write: true }],   // N7 / N4 / N5 / N10: the Email and Leads apps' AI help, for the person who asks
     name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
     description: 'Your own AI account: one "Connect with OpenRouter" button (Claude, Gemini, OpenAI), or your own OpenAI / Claude / Gemini / Azure key. Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
@@ -121,7 +121,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   { slug: 'leads', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
     permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist', 'whatsapp:lead', 'email:lead'],
     provides: [{ name: 'setup', scope: 'leads:setup' }, { name: 'hook', scope: 'leads:inbound', write: true }, { name: 'form_page', scope: 'leads:inbound' }, { name: 'form_submit', scope: 'leads:inbound', write: true },
-      { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'call_status', scope: 'leads:inbound', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' },
+      { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'call_status', scope: 'leads:inbound', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'wf_lead', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' },
       { name: 'mail_rules', scope: 'leads:mail' }, { name: 'mail_in', scope: 'leads:mail', write: true }, { name: 'mkt_leads', scope: 'leads:marketing' }, { name: 'mkt_activity', scope: 'leads:marketing', write: true }],
     emits: ['lead.created', 'lead.updated', 'lead.won'], consumes: ['whatsapp.unknown_contact'],
     userPermissions: [
@@ -140,7 +140,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   { slug: 'helpdesk', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
     permissions: ['core:customers_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'inventory:read', 'whatsapp:ticket', 'email:ticket', 'ai:helpdesk_assist'],
     provides: [{ name: 'setup', scope: 'helpdesk:setup' }, { name: 'form_page', scope: 'helpdesk:inbound' }, { name: 'form_submit', scope: 'helpdesk:inbound', write: true }, { name: 'tick', scope: 'helpdesk:tick', write: true },
-      { name: 'from_whatsapp', scope: 'helpdesk:create', write: true }, { name: 'from_email', scope: 'helpdesk:create', write: true }, { name: 'mail_rules', scope: 'helpdesk:mail' }, { name: 'mail_in', scope: 'helpdesk:mail', write: true }, { name: 'count', scope: 'helpdesk:read' }],
+      { name: 'from_whatsapp', scope: 'helpdesk:create', write: true }, { name: 'from_email', scope: 'helpdesk:create', write: true }, { name: 'wf_ticket', scope: 'helpdesk:create', write: true }, { name: 'mail_rules', scope: 'helpdesk:mail' }, { name: 'mail_in', scope: 'helpdesk:mail', write: true }, { name: 'count', scope: 'helpdesk:read' }],
     emits: ['ticket.created', 'ticket.updated', 'ticket.solved'], consumes: ['whatsapp.message_in', 'order.status_changed'],
     userPermissions: [
       { key: 'helpdesk.read', label: 'See tickets (whose: "Kya dikhe" → Helpdesk)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'accounts', 'read_only'] },
@@ -152,6 +152,17 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     name: 'Helpdesk', icon: '🎫', tagline: 'Complaints and questions from your customers, solved on time.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 199, trialDays: 14,
     description: 'Every complaint or question from your customers as a ticket: from a WhatsApp chat (a button, or a keyword you choose), a mail, your own web form, or by hand after a call. Each category has its time to reply and to solve; late tickets go up to the manager. Reply on WhatsApp or email from the ticket, with AI drafts. After a ticket is solved and after an order is delivered, One asks the customer for a rating on WhatsApp; a bad rating opens a ticket by itself.',
     adds: ['Tickets from WhatsApp, email, your web form or by hand', 'Categories with their own reply / solve time (SLA) and team', 'Assignment rules, escalation to the manager', 'Reply on WhatsApp / email from the ticket, AI drafts', 'Ratings after a ticket and after delivery; NPS', 'Dashboard: open, late, by category / person, ratings'] },
+  // its own container (apps/workflow, N21): trigger -> conditions -> steps over the other apps' own events and operations
+  { slug: 'workflow', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+    permissions: ['core:customers_read', 'core:workspace_read', 'core:notify', 'core:vault', 'inventory:read', 'payments:pay_link',
+      'whatsapp:send', 'whatsapp:marketing', 'whatsapp:lead', 'email:ticket', 'email:lead', 'ai:workflow_assist', 'leads:create', 'helpdesk:create'],
+    provides: [{ name: 'tick', scope: 'workflow:tick', write: true }, { name: 'count', scope: 'workflow:read' }],
+    emits: [], consumes: ['whatsapp.message_in', 'lead.created', 'lead.updated', 'lead.won', 'order.created', 'order.status_changed', 'invoice.created', 'payment.received', 'ticket.created', 'ticket.solved'],
+    userPermissions: [{ key: 'workflow.manage', label: 'Make, change and switch workflows on / off; see their runs', roles: ['admin'] }],
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'Workflows', path: '/', icon: '⚡' }, { label: 'Recipes', path: '/recipes', icon: '📋' }, { label: 'Runs', path: '/runs', icon: '📜' }] },
+    name: 'Workflows', icon: '⚡', tagline: 'When something happens, do the next step by itself.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 199, trialDays: 14,
+    description: 'Simple automation without code: when a WhatsApp message comes, a lead arrives or changes stage, an order or invoice is made, an invoice comes due, a ticket opens or closes, a payment comes, or at a set time, check your conditions and do the steps: WhatsApp text or template, email, an AI reply, make or move a lead, open a ticket, ring the bell, call a webhook, or wait. Ready recipes in one click; a dry run shows what would happen first.',
+    adds: ['Triggers from WhatsApp, Leads, Inventory, Payments, Helpdesk, or a time', 'Conditions: words, customer group, lead stage / source / field, amount, time', 'Steps: WhatsApp, email, AI reply, lead, ticket, bell, webhook, wait', 'Ready recipes: rating after delivery, payment reminder, lead welcome, price list reply', 'Dry run, run log, loop guard, hourly limits, once per customer'] },
   // its own container (apps/marketing, N5 + N6 marketing agent): segments of customers / leads, WhatsApp and email
   // campaigns (consent kept by the WhatsApp app, unsubscribe here), approval, pace, results; AI with the person's key
   { slug: 'marketing', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],

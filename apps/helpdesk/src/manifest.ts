@@ -18,6 +18,7 @@ export const OPS = [
   // other apps: "make a ticket" from a WhatsApp chat / a mail thread (for the person who presses it), the Email app's rules
   { name: 'from_whatsapp', scope: 'helpdesk:create', write: true },
   { name: 'from_email', scope: 'helpdesk:create', write: true },
+  { name: 'wf_ticket', scope: 'helpdesk:create', write: true },
   { name: 'mail_rules', scope: 'helpdesk:mail', write: false },
   { name: 'mail_in', scope: 'helpdesk:mail', write: true },
   { name: 'count', scope: 'helpdesk:read', write: false }

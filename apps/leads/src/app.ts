@@ -704,6 +704,26 @@ export function buildLeadsApp(o: LeadsAppOptions) {
       },
       // the Marketing app (N5): the leads the person sees (their "Kya dikhe" → Leads, signed in by core), for segments and
       // a campaign's result (stage now, won); and "campaign sent" on each lead's timeline
+      // the Workflow app (N21): the same service calls as the Leads screen, with the workflow maker's rights (scope applies)
+      wf_lead: async (req) => {
+        const c = person(req);
+        const b = z.discriminatedUnion('action', [
+          z.object({ action: z.literal('get'), leadId: uuid }),
+          z.object({ action: z.literal('create'), lead: leadInput }),
+          z.object({ action: z.literal('update'), leadId: uuid, patch: leadPatch })
+        ]).parse(req.body);
+        if (b.action === 'get') return { lead: await read(req, (rec) => getLead(rec, b.leadId, c)) };
+        const team = info(await teamOf(req.ctx.tenantId));
+        if (b.action === 'create') {
+          const r = await (await req.store()).records((t) => createManual(t, b.lead, c, team));
+          if (!r.duplicate && r.assignedTo && r.assignedTo !== c.userId) await tellNew(req.ctx.tenantId, r.lead, r.assignedTo, 'Given to you by a workflow');
+          return { lead: { id: r.lead.id, number: r.lead.number }, duplicate: !!r.duplicate };
+        }
+        const before = await read(req, (rec) => rec.get('leads', b.leadId));
+        const lead = await (await req.store()).records((t) => updateLead(t, b.leadId, b.patch, c, team));
+        if (b.patch.assignedUserId && before?.assigned_user_id !== b.patch.assignedUserId && b.patch.assignedUserId !== c.userId) await tellNew(req.ctx.tenantId, lead, b.patch.assignedUserId, 'Given to you by a workflow');
+        return { lead: { id: lead.id, number: lead.number, stage: lead.stage } };
+      },
       mkt_leads: async (req) => {
         const b = z.object({ ids: z.array(uuid).max(5000).optional() }).strict().parse(req.body ?? {});
         const c = ctxOf(req);
