@@ -43,6 +43,8 @@ Auto pilot: ek waqt me ek agent, kaam ban ke main me (sirf us module ke tests), 
 
 - **LIVE 2026-12-27:** Drive upload 8 MB tukdon me (worker OOM fix) — api + worker; backup 728K, logs 0 error. Rollback `crm-api:before-chunk-20261227`.
 
+- **LIVE 2026-12-29:** N21 Workflow app (naya `crm-app-workflow` + key, secrets backup) + Leads / Helpdesk / AI / api / worker / web dobara; helpdesk clock fix; workflow route bina login 401, logs 0 error; website Workflow page + guide. Rollback: `*:before-wf-20261229`, backup `/data/backups/db/20261229-035940`, env `/root/crm.env.before-wf-20261229`.
+
 ## Har prompt ke niyam
 Tests chalao (`./scripts/test-integration.sh` ya `TEST_FILES=...`), naye tests jodo, docs update, commit + push. Secrets badle to
 `deploy/backup-secrets.sh`. Live deploy sirf user ke bolne pe.

@@ -18,6 +18,7 @@ export const GUIDES = [
   { slug: 'marketing', icon: '📣', short: 'Segments of customers or leads, WhatsApp and email campaigns, results and AI text' },
   { slug: 'email', icon: '✉️', short: 'Connect your business mailbox; replies, templates and AI drafts next to your customers' },
   { slug: 'helpdesk', icon: '🎫', short: 'Customer tickets from WhatsApp, email and your website, with SLAs and ratings.' },
+  { slug: 'workflow', icon: '⚙️', short: 'When this happens, do that: reminders, rating requests, lead follow-ups and auto replies.' },
   { slug: 'feedback', icon: '💬', short: 'Tell us about a problem or an idea from inside One, and vote on ideas.' },
   { slug: 'team', icon: '👥', short: 'Add your staff: email or employee code + PIN, roles, inactive when they leave' }
 ] as const;
