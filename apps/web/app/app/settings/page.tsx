@@ -1,11 +1,34 @@
 'use client';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, can, errText } from '../../../lib/api';
-import { Field, PageHead, useToast, useWorkspace } from '../../ui';
-import { DatabasePanel } from '../integrations/panels';
+import { Field, Modal, PageHead, useToast, useWorkspace, type PluginRow } from '../../ui';
+import { AppDatabasePanel, DatabasePanel } from '../integrations/panels';
 import { RolesPanel, TeamPanel } from './team';
 import { TeamsPanel } from './hierarchy';
 import { addBusiness, switchTo, type Biz } from '../switcher';
+
+/** Each installed app's data place (owner 2026-12-29: subscribers must see the choices here, not only in Apps). */
+function AppStores() {
+  const { plugins, refresh } = useWorkspace();
+  const [info, setInfo] = useState<any>(null);
+  const [dbFor, setDbFor] = useState<PluginRow | null>(null);
+  const load = () => { api('/v1/data-stores').then(setInfo).catch(() => {}); };
+  useEffect(load, []);
+  const apps = plugins.filter((p) => p.installed && p.runtime === 'container');
+  const where = (slug: string) => {
+    const own = info?.apps?.find((s: any) => s.app_slug === slug);
+    if (!own) return 'Hosted by One (free, backed up nightly)';
+    return own.engine === 'sheets' ? 'Your Google Sheet' : own.engine === 'mysql' ? 'Your MySQL database' : 'Your PostgreSQL database';
+  };
+  return (<div className="panel">
+    <h3 style={{ marginTop: 0 }}>Each app&apos;s data</h3>
+    <p className="muted">Every app can keep its data in a different place: <b>hosted by One</b> (free), <b>your own PostgreSQL</b>, <b>your own MySQL 8</b> or <b>a Google Sheet in your Drive</b>. MongoDB and SQL Server: coming soon.</p>
+    {!apps.length ? <p className="muted">No apps yet. Add apps from Apps.</p>
+      : <table><tbody>{apps.map((p) => <tr key={p.slug}><td><b>{p.name}</b></td><td>{where(p.slug)}</td>
+        <td style={{ textAlign: 'right' }}><button className="ghost small" onClick={() => setDbFor(p)}>Change</button></td></tr>)}</tbody></table>}
+    {dbFor && <Modal title={`${dbFor.name}: database`} wide onClose={() => { setDbFor(null); load(); }}><AppDatabasePanel slug={dbFor.slug} name={dbFor.name} onChange={refresh} /></Modal>}
+  </div>);
+}
 
 /** A subscriber's businesses (N1): one account can run several; "Add another business" makes a new one in the same account. */
 function Businesses() {
@@ -70,6 +93,6 @@ export default function Settings() {
       {can('team.manage') && <button className={tab === 'teams' ? 'primary small' : 'ghost small'} onClick={() => setTab('teams')}>Teams</button>}
       {can('team.manage') && <button className={tab === 'roles' ? 'primary small' : 'ghost small'} onClick={() => setTab('roles')}>Roles</button>}
     </div>
-    {tab === 'business' ? <><Business /><Businesses /></> : tab === 'data' ? <DatabasePanel onChange={noop} /> : tab === 'team' ? <TeamPanel /> : tab === 'teams' ? <TeamsPanel /> : <RolesPanel />}
+    {tab === 'business' ? <><Business /><Businesses /></> : tab === 'data' ? <><AppStores /><DatabasePanel onChange={noop} /></> : tab === 'team' ? <TeamPanel /> : tab === 'teams' ? <TeamsPanel /> : <RolesPanel />}
   </>);
 }
