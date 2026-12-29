@@ -45,6 +45,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <nav aria-label="Company">
                 <Link href="/privacy">Privacy Policy</Link>
                 <Link href="/terms">Terms of Service</Link>
+                <Link href="/dpa">Data Processing Agreement</Link>
+                <Link href="/acceptable-use">Acceptable Use</Link>
+                <Link href="/subprocessors">Sub-processors</Link>
                 <Link href="/refunds">Refunds &amp; Cancellation</Link>
                 <Link href="/guides">Guides</Link>
                 <Link href="/contact">Contact</Link>

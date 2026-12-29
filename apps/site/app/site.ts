@@ -9,7 +9,8 @@
 export const SITE = {
   product: 'One',
   byline: 'by The Colloidal',
-  company: 'The Colloidal',                        // registered business name (confirmed by the owner, 2026-11-28)
+  company: 'The Colloidal',
+  proprietor: 'Himani Jain',                       // The Colloidal is a sole proprietorship registered in her name (owner, 2026-12-29)                        // registered business name (confirmed by the owner, 2026-11-28)
   address: 'C-5 and 6, Vikas Enclave, Vikas Nagar, Uttam Nagar, New Delhi, Delhi 110059, India',
   email: 'thecolloidal@gmail.com',
   phone: '+91 88023 06776',
@@ -19,7 +20,7 @@ export const SITE = {
   url: 'https://www.thecolloidal.com',             // this website (canonical address; thecolloidal.com redirects here)
   appUrl: 'https://one.thecolloidal.com',          // the CRM app (One): where people sign up and log in
   hosting: 'Hetzner Online GmbH (data centre in Helsinki, Finland)',
-  updated: '3 December 2026'
+  updated: '29 December 2026'
 };
 
 /** Shown on every page that has no description of its own, and used for search results and link previews. */

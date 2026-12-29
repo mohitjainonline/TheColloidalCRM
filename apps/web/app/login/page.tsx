@@ -85,6 +85,7 @@ export default function Login() {
               {t.last && <span className="badge">Last used</span>}</button>)}
           </div>}
           {!(fbToken && mode === 'login') && !tenants && <button className="primary" style={{ width: '100%' }} disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in'}</button>}
+          {mode === 'signup' && <p className="muted" style={{ fontSize: '.8rem', textAlign: 'center', margin: '10px 0 0' }}>By creating an account you agree to our <a href="https://www.thecolloidal.com/terms" target="_blank" rel="noreferrer">Terms</a>, <a href="https://www.thecolloidal.com/privacy" target="_blank" rel="noreferrer">Privacy Policy</a> and <a href="https://www.thecolloidal.com/dpa" target="_blank" rel="noreferrer">Data Processing Agreement</a>.</p>}
           {(fbc.available || gClient) && !social && <>
             <p className="muted" style={{ textAlign: 'center', margin: '14px 0' }}>or</p>
             {gClient && <div ref={gBox} style={{ display: 'flex', justifyContent: 'center', marginBottom: 10, minHeight: 44 }} />}
