@@ -151,7 +151,7 @@ test('OUTAGE + UPGRADE: unreachable database reads as 503, recovers by itself; o
   assert.equal((await call('GET', '/v1/customers', a.accessToken)).statusCode, 200);
 
   // disconnecting returns the tenant to platform storage: data in their database stays theirs, untouched
-  assert.equal((await call('DELETE', '/v1/data-store', a.accessToken)).statusCode, 204);
+  assert.equal((await call('DELETE', '/v1/data-store?confirm=start_empty', a.accessToken)).statusCode, 204);
   assert.equal((await q(db, 'SELECT count(*)::int n FROM customers'))[0].n, 1);
   assert.equal((await call('GET', '/v1/customers', a.accessToken)).json().data.length, 0);
 });

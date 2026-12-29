@@ -105,6 +105,10 @@ export function sqlRecords(db: Db, schema: Schema, d: SqlDialect = postgresDiale
       if (op === 'eq') parts.push(v === null ? `${col} IS NULL` : `${col} = ${add(v as Value)}`);
       else if (op === 'ne') parts.push(v === null ? `${col} IS NOT NULL` : `(${col} <> ${add(v as Value)} OR ${col} IS NULL)`);
       else if (op === 'in') { const list = v as Value[]; parts.push(list.length ? `${col} IN (${list.map(add).join(', ')})` : '1 = 0'); }
+      else if (op === 'contains') {
+        params.push('%' + String(v).toLowerCase().replace(/[\\%_]/g, (m) => '\\' + m) + '%');
+        parts.push(d.name === 'postgres' ? `${col} ILIKE ${d.ph(params.length)}` : `LOWER(${col}) LIKE ${d.ph(params.length)}`);
+      }
       else if (op === 'startsWith') { params.push(String(v).replace(/[\\%_]/g, (m) => '\\' + m) + '%'); parts.push(`${col} LIKE ${d.ph(params.length)}`); }
       else parts.push(`${col} ${({ lt: '<', lte: '<=', gt: '>', gte: '>=' } as const)[op]} ${add(v as Value)}`);
     }

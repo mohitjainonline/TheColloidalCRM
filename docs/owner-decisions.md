@@ -38,3 +38,10 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 | 2026-12-29 | D-Any phase 1 | Workspace MySQL mana jab hosted store pehle se hai (data peeche na chhoote) — Move everything aane tak | Phase 3 |
 | 2026-12-29 | D-Any phase 1 | Jo app MySQL nahi chalati wo workspace MySQL hone par hosted store pe | — |
 | 2026-12-29 | D-Any | Migration number 034 (033 N9 ke liye rakha) | — |
+| 2026-12-29 | D-Any phase 3 | "Move everything" abhi sirf MySQL 8 me (hosted / workspace MySQL / workspace Sheet se). PostgreSQL target nahi (core ka purana SQL bhi wahan jaata, khaali DB pe data gum lagta); Sheet me move nahi (apps Sheet me copy nahi karti) | `d-any-design.md` §8 |
+| 2026-12-29 | D-Any phase 3 | Move ke dauran har app is workspace ke requests rokti hai (503) jab tak saari apps check na ho jaayen — beech me likha data peeche na chhoote. Fail par koi switch nahi; dobara ke liye naya/khaali database | §8 |
+| 2026-12-29 | D-Any phase 3 | Kaun si app move hogi: subscribed container app jiske tables hosted DB me hain (`<prefix>schema_version`) ya jiska apna store hai; baaki apps nayi jagah khaali shuru | — |
+| 2026-12-29 | D-Any phase 3 | Core ke customers/products wale purane workspace: `master_data_in_core` mana hi rahega (pehle N2 step 4 move-master-data, phir Move everything). Dono ko ek click me jodna baaki | gap |
+| 2026-12-29 | D-Any guard | Workspace store disconnect sirf `?confirm=start_empty` ke saath (warna 409 `disconnect_needs_confirmation`); "move back to hosted" abhi nahi bana | §9 |
+| 2026-12-29 | D-Any phase 2 | Workspace Google Sheet sirf tab jab hosted DB me data nahi (Sheet me move nahi hota); limit 20,000 rows per tab (SDK ka maxRowsPerTab) UI me saaf likha | — |
+| 2026-12-29 | D-Any phase 4 | Records me `contains` (case ignore): PG ILIKE, MySQL LOWER() LIKE, Sheets memory me. Customers search: naam contains + code starts-with, do query, merge | — |

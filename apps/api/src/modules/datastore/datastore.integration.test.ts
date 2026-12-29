@@ -106,7 +106,11 @@ test('CONNECT: stored encrypted, one live store per tenant, health check, discon
   assert.equal((await call('POST', '/v1/data-store/check', t.accessToken)).json().ok, true);
   assert.equal((await call('GET', '/v1/data-store', t.accessToken)).json().store.status, 'connected');
 
-  assert.equal((await call('DELETE', '/v1/data-store', t.accessToken)).statusCode, 204);
+  // D-Any: never a silent fall back to an empty store: the person must confirm that the apps start empty
+  const guarded = await call('DELETE', '/v1/data-store', t.accessToken);
+  assert.deepEqual([guarded.statusCode, guarded.json().error.code], [409, 'disconnect_needs_confirmation']);
+  assert.equal((await call('GET', '/v1/data-store', t.accessToken)).json().store.status, 'connected');
+  assert.equal((await call('DELETE', '/v1/data-store?confirm=start_empty', t.accessToken)).statusCode, 204);
   assert.equal((await admin.query('SELECT secret_enc, status FROM data_stores WHERE tenant_id=$1', [t.tenantId])).rows[0].secret_enc, null);
   assert.equal((await call('GET', '/v1/data-store', t.accessToken)).json().store, null);
   assert.equal((await call('DELETE', '/v1/data-store', t.accessToken)).statusCode, 404);

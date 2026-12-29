@@ -88,6 +88,6 @@ test('WORKSPACE STORE (MySQL): refused while customers and products are still in
     payload: { engine: 'mysql', host: '127.0.0.1', port: Number(u.port), database, user: decodeURIComponent(u.username), password: decodeURIComponent(u.password), tlsMode: 'require' } });
   assert.equal(r.statusCode, 409, r.body);
   assert.equal(r.json().error.code, 'master_data_in_core');
-  // migration 034: Sheets / MSSQL / Mongo at workspace level come in later phases
-  await assert.rejects(legacy.admin.query(`INSERT INTO data_stores (tenant_id, engine) VALUES ($1, 'sheets')`, [t.tenantId]), /data_stores_workspace_engine/);
+  // migrations 034 + 035: Sheets is allowed at workspace level since phase 2; MSSQL / Mongo come later
+  await assert.rejects(legacy.admin.query(`INSERT INTO data_stores (tenant_id, engine) VALUES ($1, 'mssql')`, [t.tenantId]), /data_stores_workspace_engine/);
 });

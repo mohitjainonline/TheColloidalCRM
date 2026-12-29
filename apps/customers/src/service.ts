@@ -80,10 +80,18 @@ export async function listCustomers(rec: Records, q: CustomerQuery, s: Scope): P
   const limit = scopeLimit(s);
   if (q.assignedTo && limit && !limit.assignedTo.includes(q.assignedTo)) return [];
   const assigned = q.assignedTo ? [q.assignedTo] : limit?.assignedTo;
-  let rows = await rec.find('customers', { deleted_at: null,
+  const base = { deleted_at: null,
     ...(q.whatsapp ? { whatsapp_number: q.whatsapp } : {}), ...(q.ids ? { id: { in: q.ids } } : {}), ...(q.groupId ? { group_id: q.groupId } : {}),
-    ...(assigned ? { assigned_user_id: assigned.length === 1 ? assigned[0]! : { in: assigned } } : {}) });
-  if (q.q != null && q.q !== '') { const t = q.q.toLowerCase(); rows = rows.filter((r) => String(r.business_name).toLowerCase().includes(t) || String(r.code).toLowerCase().startsWith(t)); }
+    ...(assigned ? { assigned_user_id: assigned.length === 1 ? assigned[0]! : { in: assigned } } : {}) };
+  let rows: Row[];
+  if (q.q != null && q.q !== '') {
+    // search pushed down to the store (D-Any phase 4): name contains the text, or the code starts with it (any case)
+    const t = q.q.toLowerCase();
+    const byName = await rec.find('customers', { ...base, business_name: { contains: q.q } });
+    const byCode = (await rec.find('customers', { ...base, code: { contains: q.q } })).filter((r) => String(r.code).toLowerCase().startsWith(t));
+    const seen = new Set<string>();
+    rows = [...byName, ...byCode].filter((r) => !seen.has(r.id as string) && !!seen.add(r.id as string));
+  } else rows = await rec.find('customers', base);
   rows.sort(byName);
   return rows.slice(q.offset, q.offset + q.limit).map(shape);
 }

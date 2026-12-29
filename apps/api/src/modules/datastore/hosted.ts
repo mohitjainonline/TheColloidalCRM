@@ -172,6 +172,13 @@ export class HostedStores {
     return { database: r.database_name, sizeMb: Math.round((bytes / 1_048_576) * 10) / 10, limitMb: this.d.config.limitMb };
   }
 
+  /** D-Any "Move everything": the tables in the workspace's hosted database (names only); [] when there is none. */
+  async tableNames(tenantId: string): Promise<string[]> {
+    const r = await this.row(tenantId);
+    if (!r || !this.enabled) return [];
+    return this.owner(async (c) => (await c.query<{ t: string }>(`SELECT table_name AS t FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'`)).rows.map((x) => x.t), r.database_name);
+  }
+
   /** Everything in the workspace's hosted database as JSON lines: {"table": ..., "row": {...}}. The exit path to another database. */
   async *export(tenantId: string): AsyncGenerator<string> {
     const r = await this.row(tenantId);

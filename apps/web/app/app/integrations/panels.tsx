@@ -274,39 +274,85 @@ const STORE_ERR: Record<string, string> = {
 };
 export function DatabasePanel({ onChange }: { onChange: () => void }) {
   const [info, setInfo] = useState<any>(null);
-  const [f, setF] = useState({ engine: 'postgres', host: '', port: '5432', database: '', user: '', password: '', tlsMode: 'verify' });
+  const [f, setF] = useState({ engine: 'mysql', host: '', port: '3306', database: '', user: '', password: '', tlsMode: 'verify' });
   const [res, setRes] = useState<any>(null);
-  const load = useCallback(() => { api('/v1/data-store').then(setInfo).catch(() => {}); onChange(); }, [onChange]);
+  const [move, setMove] = useState<any>(null);
+  const load = useCallback(() => {
+    api('/v1/data-store').then(setInfo).catch(() => {});
+    api('/v1/data-store/move').then((r) => setMove(r.move)).catch(() => {});
+    onChange();
+  }, [onChange]);
   useEffect(() => { load(); }, [load]);
+  // "Move everything" runs in the background: ask how it goes every 2 seconds while it runs
+  useEffect(() => {
+    if (move?.status !== 'running') return;
+    const t = setInterval(() => { api('/v1/data-store/move').then((r) => { setMove(r.move); if (r.move?.status !== 'running') load(); }).catch(() => {}); }, 2000);
+    return () => clearInterval(t);
+  }, [move?.status, load]);
   const { err, note, setErr, setNote, act } = useAct(load);
+  // back from Google (workspace sheet): say how it went
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get('scope') !== 'workspace') return;
+    if (q.get('sheet') === 'connected') setNote('Google Sheet connected. All your apps now keep their data there.');
+    else if (q.get('sheet') === 'error') setErr(q.get('reason') === 'access_denied' ? 'Google access was not allowed. Try again and allow access.' : 'Connecting the Google Sheet did not work. Try again.');
+  }, [setErr, setNote]);
   const payload = () => ({ engine: f.engine, host: f.host, port: Number(f.port), database: f.database, user: f.user, password: f.password, tlsMode: f.tlsMode });
   const runTest = async (e: FormEvent) => { e.preventDefault(); setErr(''); setNote(''); setRes(null); try { setRes(await api('/v1/data-store/test', { body: payload() })); } catch (x) { setErr(errText(x)); } };
   const store = info?.store;
+  const hasData = !!info?.hostedHasData;
+  const canMove = f.engine === 'mysql' && hasData && info?.moveAvailable;
+  const disconnect = () => confirm('Disconnect your database?\n\nYour apps will stop using it and go back to One\'s database, which does NOT have the data kept in your database. Your apps will look empty (or show the old copy from before your move).\n\nYour data stays in your database; we do not delete it.\n\nPress OK only if you are sure your apps may start empty.')
+    && act(() => api('/v1/data-store?confirm=start_empty', { method: 'DELETE' }), 'Disconnected. Your apps now use One\'s database.');
+  const place = store ? (store.engine === 'sheets' ? 'your Google Sheet' : `${store.engine === 'mysql' ? 'MySQL' : 'PostgreSQL'} · ${store.host}:${store.port} / ${store.database_name}`) : 'One\'s database (hosted by us)';
   return (<div>
-    <div className="panel" style={{ border: '1px solid var(--muted)' }}>Your business data (customers, products, stock, orders, invoices, payments, WhatsApp chats) is stored in <b>your own database</b> (PostgreSQL, or MySQL 8 for workspaces whose customers and products are in the Customers and Products apps). The platform keeps only your login, subscription and integration keys. <b>Records created before you connect are not copied</b>; connect before you start entering real data.</div>
-    {store ? <div className="panel"><b>Connected</b> <span className="badge">{store.status}</span>
-      <p>{store.engine} · {store.host}:{store.port} / {store.database_name} · {store.server_version ?? ''}</p>
+    <div className="panel" style={{ border: '1px solid var(--muted)' }}>Choose <b>one place</b> for all your business data (customers, products, orders, every app). By default One keeps it for you. You can use your own <b>MySQL 8</b>, <b>PostgreSQL</b> or <b>Google Sheet</b> instead. Your login, subscription and keys always stay with One.</div>
+    <div className="panel"><b>Your data is kept in:</b> {place} {store && <span className="badge">{store.status}</span>}</div>
+    {move && (move.status === 'running' ? <div className="panel"><b>Moving everything to {move.host} / {move.database_name}…</b>
+        <p className="muted">Your apps pause while their data is copied and checked. This page updates by itself.</p>
+        <MoveParts apps={move.apps} /></div>
+      : move.status === 'done' ? <div className="panel ok">Moved everything to {move.host} / {move.database_name}: {(move.apps ?? []).reduce((n: number, a: any) => n + (a.rows ?? 0), 0)} records, every table checked. The old copy in One's database is kept.</div>
+      : <div className="panel"><div className="err">Moving to {move.host} / {move.database_name} failed. {move.error}</div><MoveParts apps={move.apps} />
+          <p className="muted">Nothing was switched. To try again, use a new empty database (or empty this one).</p></div>)}
+    {store ? <div className="panel">
       {store.last_error && <p className="err">Last check failed: {STORE_ERR[store.last_error] ?? store.last_error}</p>}
-      <p className="muted">Last checked: {store.last_checked_at ? String(store.last_checked_at).slice(0, 19).replace('T', ' ') : 'never'} · schema v{store.schema_version} (latest v{info.latestSchemaVersion})</p>
+      {store.engine === 'sheets' && <p className="muted">Google Sheet is for small shops: up to {(info.sheetsMaxRowsPerTab ?? 20000).toLocaleString()} rows per table. Above that new records are refused; move to a database before then.</p>}
+      <p className="muted">Last checked: {store.last_checked_at ? String(store.last_checked_at).slice(0, 19).replace('T', ' ') : 'never'}{store.engine === 'postgres' ? ` · schema v${store.schema_version} (latest v${info.latestSchemaVersion})` : ''}</p>
       {store.engine === 'postgres' && store.schema_version < info.latestSchemaVersion && <p className="err">Your database needs an upgrade before the CRM can use it.</p>}
       <p className="row">{store.engine === 'postgres' && store.schema_version < info.latestSchemaVersion && <button className="primary" onClick={() => act(() => api('/v1/data-store/upgrade', { method: 'POST', body: {} }), 'Database upgraded')}>Upgrade database</button>}
         {store.engine === 'postgres' && <button className="ghost" onClick={() => act(() => api('/v1/data-store/sync-profile', { method: 'POST', body: {} }), 'Business profile copied to your database')}>Sync business profile</button>}
-        <button className="ghost" onClick={() => act(async () => { const r = await api('/v1/data-store/check', { method: 'POST', body: {} }); if (!r.ok) throw new Error(STORE_ERR[r.category] ?? 'Check failed'); }, 'Connection is healthy')}>Check now</button>
-        <button className="ghost" onClick={() => confirm('Disconnect your database? The stored credentials are deleted.') && act(() => api('/v1/data-store', { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></p></div>
-    : <form className="panel" onSubmit={runTest} autoComplete="off"><b>Connect your database</b>
-      <div className="row"><div><label>Database type</label><select value={f.engine} onChange={(e) => { setRes(null); setF({ ...f, engine: e.target.value, port: e.target.value === 'mysql' ? '3306' : '5432' }); }}><option value="postgres">PostgreSQL</option><option value="mysql">MySQL 8</option></select></div></div>
-      <p className="muted">Use an <b>empty database</b> and a user that owns it: we create the tables{f.engine === 'postgres' ? ' and the pg_trgm and citext extensions' : ' (every app sets up its own)'}. If your database has a firewall, write to us for the address to allow. TLS is required.</p>
-      <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
-        <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
-        <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>
-      <div className="row"><div><label>User</label><input required autoComplete="off" name="db-user" data-1p-ignore data-lpignore="true" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
-        <div><label>Password</label><input required type="password" autoComplete="new-password" name="db-password" data-1p-ignore data-lpignore="true" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
-        <div><label>TLS</label><select value={f.tlsMode} onChange={(e) => setF({ ...f, tlsMode: e.target.value })}><option value="verify">verify certificate</option><option value="require">require (self-signed ok)</option></select></div></div>
-      <p className="row"><button className="ghost">Test connection</button>
-        <button type="button" className="primary" disabled={!res?.ok} onClick={() => confirm('From now on your customers, orders, stock, invoices and payments are stored in this database. Records created before this are NOT copied. Continue?') && act(async () => { await api('/v1/data-store', { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, 'Connected. Tables were created in your database; the password is stored encrypted and never shown again.')}>Connect</button></p>
-      {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables (needed later for setup).'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}</form>}
+        <button className="ghost" onClick={() => act(async () => { const r = await api('/v1/data-store/check', { method: 'POST', body: {} }); if (!r.ok) throw new Error(STORE_ERR[r.category] ?? r.message ?? 'Check failed'); }, 'Connection is healthy')}>Check now</button>
+        <button className="ghost" onClick={disconnect}>Disconnect</button></p></div>
+    : move?.status !== 'running' && <form className="panel" onSubmit={runTest} autoComplete="off"><b>Use your own place</b>
+      <div className="row"><div><label>1. Choose a place</label><select value={f.engine} onChange={(e) => { setRes(null); setF({ ...f, engine: e.target.value, port: e.target.value === 'postgres' ? '5432' : '3306' }); }}>
+        <option value="mysql">MySQL 8</option><option value="postgres">PostgreSQL</option>{info?.googleSheetsAvailable && <option value="sheets">Google Sheet (small shops)</option>}</select></div></div>
+      {f.engine === 'sheets' ? <>
+        <p className="muted">We create one spreadsheet in <b>your</b> Google Drive and can open only that file. Every app keeps its own tabs there. Good for small shops: up to {(info?.sheetsMaxRowsPerTab ?? 20000).toLocaleString()} rows per table, and slower than a database. Apps that cannot work on a Google Sheet stay in One's database.</p>
+        {hasData ? <p className="err">Your apps already keep data in One's database, and data cannot be moved into a Google Sheet. Choose MySQL 8 and "Move everything" instead.</p>
+          : <p><button type="button" className="primary" onClick={() => act(async () => { const r = await api('/v1/data-store/google', { body: {} }); window.location.href = r.url; }, 'Opening Google…')}>2. Connect Google Sheet</button></p>}
+      </> : <>
+        <p className="muted">Use an <b>empty database</b> and a user that can create tables{f.engine === 'postgres' ? ' (we also add the pg_trgm and citext extensions)' : ' (every app sets up its own)'}. If your database has a firewall, write to us for the address to allow. TLS is required.</p>
+        <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
+          <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
+          <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>
+        <div className="row"><div><label>User</label><input required autoComplete="off" name="db-user" data-1p-ignore data-lpignore="true" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></div>
+          <div><label>Password</label><input required type="password" autoComplete="new-password" name="db-password" data-1p-ignore data-lpignore="true" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
+          <div><label>TLS</label><select value={f.tlsMode} onChange={(e) => setF({ ...f, tlsMode: e.target.value })}><option value="verify">verify certificate</option><option value="require">require (self-signed ok)</option></select></div></div>
+        <p className="row"><button className="ghost">2. Test connection</button>
+          {canMove ? <button type="button" className="primary" disabled={!res?.ok} onClick={() => confirm('Move everything into this database?\n\nEvery app copies its data there and checks every table. Your apps pause for this workspace while it runs (usually a minute or two). Only when every app is checked does your workspace switch. If anything fails, nothing switches. The copy in One\'s database is kept.') && act(async () => { setMove(await api('/v1/data-store/move', { body: payload() })); setF({ ...f, password: '' }); setRes(null); }, 'Moving everything… you can watch it here.')}>3. Move everything</button>
+            : <button type="button" className="primary" disabled={!res?.ok || (hasData && f.engine === 'mysql')} onClick={() => confirm('From now on your business data is stored in this database. Continue?') && act(async () => { await api('/v1/data-store', { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, 'Connected. The password is stored encrypted and never shown again.')}>3. Connect</button>}</p>
+        {hasData && f.engine === 'postgres' && <p className="muted">Your apps already have data in One's database. Connecting PostgreSQL directly does not copy it; "Move everything" works into MySQL 8 for now.</p>}
+        {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables (needed for setup).'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}
+      </>}</form>}
     <HostedInfo />
     <Msg err={err} note={note} /></div>);
+}
+
+/** Each app's part of "Move everything": waiting, copying, checked (rows), or failed (why). */
+function MoveParts({ apps }: { apps?: { slug: string; name: string; status: string; rows?: number; error?: string }[] }) {
+  if (!apps?.length) return null;
+  const label: Record<string, string> = { waiting: 'waiting', copying: 'copying…', done: 'checked', failed: 'failed' };
+  return <ul>{apps.map((a) => <li key={a.slug}>{a.name}: {label[a.status] ?? a.status}{a.status === 'done' ? ` (${a.rows ?? 0} records)` : ''}{a.error ? ` – ${a.error}` : ''}</li>)}</ul>;
 }
 
 /** Our hosted database for this workspace (apps in their own containers use it when there is no database of your own). */

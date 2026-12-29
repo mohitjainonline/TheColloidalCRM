@@ -7,8 +7,9 @@
 export type Value = string | number | boolean | Date | null | Record<string, unknown> | unknown[];
 export type Row = Record<string, Value>;
 
-/** One condition on a column. A plain value means "equals" (null means "is null"). */
-export type Cond = Value | { in: Value[] } | { ne: Value } | { lt: Value } | { lte: Value } | { gt: Value } | { gte: Value } | { startsWith: string };
+/** One condition on a column. A plain value means "equals" (null means "is null"). `contains`: text column holds the
+ *  given text anywhere, ignoring upper/lower case (D-Any phase 4 search pushdown: PG ILIKE, MySQL LOWER() LIKE, Sheets in memory). */
+export type Cond = Value | { in: Value[] } | { ne: Value } | { lt: Value } | { lte: Value } | { gt: Value } | { gte: Value } | { startsWith: string } | { contains: string };
 /** All conditions must hold (AND). `{}` matches every row. */
 export type Where = Record<string, Cond>;
 export interface FindOptions {
@@ -44,9 +45,9 @@ export class RecordConflict extends Error {
   constructor(readonly table: string, readonly columns: string[]) { super(`${table}: a row with the same ${columns.join(', ')} exists already`); this.name = 'RecordConflict'; }
 }
 
-const OPS = new Set(['in', 'ne', 'lt', 'lte', 'gt', 'gte', 'startsWith']);
+const OPS = new Set(['in', 'ne', 'lt', 'lte', 'gt', 'gte', 'startsWith', 'contains']);
 /** Splits a condition into operator and operand (plain values are "eq"). Shared by every engine. */
-export function condOf(c: Cond): { op: 'eq' | 'in' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'startsWith'; v: Value | Value[] } {
+export function condOf(c: Cond): { op: 'eq' | 'in' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'startsWith' | 'contains'; v: Value | Value[] } {
   if (c !== null && typeof c === 'object' && !(c instanceof Date) && !Array.isArray(c)) {
     const keys = Object.keys(c);
     if (keys.length === 1 && OPS.has(keys[0]!)) return { op: keys[0] as 'in', v: (c as Record<string, Value>)[keys[0]!]! };

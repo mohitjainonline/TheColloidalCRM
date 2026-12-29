@@ -80,6 +80,7 @@ function matches(t: Table, row: Row, where?: Where): boolean {
     if (op === 'ne') { if (w === null ? isNull(v) : !isNull(v) && compare(c, v, w as Value) === 0) return false; continue; }
     if (op === 'in') { if (isNull(v) || !(w as Value[]).some((x) => !isNull(x) && compare(c, v, x) === 0)) return false; continue; }
     if (isNull(v)) return false;
+    if (op === 'contains') { if (!String(v).toLowerCase().includes(String(w).toLowerCase())) return false; continue; }
     if (op === 'startsWith') { if (!String(v).startsWith(String(w))) return false; continue; }
     const r = compare(c, v, w as Value);
     if ((op === 'lt' && !(r < 0)) || (op === 'lte' && !(r <= 0)) || (op === 'gt' && !(r > 0)) || (op === 'gte' && !(r >= 0))) return false;

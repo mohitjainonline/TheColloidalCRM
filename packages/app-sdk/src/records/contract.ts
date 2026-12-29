@@ -54,6 +54,11 @@ export const recordsContract: ContractCase[] = [
     assert.deepEqual(skus(await tx((r) => r.find('items', { note: { ne: null } }))), ['S-3']);
     assert.deepEqual(skus(await tx((r) => r.find('items', { note: { ne: 'n' } }, { orderBy: [['qty', 'asc']], limit: 2 }))), ['S-1', 'S-2']);   // ne also keeps nulls
     assert.deepEqual(skus(await tx((r) => r.find('items', { sku: { startsWith: 'S-' }, qty: { lte: 1 } }))), ['S-1']);
+    // contains: anywhere, any case; % and _ are plain characters
+    assert.deepEqual(skus(await tx((r) => r.find('items', { sku: { contains: 's-' } }, { orderBy: [['qty', 'asc']], limit: 2 }))), ['S-1', 'S-2']);
+    assert.deepEqual(skus(await tx((r) => r.find('items', { sku: { contains: '-5' } }))), ['S-5']);
+    assert.deepEqual(skus(await tx((r) => r.find('items', { sku: { contains: '%' } }))), []);
+    assert.equal(await tx((r) => r.count('items', { sku: { contains: '_' } })), 0);
     assert.equal(await tx((r) => r.count('items', { active: false })), 3);
     assert.equal(await tx((r) => r.count('items')), 6);
     assert.equal(await tx((r) => r.sum('items', 'price', { active: true })), '12.30');    // 2.10 + 4.10 + 6.10, exact

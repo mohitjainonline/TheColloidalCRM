@@ -1,6 +1,6 @@
 # D-Any: one workspace = one database (design)
 
-Status: phase 1 built 2026-12-29 (branch, not live). Owner's ask (2026-12-29): a subscriber picks ONE place for the whole
+Status: phases 1-4 built 2026-12-29 (branch, not live): workspace MySQL, workspace Google Sheet, "Move everything", disconnect guard, `contains` search pushdown. Owner's ask (2026-12-29): a subscriber picks ONE place for the whole
 workspace (hosted by One by default, or their own PostgreSQL, MySQL 8, Google Sheet; MSSQL and MongoDB later), and all
 business data (Customers, Products, price lists, pricing inputs, notes, tags, every app) lives there. Platform data
 (login, sessions, team/roles, billing, coupons, audit, vault keys, tenants, app registry, data_stores) stays in our
@@ -92,11 +92,43 @@ workspace store → hosted. New in phase 1: the workspace store may be MySQL; it
    workspace store (fallback to hosted for apps without MySQL); Settings > Your database offers PostgreSQL / MySQL 8;
    integration test `datastore/workspace-store.integration.test.ts` (customer, product, webhook rows land in the
    workspace MySQL, none in core; legacy workspace refused).
-2. **Workspace Google Sheet:** Google consent flow keyed on the workspace (today keyed on an app slug), add `sheets` to
-   034's check, row limits warning (byodb-design §9).
-3. **"Move everything":** loop the existing per-app move over every subscribed app (hosted → new place), verify each,
-   then switch the workspace row in one transaction; old copy kept. Then drop the `hosted_has_data` refusal.
-4. **Search pushdown** (`contains` in the records contract, per-engine as in §6).
+2. **Done (2026-12-29): Workspace Google Sheet.** Migration **035** adds `sheets` to `data_stores_workspace_engine`.
+   `POST /v1/data-store/google` starts Google's consent with `oauth_states.app_slug = NULL` (purpose `sheet`); the
+   callback creates one spreadsheet "One – all apps – <workspace>" and the workspace row (`engine 'sheets'`), then sends
+   the person to `/app/settings?sheet=connected&scope=workspace#data`. `resolveForApp` gives Sheets apps
+   `{ engine: 'sheets', scope: 'workspace' }` (each app keeps its own prefixed tabs in that sheet); an app without
+   `sheets` in its engines falls back to hosted (or `409 engine_not_supported` when hosting is off), as for MySQL.
+   Refused while customers/products are in core (`master_data_in_core`) and while One's hosted database already has
+   data (`hosted_has_data`: data cannot be moved INTO a sheet). `GET /v1/data-store` returns `sheetsMaxRowsPerTab`
+   (20,000, the SDK's cap); the UI says so. `check` refreshes the Google token; disconnect revokes it.
+   Test: `datastore/workspace-sheets.integration.test.ts` (fake Google).
+3. **Done (2026-12-29): "Move everything"** (`datastore/workspace-move.ts`, `POST /v1/data-store/move` (202),
+   `GET /v1/data-store/move`). Table `workspace_moves` (035; `data_store_moves.workspace_move_id` ties each app's part).
+   - Which apps: subscribed container apps that list the target engine and have data: tables in the hosted database
+     (`<tablePrefix>schema_version`), a store of their own, or (from a workspace MySQL / Sheet) every such app.
+   - Each app runs its normal R9 move (copy, then rows + checksum of every value per table) and keeps this workspace's
+     requests waiting (503 `datastore_moving`) until the job ends, so nothing is written to the old place meanwhile.
+   - When every app has verified: ONE transaction disconnects the old workspace row and the moved apps' own rows and
+     inserts the new workspace row (id = job id; credentials sealed for it). Then apps are told `switched`.
+   - Any failure (app unreachable, target not empty, copy/verify mismatch, timeout 6 h): nothing switches, the job is
+     `failed` with "<App>: <reason>", per-app status in `apps`. The old copy is never deleted. Retry = a new empty
+     database (apps refuse a database that already has their data). A job left `running` by a restarted server is
+     closed as failed on the next status read (nothing was switched), so starting again is always safe.
+   - Target: MySQL 8 only for now (`422 move_target_not_supported` for PostgreSQL: core's own SQL would also route
+     there; for Sheets: apps cannot copy into a sheet). Source: hosted, workspace MySQL or workspace Sheet
+     (`409 move_source_not_supported` from a workspace PostgreSQL).
+   - Direct connect (`POST /v1/data-store` MySQL) still answers `409 hosted_has_data`, now pointing to Move everything.
+   - Core master data: `master_data_in_core` stays (run N2 step 4 `move-master-data.js` first). Chaining both in one
+     click is left open (gap): it needs the N2 pause/settle steps and core-row retention inside the same job.
+   Test: `datastore/workspace-move.integration.test.ts` (hosted → MySQL; a failing app switches nothing; then success
+   with per-table counts; hosted copy kept; disconnect guard).
+   **Disconnect guard:** `DELETE /v1/data-store` answers `409 disconnect_needs_confirmation` unless
+   `?confirm=start_empty`; the UI explains that apps go back to One's database without this data. "Move back to hosted"
+   is not built (hosted may still hold the old copy, and the per-app copy refuses a non-empty target).
+4. **Done (2026-12-29): Search pushdown.** Records condition `{ contains: text }` (any case, `%`/`_` literal): PostgreSQL
+   `ILIKE`, MySQL `LOWER(col) LIKE` (tables are `utf8mb4_bin`), Sheets in memory; in `recordsContract` for all engines.
+   Customers app search uses it (name contains, or code starts with: two finds merged). Indexes (pg_trgm GIN, MySQL
+   ngram FULLTEXT) and Products search are next.
 5. **MSSQL** adapter (2019+, Azure SQL) and **MongoDB** (replica set / Atlas) for the records contract; each passes
    `recordsContract` unchanged.
 6. Retire core's legacy customer/product SQL after every workspace is in the apps (N2 step 6, owner's yes).
@@ -105,7 +137,7 @@ workspace store → hosted. New in phase 1: the workspace store may be MySQL; it
 
 | Risk | Handling |
 |---|---|
-| Subscriber disconnects the workspace MySQL | Same as PG today: apps fall back to hosted (empty); data stays in their MySQL; UI warns. Later: refuse disconnect while apps have data there unless "Move everything" first |
+| Subscriber disconnects the workspace store | Refused unless confirmed (`?confirm=start_empty`); apps then fall back to hosted; data stays in their database; UI warns. Move back: not yet |
 | Their MySQL is down | 503 `datastore_unavailable` per request, other workspaces unaffected (small capped pools) |
 | Search in app memory on big data | Fine up to a few thousand rows; phase 4 pushes it down |
 | An app that cannot run on the chosen engine | Falls back to hosted (shown in Settings > Where my data is kept) |

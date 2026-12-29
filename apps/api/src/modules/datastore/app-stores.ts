@@ -12,7 +12,7 @@ import { appBySlug } from '../marketplace/registry.js';
 export type AppStoreConfig =
   | { id: string; engine: 'postgres'; connection: ClientConfig; migrator?: ClientConfig; scope: 'app' | 'workspace' | 'hosted' }
   | { id: string; engine: 'mysql'; connection: MysqlConnection; scope: 'app' | 'workspace' }   // R9: a customer's MySQL 8 (pinned address, TLS name check); D-Any: also the workspace's one store
-  | { id: string; engine: 'sheets'; connection: SheetsAccess; scope: 'app' };   // P22: the app's own Google Sheet (access token, never the refresh token)
+  | { id: string; engine: 'sheets'; connection: SheetsAccess; scope: 'app' | 'workspace' };   // P22: the app's own Google Sheet; D-Any phase 2: the workspace's one sheet (each app its own prefixed tabs)   // P22: the app's own Google Sheet (access token, never the refresh token)
 
 /**
  * Where an app keeps one workspace's data:
@@ -37,6 +37,15 @@ export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; ho
   if (s.engine === 'sheets' && s.app_slug) {
     if (!d.google?.enabled) throw unavailable();
     return { id: s.id, engine: 'sheets', connection: await d.google.access(tenantId, s), scope: 'app' };
+  }
+  if (s.engine === 'sheets' && !s.app_slug) {
+    if (!(appBySlug(appSlug)?.engines ?? ['postgres']).includes('sheets')) {   // an app that cannot run on Sheets: hosted, as for MySQL
+      if (!d.hosted?.enabled) throw new AppError(409, 'engine_not_supported', 'This app cannot keep its data in a Google Sheet. Give it its own database (Settings, Your database).');
+      const h = await d.hosted.forApp(tenantId);
+      return { id: h.row.id, engine: 'postgres', connection: h.connection, migrator: h.migrator, scope: 'hosted' };
+    }
+    if (!d.google?.enabled) throw unavailable();
+    return { id: s.id, engine: 'sheets', connection: await d.google.access(tenantId, s), scope: 'workspace' };
   }
   if (s.engine === 'mysql' && !s.app_slug && !(appBySlug(appSlug)?.engines ?? ['postgres']).includes('mysql')) {
     if (!d.hosted?.enabled) throw new AppError(409, 'engine_not_supported', 'This app cannot keep its data in MySQL. Give it its own database (Settings, Your database).');

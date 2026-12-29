@@ -14,12 +14,14 @@ import { appBySlug, isOffered } from '../marketplace/registry.js';
 import type { HostedStores } from './hosted.js';
 import type { GoogleSheets } from './google.js';
 import { callAppStore, type AppOpDeps } from '../apps-clients/app-op.js';
+import { WorkspaceMoves } from './workspace-move.js';
 import type { DrivePhotos } from '../catalog/drive.js';
 import type { ProductsPlace } from '../apps-clients/products.js';
 import type { CustomersPlace } from '../apps-clients/customers.js';
 
 const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
-const SUPPORTED = ['postgres', 'mysql'] as const; // D-Any: the workspace's one store; sheets, mssql, mongo follow (docs/d-any-design.md)
+const SUPPORTED = ['postgres', 'mysql'] as const;
+const SHEETS_MAX_ROWS = 20_000;   // the SDK's Sheets adapter refuses writes above this per tab (records/sheets.ts maxRowsPerTab) // D-Any: the workspace's one store; sheets, mssql, mongo follow (docs/d-any-design.md)
 
 const body = z.object({
   engine: z.string(),
@@ -64,7 +66,13 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   app.get('/v1/data-store', { preHandler: guard }, async (req) => ({
     supportedEngines: SUPPORTED,
     latestSchemaVersion: await latestSchemaVersion(),
-    store: await withTenant(d.pool, req.user.tid, async (c) => (await c.query(`SELECT ${PUBLIC} FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rows[0] ?? null)
+    store: await withTenant(d.pool, req.user.tid, async (c) => (await c.query(`SELECT ${PUBLIC} FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rows[0] ?? null),
+    // D-Any phase 2: a Google Sheet for the whole workspace (connected through Google, not with a form)
+    googleSheetsAvailable: !!d.google?.enabled,
+    sheetsMaxRowsPerTab: SHEETS_MAX_ROWS,
+    // phase 3: "Move everything" is possible on this server; One's database already holds data for this workspace
+    moveAvailable: !!d.apps,
+    hostedHasData: !!(await d.hosted?.row(req.user.tid).catch(() => undefined))
   }));
 
   // a connection test only (nothing is saved): Postgres, or MySQL 8 for an app's own database (R9)
@@ -82,7 +90,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     if (b.engine === 'mysql') {
       if (!(await d.customers?.inApp(req.user.tid)) || !(await d.products?.inApp(req.user.tid)))
         throw new AppError(409, 'master_data_in_core', 'Your customers and products must move to the Customers and Products apps before your workspace can use MySQL.');
-      if (await d.hosted?.row(req.user.tid)) throw new AppError(409, 'hosted_has_data', 'Your apps already keep data in One\'s database. Moving everything to your own database is coming soon; until then give single apps their own database.');
+      if (await d.hosted?.row(req.user.tid)) throw new AppError(409, 'hosted_has_data', 'Your apps already keep data in One\'s database. Use "Move everything" to copy it into your database and switch in one step.');
     }
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
     const t: TestResult = b.engine === 'mysql' ? await testMysql(b, d.hooks) : await testPostgres(b, d.hooks);
@@ -93,6 +101,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     const schemaVersion = b.engine === 'postgres' ? (await provisionStore(await configFor(b), await profileOf(req.user.tid))).schemaVersion : 0;
     const row = await withTenant(d.pool, req.user.tid, async (c) => {
       if ((await c.query(`SELECT 1 FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rowCount) throw new AppError(409, 'datastore_exists', 'A database is already connected. Disconnect it first.');
+      if ((await c.query(`SELECT 1 FROM workspace_moves WHERE status='running'`)).rowCount) throw new AppError(409, 'move_running', 'Your data is moving right now. Wait for it to finish.');
       const { data, keyVersion } = d.vault.encrypt(JSON.stringify({ user: b.user, password: b.password }), `${req.user.tid}:${id}`);
       const r = (await c.query(
         `INSERT INTO data_stores (id, tenant_id, engine, host, port, database_name, tls_mode, secret_enc, key_version, server_version, schema_version, last_checked_at, created_by)
@@ -111,6 +120,12 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
       `SELECT id, engine, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
     if (!cur) throw notFound('No database is connected');
+    if (cur.engine === 'sheets') {
+      if (!d.google?.enabled) throw new AppError(503, 'google_not_configured', 'Google Sheets is not available on this server yet.');
+      const ok = await d.google.access(req.user.tid, cur).then(() => true, () => false);
+      await withTenant(d.pool, req.user.tid, (c) => c.query(`UPDATE data_stores SET status=$2, last_checked_at=now(), last_error=$3 WHERE id=$1`, [cur.id, ok ? 'connected' : 'error', ok ? null : 'Google access was removed. Connect the Google Sheet again.']));
+      return ok ? { ok: true, serverVersion: 'Google Sheets', latencyMs: 0, canCreateTables: true } : { ok: false, category: 'auth_failed', message: 'Google access was removed. Connect the Google Sheet again.' };
+    }
     const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
     const input = { host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred };
     const t = cur.engine === 'mysql' ? await testMysql(input, d.hooks) : await testPostgres(input, d.hooks);
@@ -146,14 +161,58 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     return { schemaVersion, latest: await latestSchemaVersion() };
   });
 
+  // D-Any: disconnecting never falls back to an empty store silently. Without `?confirm=start_empty` the answer is 409
+  // saying what would happen; the data stays in the subscriber's database either way (we never delete it).
   app.delete('/v1/data-store', { preHandler: guard }, async (req, reply) => {
-    await withTenant(d.pool, req.user.tid, async (c) => {
-      const r = await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected' RETURNING id`);
-      if (!r.rowCount) throw notFound('No database is connected');
-      await audit(c, req.user.tid, req.user.sub, 'datastore.disconnect', 'data_store', r.rows[0].id);
+    const { confirm } = z.object({ confirm: z.string().optional() }).parse(req.query);
+    const old = await withTenant(d.pool, req.user.tid, async (c) => {
+      if ((await c.query(`SELECT 1 FROM workspace_moves WHERE status='running'`)).rowCount) throw new AppError(409, 'move_running', 'Your data is moving right now. Wait for it to finish.');
+      const cur = (await c.query<{ id: string; engine: string; secret_enc: Buffer | null; key_version: number | null }>(
+        `SELECT id, engine, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rows[0];
+      if (!cur) throw notFound('No database is connected');
+      if (confirm !== 'start_empty') throw new AppError(409, 'disconnect_needs_confirmation',
+        'If you disconnect, your apps stop using this database and go back to One\'s database, which does NOT have the data kept here (they will look empty, or show the old copy from before your move). Your data stays in your database. To go ahead, confirm that your apps will start empty.');
+      await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE id=$1`, [cur.id]);
+      await audit(c, req.user.tid, req.user.sub, 'datastore.disconnect', 'data_store', cur.id, { engine: cur.engine, confirmed: 'start_empty' });
+      return cur;
     });
+    if (old.engine === 'sheets' && d.google) await d.google.revoke(req.user.tid, old).catch(() => {});
     d.router.evict(req.user.tid);
     return reply.status(204).send();
+  });
+
+  // ------------------------------------------------------------ D-Any phase 3: "Move everything"
+  const moves = d.apps ? new WorkspaceMoves({ pool: d.pool, vault: d.vault, apps: d.apps, router: d.router, hosted: d.hosted, google: d.google, pollMs: d.hooks?.movePollMs }) : undefined;
+  app.post('/v1/data-store/move', { preHandler: guard }, async (req, reply) => {
+    if (!moves) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
+    const b = parse(req.body);
+    if (b.engine !== 'mysql') throw new AppError(422, 'move_target_not_supported', 'Moving everything works into MySQL 8 for now. A PostgreSQL database can be connected directly.');
+    if (!(await d.customers?.inApp(req.user.tid)) || !(await d.products?.inApp(req.user.tid)))
+      throw new AppError(409, 'master_data_in_core', 'Your customers and products must move to the Customers and Products apps before everything can move to your own database.');
+    const cur = await moves.current(req.user.tid);
+    if (cur && cur.engine === 'postgres') throw new AppError(409, 'move_source_not_supported', 'Your workspace uses your own PostgreSQL database. Moving from it to another place is not available yet.');
+    if (cur && cur.engine === b.engine && cur.host.toLowerCase() === b.host.toLowerCase() && cur.port === b.port && cur.database_name === b.database)
+      throw new AppError(422, 'move_same_store', 'Your workspace already keeps its data in that database.');
+    if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
+    const t: TestResult = await testMysql(b, d.hooks);
+    if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
+    if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', 'This database user needs permission to create tables, so your apps can set themselves up.');
+    return reply.status(202).send(await moves.start(req.user.tid, req.user.sub, b, t.serverVersion));
+  });
+  app.get('/v1/data-store/move', { preHandler: guard }, async (req) => ({ move: moves ? await moves.status(req.user.tid) : null }));
+
+  // ------------------------------------------------------------ D-Any phase 2: a Google Sheet for the whole workspace
+  // Same consent as an app's sheet (their own Google account, drive.file), keyed on the workspace (no app). Data cannot
+  // be moved INTO a sheet, so it is offered only while nothing is kept in One's database yet (a new workspace).
+  app.post('/v1/data-store/google', { preHandler: guard }, async (req) => {
+    const tid = req.user.tid;
+    if (!d.google?.enabled) throw new AppError(503, 'google_not_configured', 'Google Sheets is not available on this server yet.');
+    if (!(await d.customers?.inApp(tid)) || !(await d.products?.inApp(tid)))
+      throw new AppError(409, 'master_data_in_core', 'Your customers and products must move to the Customers and Products apps before your workspace can use a Google Sheet.');
+    if (await d.hosted?.row(tid)) throw new AppError(409, 'hosted_has_data', 'Your apps already keep data in One\'s database, and data cannot be moved into a Google Sheet. Choose MySQL and "Move everything", or keep One\'s database.');
+    const has = await withTenant(d.pool, tid, (c) => c.query(`SELECT 1 FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`));
+    if (has.rowCount) throw new AppError(409, 'datastore_exists', 'A database is already connected. Disconnect it first.');
+    return d.google.start(tid, req.user.sub, null, 'sheet');
   });
 
   // ------------------------------------------------------------------ per-app stores (P7)
@@ -211,7 +270,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   // 1. the person gives the new (empty) database; we test it like a new connection, keep its credentials with the move,
   //    and ask the app to copy. The app holds this workspace's requests while it copies and verifies (a few seconds to
   //    minutes); everything else keeps working.
-  const MOVE_PUBLIC = 'id, app_slug, engine, host, port, database_name, from_store, status, report, error, created_at, finished_at';
+  const MOVE_PUBLIC = 'id, app_slug, engine, host, port, database_name, from_store, status, report, error, created_at, finished_at, workspace_move_id';
   app.post('/v1/data-stores/apps/:slug/move', { preHandler: guard }, async (req, reply) => {
     const { slug } = appParam.parse(req.params);
     const a = containerApp(slug);
@@ -224,6 +283,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', `This database user needs permission to create tables, so ${a.name} can set itself up.`);
     const id = randomUUID();
     const row = await withTenant(d.pool, req.user.tid, async (c) => {
+      if ((await c.query(`SELECT 1 FROM workspace_moves WHERE status='running'`)).rowCount) throw new AppError(409, 'move_running', 'All your data is moving right now. Wait for it to finish.');
       if ((await c.query(`SELECT 1 FROM data_store_moves WHERE app_slug=$1 AND status='running'`, [slug])).rowCount) throw new AppError(409, 'move_running', `${a.name} is already moving its data. Wait for it to finish.`);
       const cur = (await c.query<{ app_slug: string | null; kind: string; engine: string; host: string; port: number; database_name: string }>(
         `SELECT app_slug, kind, engine, host, port, database_name FROM data_stores WHERE (app_slug=$1 OR app_slug IS NULL) AND status <> 'disconnected'
@@ -260,7 +320,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     const tid = req.user.tid;
     const last = async () => withTenant(d.pool, tid, async (c) => (await c.query(`SELECT ${MOVE_PUBLIC} FROM data_store_moves WHERE app_slug=$1 ORDER BY created_at DESC LIMIT 1`, [slug])).rows[0] ?? null);
     const m = await last();
-    if (!m || m.status !== 'running' || !d.apps) return { move: m };
+    if (!m || m.status !== 'running' || !d.apps || m.workspace_move_id) return { move: m };   // part of "Move everything": that job switches
     let st: { state: string; report?: unknown; error?: { code: string; message: string } };
     try { st = await callAppStore(d.apps, slug, 'GET', `move/${m.id}`, tid); }
     catch { return { move: m }; }                                           // the app did not answer this time; ask again
@@ -343,6 +403,28 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     if (q.error || !q.state || !q.code) return back('error', { reason: q.error === 'access_denied' ? 'access_denied' : 'google_error' });
     try {
       const pre = await d.google.peek(q.state);
+      if (pre && pre.purpose === 'sheet' && !pre.appSlug) {   // D-Any phase 2: the workspace's one Google Sheet
+        const origin = new URL(d.google.redirectOrigin).origin;
+        const wsName = (await d.pool.query<{ name: string }>('SELECT COALESCE(display_name, legal_name) AS name FROM tenants WHERE id=$1', [pre.tenantId]).catch(() => ({ rows: [] as { name: string }[] }))).rows[0]?.name;
+        try {
+          const r = await d.google.finish(q.state, q.code, `One – all apps${wsName ? ` – ${wsName}` : ''}`);
+          const id = randomUUID();
+          const { data, keyVersion } = d.google.seal(r.tenantId, id, r.refreshToken);
+          await withTenant(d.pool, r.tenantId, async (c) => {
+            if ((await c.query(`SELECT 1 FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rowCount) throw new AppError(409, 'datastore_exists', 'A database is already connected.');
+            await c.query(
+              `INSERT INTO data_stores (id, tenant_id, engine, host, database_name, secret_enc, key_version, server_version, schema_version, last_checked_at, created_by)
+               VALUES ($1,$2,'sheets','sheets.googleapis.com',$3,$4,$5,'Google Sheets',0,now(),$6)`,
+              [id, r.tenantId, r.spreadsheetId, data, keyVersion, r.userId]);
+            await audit(c, r.tenantId, r.userId, 'datastore.connect', 'data_store', id, { engine: 'sheets', scope: 'workspace', spreadsheetId: r.spreadsheetId });
+          });
+          d.router.evict(r.tenantId);
+        return reply.redirect(`${origin}/app/settings?${new URLSearchParams({ sheet: 'connected', scope: 'workspace' })}#data`, 302);
+        } catch (e) {
+          req.log.warn({ code: (e as AppError).code }, 'workspace google sheet connect failed');
+          return reply.redirect(`${origin}/app/settings?${new URLSearchParams({ sheet: 'error', scope: 'workspace', reason: e instanceof AppError ? e.code : 'google_error' })}#data`, 302);
+        }
+      }
       const ws = pre ? (await d.pool.query<{ name: string }>('SELECT COALESCE(display_name, legal_name) AS name FROM tenants WHERE id=$1', [pre.tenantId]).catch(() => ({ rows: [] as { name: string }[] }))).rows[0]?.name : undefined;
       const appName = pre ? appBySlug(pre.appSlug)?.name ?? pre.appSlug : 'One';
       const r = await d.google.finish(q.state, q.code, `One – ${appName}${ws ? ` – ${ws}` : ''}`);
