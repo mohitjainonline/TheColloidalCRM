@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Engines: every app's engines.test runs on Postgres, MySQL and a Google Sheet; TEST_ENGINES=sheets (or postgres,mysql) narrows it.
+# Engines: every app's engines.test runs on Postgres, MySQL, SQL Server, MongoDB and a Google Sheet; TEST_ENGINES=sheets (or postgres,mysql,mssql,mongodb) narrows it.
 # Runs all tests against a throw-away local PostgreSQL (needs postgres binaries; run as root or as a user that can start postgres).
 #   ./scripts/test-integration.sh
 set -euo pipefail
@@ -42,6 +42,32 @@ if [ -z "${MYSQL_TEST_URL:-}" ] && [ -z "${NO_MYSQL:-}" ] && command -v docker >
   fi
   for _ in $(seq 1 60); do docker exec crm-test-mysql mysql -uroot -ptestroot -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
   export MYSQL_TEST_URL=mysql://root:testroot@127.0.0.1:33306/mysql
+fi
+
+# SQL Server (D-Any phase 5): a throw-away SQL Server in Docker (skipped without Docker, or with NO_MSSQL=1). On ARM hosts
+# Microsoft ships no SQL Server image; Azure SQL Edge (the same engine, 15.x) stands in.
+if [ -z "${MSSQL_TEST_URL:-}" ] && [ -z "${NO_MSSQL:-}" ] && command -v docker >/dev/null; then
+  if ! docker ps --format '{{.Names}}' | grep -qx crm-test-mssql; then
+    docker rm -f crm-test-mssql >/dev/null 2>&1 || true
+    IMG=mcr.microsoft.com/mssql/server:2022-latest; [ "$(uname -m)" = aarch64 ] && IMG=mcr.microsoft.com/azure-sql-edge:latest
+    docker run -d --name crm-test-mssql -m 1200m -p 127.0.0.1:31433:1433 --tmpfs /var/opt/mssql/data:rw,size=1g \
+      -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='TestSa_12345!' -e MSSQL_MEMORY_LIMIT_MB=700 "$IMG" >/dev/null
+  fi
+  for _ in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/31433) 2>/dev/null && docker logs crm-test-mssql 2>&1 | grep -q 'SQL Server is now ready\|Recovery is complete' && break; sleep 2; done
+  export MSSQL_TEST_URL='mssql://sa:TestSa_12345!@127.0.0.1:31433/master?tls=require'
+fi
+
+# MongoDB (D-Any phase 5): a one-member replica set in Docker (transactions need one); skipped without Docker or with NO_MONGO=1
+if [ -z "${MONGO_TEST_URL:-}" ] && [ -z "${NO_MONGO:-}" ] && command -v docker >/dev/null; then
+  if ! docker ps --format '{{.Names}}' | grep -qx crm-test-mongo; then
+    docker rm -f crm-test-mongo >/dev/null 2>&1 || true
+    docker run -d --name crm-test-mongo -m 600m --ulimit nofile=64000:64000 -p 127.0.0.1:37017:37017 --tmpfs /data/db:rw,size=512m mongo:7 \
+      --port 37017 --replSet rs0 --bind_ip_all --wiredTigerCacheSizeGB 0.25 >/dev/null
+  fi
+  for _ in $(seq 1 60); do docker exec crm-test-mongo mongosh --port 37017 --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break; sleep 2; done
+  docker exec crm-test-mongo mongosh --port 37017 --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:37017"}]}).ok }' >/dev/null
+  for _ in $(seq 1 30); do [ "$(docker exec crm-test-mongo mongosh --port 37017 --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null)" = true ] && break; sleep 1; done
+  export MONGO_TEST_URL='mongodb://127.0.0.1:37017/?replicaSet=rs0'
 fi
 
 FILES=${TEST_FILES:-$(find apps/api/dist packages/shared/dist packages/app-sdk/dist apps/hello/dist apps/inventory/dist apps/payments/dist apps/whatsapp/dist apps/ai/dist apps/webhooks/dist apps/products/dist apps/customers/dist apps/email/dist apps/leads/dist apps/marketing/dist apps/helpdesk/dist apps/workflow/dist -name "*.test.js" | sort)}

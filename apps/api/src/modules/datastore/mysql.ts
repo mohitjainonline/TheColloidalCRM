@@ -21,6 +21,7 @@ const MESSAGES: Record<Category, string> = {
   tls_failed: 'The secure (TLS) connection failed. Your server must support TLS with a valid certificate, or choose "require" if it uses a self-signed one.',
   auth_failed: 'The database rejected the user name or password.',
   database_missing: 'That database name does not exist on the server.',
+  needs_replica_set: 'The connection test failed.',
   failed: 'The connection test failed.'
 };
 const fail = (category: Category): TestResult => ({ ok: false, category, message: MESSAGES[category] });

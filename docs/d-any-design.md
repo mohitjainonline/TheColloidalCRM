@@ -1,6 +1,6 @@
 # D-Any: one workspace = one database (design)
 
-Status: phases 1-4 built 2026-12-29 (branch, not live): workspace MySQL, workspace Google Sheet, "Move everything", disconnect guard, `contains` search pushdown. Owner's ask (2026-12-29): a subscriber picks ONE place for the whole
+Status: phases 1-5 built 2026-12-29 (branch, not live): workspace MySQL, workspace Google Sheet, "Move everything", disconnect guard, `contains` search pushdown, SQL Server and MongoDB engines (phase 5). Owner's ask (2026-12-29): a subscriber picks ONE place for the whole
 workspace (hosted by One by default, or their own PostgreSQL, MySQL 8, Google Sheet; MSSQL and MongoDB later), and all
 business data (Customers, Products, price lists, pricing inputs, notes, tags, every app) lives there. Platform data
 (login, sessions, team/roles, billing, coupons, audit, vault keys, tenants, app registry, data_stores) stays in our
@@ -13,7 +13,7 @@ Read with: `byodb-design.md` (BYODB, security rules for customer databases), `cu
 
 | Piece | Where | Engines |
 |---|---|---|
-| Records contract (get/find/count/sum/insert/update/delete/claim/lock), one test suite for all engines | `packages/app-sdk/src/records/*` (`contract.ts`, `sql.ts`, `sheets.ts`) | PostgreSQL, MySQL 8, Google Sheets |
+| Records contract (get/find/count/sum/insert/update/delete/claim/lock), one test suite for all engines | `packages/app-sdk/src/records/*` (`contract.ts`, `sql.ts`, `sheets.ts`, `mongo.ts`) | PostgreSQL, MySQL 8, Google Sheets, SQL Server, MongoDB (phase 5) |
 | App store resolver: app's own store, else workspace store, else hosted `ws_<id>` | `apps/api/src/modules/datastore/app-stores.ts` | per app: PG, MySQL, Sheets; workspace: PG only (before phase 1) |
 | Move one app's data (copy, verify every row, switch) | `records/copy.ts`, `move.ts`, `/v1/data-stores/apps/:slug/move` | into PG / MySQL |
 | Customers app, Products app (N2): customers, groups, notes, consents, vendors; products, price lists, customer prices, pricing engine | `apps/customers`, `apps/products` (records layer, `engines.test` on PG + MySQL + Sheets) | all three |
@@ -114,7 +114,7 @@ workspace store → hosted. New in phase 1: the workspace store may be MySQL; it
      `failed` with "<App>: <reason>", per-app status in `apps`. The old copy is never deleted. Retry = a new empty
      database (apps refuse a database that already has their data). A job left `running` by a restarted server is
      closed as failed on the next status read (nothing was switched), so starting again is always safe.
-   - Target: MySQL 8 only for now (`422 move_target_not_supported` for PostgreSQL: core's own SQL would also route
+   - Target: MySQL 8 (phase 5: also SQL Server and MongoDB) (`422 move_target_not_supported` for PostgreSQL: core's own SQL would also route
      there; for Sheets: apps cannot copy into a sheet). Source: hosted, workspace MySQL or workspace Sheet
      (`409 move_source_not_supported` from a workspace PostgreSQL).
    - Direct connect (`POST /v1/data-store` MySQL) still answers `409 hosted_has_data`, now pointing to Move everything.
@@ -129,9 +129,57 @@ workspace store → hosted. New in phase 1: the workspace store may be MySQL; it
    `ILIKE`, MySQL `LOWER(col) LIKE` (tables are `utf8mb4_bin`), Sheets in memory; in `recordsContract` for all engines.
    Customers app search uses it (name contains, or code starts with: two finds merged). Indexes (pg_trgm GIN, MySQL
    ngram FULLTEXT) and Products search are next.
-5. **MSSQL** adapter (2019+, Azure SQL) and **MongoDB** (replica set / Atlas) for the records contract; each passes
-   `recordsContract` unchanged.
+5. **Done (2026-12-29): SQL Server** adapter (2019+, Azure SQL) and **MongoDB** (replica set / Atlas) for the records
+   contract; each passes `recordsContract` unchanged; workspace / app / move choices in core (migration 036). Detail below.
 6. Retire core's legacy customer/product SQL after every workspace is in the apps (N2 step 6, owner's yes).
+
+### Phase 5 detail (built 2026-12-29)
+
+**SQL Server (2019+, Azure SQL)** — `store/mssql.ts` (`MssqlAdapter`, `mssql`/tedious driver) + `mssqlDialect` in `records/sql.ts`.
+- Connection: core sends `{ host, pinAddress, port, user, password, database, tlsMode }`; the adapter connects to the pinned
+  address and gives the name as `serverName` (TLS checks the certificate name). Encryption always on; `require` =
+  `trustServerCertificate`. Same host rules as MySQL (public address, port ≥ 1024, test hooks only in tests).
+- Transactions READ COMMITTED; statements of one transaction are queued (the driver allows one at a time); named locks =
+  `sp_getapplock` owned by the transaction; breaker as MySQL. `$n` placeholders become `@pn`; Dates bound as DATETIME2.
+- Migrations: the same pattern as every SQL engine — records apps get DDL generated from their schema
+  (`schemaMigrations(schema, mssqlDialect)`); SQL-file apps would ship `migrations/mssql/NNN_*.sql` (loader per engine
+  folder). Statements are separated by a `GO` line and run one by one inside the migration's transaction (SQL Server DDL is
+  transactional). Bookkeeping tables use `IF OBJECT_ID(...) IS NULL CREATE TABLE`.
+- Types: NVARCHAR with `Latin1_General_100_BIN2` (255 when indexed, else MAX), INT, DECIMAL(18,s) read back as text
+  (exact), BIT, DATETIME2(3) UTC, DATE, JSON as NVARCHAR(MAX). Paging TOP / OFFSET-FETCH; locks are table hints
+  (`UPDLOCK`, `READPAST` for claim); unique keys with a nullable column are filtered indexes; LIKE with `ESCAPE '\'` and
+  `[` escaped. `contains` = `LOWER(col) LIKE`.
+
+**MongoDB (replica set / Atlas)** — `records/mongo.ts` (`MongoStore`, `mongodb` driver 7; driver 8 needs Node 22.24+).
+- One store = one database; table = collection `<prefix><table>`; key = `_id`; decimals Decimal128 (exact sums/inc, read
+  back at scale); dates 'YYYY-MM-DD' text; JSON embedded.
+- On connect (and in core's connection test) `hello` must show a replica set (`setName`) or mongos; a single server is
+  refused: `422 mongodb_not_replica_set` / test category `needs_replica_set`, with how to fix it.
+- Every records transaction is a MongoDB transaction (snapshot, majority); a `TransientTransactionError` (write conflict)
+  re-runs the callback up to 5 times; `lock(name)` writes one document in `<prefix>_locks`, so two holders conflict and
+  one waits by retrying. Unique values are checked before an insert (a duplicate-key error would end the transaction).
+- Migrations ("schema/migrations equivalent"): per schema step create collections, unique indexes (partial for nullable
+  columns) and indexes, then a `<prefix>schema_version` document `{ _id: version }`; owner in `<prefix>store_owner`.
+- `contains` = case-insensitive regex of the escaped text; `startsWith` = anchored regex.
+- Connection: core resolves the hosts itself (Atlas: SRV + TXT records, every member must be inside the cluster's
+  domain), checks each is public and pins it; the driver's DNS lookup is replaced by that map (an unknown member is
+  refused). TLS checks the member's name. Auth database `admin` unless the TXT record says otherwise.
+
+**Core** — migration **036** (`036_more_engines.sql`) widens `data_stores_workspace_engine`, `data_stores_engine_check`,
+`data_store_moves_engine_check`, `workspace_moves_engine_check` to `mssql` and `mongodb`. `POST /v1/data-store` (workspace),
+`/v1/data-store/test`, `/v1/data-stores/apps/:slug` (+ `/move`) and `/v1/data-store/move` take `engine: 'mssql' | 'mongodb'`
+(default ports 1433 / 27017). `resolveForApp` treats them like MySQL (apps that do not list the engine fall back to hosted,
+or `409 engine_not_supported` when hosting is off). Move everything targets: MySQL 8, SQL Server, MongoDB.
+
+**Apps** — all 12 container apps pass their `engines.test` on SQL Server and MongoDB and list both engines.
+Tests: `records/mssql.records.test.ts`, `records/mongo.records.test.ts` (full contract + engine specifics),
+`datastore/workspace-move-engines.integration.test.ts` (hosted → SQL Server, hosted → MongoDB).
+Test servers: `crm-test-mssql` (SQL Server 2022 on x86; Azure SQL Edge, the same engine 15.x, on ARM hosts where no SQL
+Server image exists) and `crm-test-mongo` (mongo:7, one-member replica set), started by `scripts/test-integration.sh`.
+
+Open after phase 5: move back to hosted; moving FROM a workspace PostgreSQL; FULLTEXT / text indexes for big catalogues;
+Azure SQL "redirect" connection policy (tedious follows the gateway's redirect to a host we did not pin; outside Azure the
+default policy is proxy, so it does not apply — note for Azure-hosted customers); `apps/site` text when live.
 
 ## 9. Risks
 

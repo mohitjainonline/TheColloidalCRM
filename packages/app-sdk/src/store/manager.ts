@@ -6,8 +6,10 @@ import { PostgresAdapter } from './postgres.js';
 import type { Db, EngineAdapter, StoreConfig, StoreHealth, StoreResolver } from './types.js';
 import { RecordConflict, type Records, type Value } from '../records/api.js';
 import type { Schema } from '../records/schema.js';
-import { mysqlDialect, postgresDialect, schemaMigrations, sqlRecords } from '../records/sql.js';
+import { mssqlDialect, mysqlDialect, postgresDialect, schemaMigrations, sqlRecords, type SqlDialect } from '../records/sql.js';
 import { MySqlAdapter } from './mysql.js';
+import { MssqlAdapter, type MssqlConnection } from './mssql.js';
+import { MongoStore, type MongoConnection } from '../records/mongo.js';
 import { withBookkeeping } from '../records/bookkeeping.js';
 import { SheetsStore } from '../records/sheets.js';
 import { SheetsClient } from '../records/sheets-client.js';
@@ -50,8 +52,8 @@ export class TenantStore {
       await rec.insert('outbox', { id, tenant_id: this.tenantId, event_type: type, payload: (payload ?? null) as Value, created_at: new Date(), published_at: null });
       return id;
     } });
-    if (this.adapter instanceof SheetsStore) return this.adapter.recordsTx(full, (rec) => fn(ctx(rec)));
-    const dialect = this.adapter.engine === 'mysql' ? mysqlDialect : this.adapter.engine === 'postgres' ? postgresDialect : undefined;
+    if (isRecordsNative(this.adapter)) return this.adapter.recordsTx(full, (rec) => fn(ctx(rec)));
+    const dialect = dialectFor(this.adapter.engine);
     if (!dialect) throw new HttpError(501, 'engine_not_available', `${this.adapter.engine} stores are not supported yet.`);
     return this.adapter.tx((db) => fn(ctx(sqlRecords(db, full, dialect))));
   }
@@ -113,9 +115,21 @@ export class TenantStore {
   }
 }
 
+/** Stores without SQL (Google Sheets, MongoDB): records transactions and schema migrations are their own. */
+export interface RecordsNative extends EngineAdapter {
+  recordsTx<T>(schema: Schema, fn: (r: Records) => Promise<T>): Promise<T>;
+  migrateRecords(schema: Schema, tenantId: string): Promise<{ version: number; applied: number[] }>;
+}
+export const isRecordsNative = (a: EngineAdapter): a is RecordsNative => typeof (a as Partial<RecordsNative>).recordsTx === 'function' && typeof (a as Partial<RecordsNative>).migrateRecords === 'function';
+/** The SQL dialect of an engine (undefined: not a SQL engine). */
+export function dialectFor(engine: StoreConfig['engine']): SqlDialect | undefined {
+  return engine === 'postgres' ? postgresDialect : engine === 'mysql' ? mysqlDialect : engine === 'mssql' ? mssqlDialect : undefined;
+}
+
 export function defaultAdapterFor(cfg: StoreConfig): EngineAdapter {
   if (cfg.engine === 'postgres') return new PostgresAdapter(cfg.connection as string);
   if (cfg.engine === 'mysql') return new MySqlAdapter(cfg.connection as string);
+  if (cfg.engine === 'mssql') return new MssqlAdapter(cfg.connection as string | MssqlConnection);
   throw new HttpError(501, 'engine_not_available', `${cfg.engine} stores are not supported yet.`);
 }
 
@@ -124,6 +138,7 @@ export function defaultMigratorFor(cfg: StoreConfig): EngineAdapter | undefined 
   if (!cfg.migrator) return undefined;
   if (cfg.engine === 'postgres') return new PostgresAdapter(cfg.migrator as string, { max: 1 });
   if (cfg.engine === 'mysql') return new MySqlAdapter(cfg.migrator as string, { max: 1 });
+  if (cfg.engine === 'mssql') return new MssqlAdapter(cfg.migrator as string | MssqlConnection, { max: 1 });
   throw new HttpError(501, 'engine_not_available', `${cfg.engine} stores are not supported yet.`);
 }
 
@@ -227,9 +242,9 @@ export class StoreManager {
     const adapter = this.adapter(cfg, tenantId);
     const key = `${cfg.id}:${tenantId}`;
     let r = this.ready.get(key);
-    if (!r && adapter instanceof SheetsStore) {
-      // a Google Sheet: tabs from the records schema (no SQL), one atomic batchUpdate per step
-      if (!this.o.schema) throw new HttpError(422, 'engine_not_supported', 'This app cannot keep its data in a Google Sheet yet.');
+    if (!r && isRecordsNative(adapter)) {
+      // a Google Sheet (tabs, one atomic batchUpdate per step) or MongoDB (collections and indexes): from the records schema
+      if (!this.o.schema) throw new HttpError(422, 'engine_not_supported', `This app cannot keep its data in ${adapter.engine === 'sheets' ? 'a Google Sheet' : 'MongoDB'} yet.`);
       r = adapter.migrateRecords(this.o.schema, tenantId).then(() => {});
       this.ready.set(key, r);
       r.catch(() => this.ready.delete(key));
@@ -285,7 +300,9 @@ export class StoreManager {
             const c = (await this.o.resolver.resolve(tenantId, this.o.manifest.slug)).connection as { spreadsheetId: string; accessToken: string };
             return { spreadsheetId: c.spreadsheetId, accessToken: c.accessToken };
           }, this.o.sheetsClient) })
-      : (this.o.adapterFor ?? defaultAdapterFor)(cfg);
+      : cfg.engine === 'mongodb' && !this.o.adapterFor
+        ? new MongoStore(cfg.connection as string | MongoConnection, { prefix: this.o.manifest.tablePrefix })
+        : (this.o.adapterFor ?? defaultAdapterFor)(cfg);
     this.adapters.set(cfg.id, a);
     while (this.adapters.size > (this.o.maxStores ?? 50)) {
       const [oldId, old] = this.adapters.entries().next().value as [string, EngineAdapter];
@@ -301,7 +318,8 @@ export class StoreManager {
     if (!m) {
       const schema = this.o.schema;
       if (schema && schema.prefix !== this.o.manifest.tablePrefix) throw new Error(`schema prefix "${schema.prefix}" differs from the manifest's "${this.o.manifest.tablePrefix}"`);
-      m = schema && (engine === 'postgres' || engine === 'mysql') ? Promise.resolve(schemaMigrations(schema, engine === 'mysql' ? mysqlDialect : postgresDialect)) : loadMigrations(this.o.migrationsDir, engine);
+      const d = dialectFor(engine);
+      m = schema && d ? Promise.resolve(schemaMigrations(schema, d)) : loadMigrations(this.o.migrationsDir, engine);
       this.migrations.set(engine, m);
     }
     return m;

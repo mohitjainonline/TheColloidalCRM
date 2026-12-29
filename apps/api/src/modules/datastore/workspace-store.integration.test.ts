@@ -44,14 +44,14 @@ test('WORKSPACE STORE (MySQL): customers, products and apps keep their data in t
   const base = { engine: 'mysql', host: '127.0.0.1', port: Number(u.port), database, user: decodeURIComponent(u.username), password: decodeURIComponent(u.password), tlsMode: 'require' };
 
   assert.equal((await call('POST', '/v1/data-store', t.accessToken, { ...base, password: 'wrong' })).json().error.code, 'datastore_auth_failed');
-  assert.equal((await call('POST', '/v1/data-store', t.accessToken, { ...base, engine: 'mssql' })).statusCode, 400);
+  assert.equal((await call('POST', '/v1/data-store', t.accessToken, { ...base, engine: 'oracle' })).statusCode, 400);
   const ok = await call('POST', '/v1/data-store', t.accessToken, base);
   assert.equal(ok.statusCode, 201, ok.body);
   assert.deepEqual([ok.json().engine, ok.json().database_name, ok.json().schema_version], ['mysql', database, 0]);
   assert.ok(!ok.body.includes(base.password));
   assert.equal((await call('POST', '/v1/data-store', t.accessToken, base)).statusCode, 409);   // one workspace store
   const info = (await call('GET', '/v1/data-store', t.accessToken)).json();
-  assert.deepEqual(info.supportedEngines, ['postgres', 'mysql']);
+  assert.deepEqual(info.supportedEngines, ['postgres', 'mysql', 'mssql', 'mongodb']);
   assert.equal(info.store.engine, 'mysql');
   assert.equal((await call('POST', '/v1/data-store/check', t.accessToken)).json().ok, true);
   assert.equal((await call('POST', '/v1/data-store/upgrade', t.accessToken)).statusCode, 404);  // core's schema is PostgreSQL only
@@ -79,7 +79,7 @@ test('WORKSPACE STORE (MySQL): customers, products and apps keep their data in t
   assert.deepEqual(rows, [{ engine: 'mysql', app_slug: null }]);
 });
 
-test('WORKSPACE STORE (MySQL): refused while customers and products are still in core; the database allows only PG/MySQL at workspace level', { skip }, async () => {
+test('WORKSPACE STORE (MySQL): refused while customers and products are still in core; the database allows only the known engines at workspace level', { skip }, async () => {
   legacy = await coreWithInventory({ dataStoreHooks: { exemptHosts: ['127.0.0.1'], rateLimit: 100 } });
   const u = new URL(MY!);
   const t = await signup(legacy.core, 'wsold');
@@ -88,6 +88,7 @@ test('WORKSPACE STORE (MySQL): refused while customers and products are still in
     payload: { engine: 'mysql', host: '127.0.0.1', port: Number(u.port), database, user: decodeURIComponent(u.username), password: decodeURIComponent(u.password), tlsMode: 'require' } });
   assert.equal(r.statusCode, 409, r.body);
   assert.equal(r.json().error.code, 'master_data_in_core');
-  // migrations 034 + 035: Sheets is allowed at workspace level since phase 2; MSSQL / Mongo come later
-  await assert.rejects(legacy.admin.query(`INSERT INTO data_stores (tenant_id, engine) VALUES ($1, 'mssql')`, [t.tenantId]), /data_stores_workspace_engine/);
+  // migrations 034-036: PostgreSQL, MySQL, Google Sheet, SQL Server and MongoDB at workspace level; nothing else
+  await assert.rejects(legacy.admin.query(`INSERT INTO data_stores (tenant_id, engine) VALUES ($1, 'oracle')`, [t.tenantId]), /data_stores_(workspace_engine|engine_check)/);
+  await assert.rejects(legacy.admin.query(`INSERT INTO data_stores (tenant_id, engine) VALUES ($1, 'mongo')`, [t.tenantId]), /data_stores_(workspace_engine|engine_check)/);
 });

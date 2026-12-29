@@ -29,7 +29,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: [],
   tablePrefix: 'prd_',
-  engines: ['postgres', 'mysql', 'sheets'],
+  engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
   // a quote needs the customer's group (customers are core's) and the business's time zone (today's date)
   permissions: ['core:customers_read', 'core:workspace_read'],
   provides: OPS,

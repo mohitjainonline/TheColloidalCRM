@@ -16,7 +16,7 @@ export interface AppInfo {
   /** 'core': still served by the old routes inside core; 'container': its own container, reached through the gateway (/v1/apps/<slug>/*) */
   runtime: 'core' | 'container';
   /** Store engines the app supports (its manifest's `engines`); default postgres. Google Sheets is offered only where listed. */
-  engines?: ('postgres' | 'mysql' | 'sheets')[];
+  engines?: ('postgres' | 'mysql' | 'sheets' | 'mssql' | 'mongodb')[];
   /** Developer-only (sample apps): offered only when listed in DEV_APPS, never by DEFAULT_APPS=all. */
   devOnly?: boolean;
   /** Container apps (from their manifest): internal operations they serve, scopes they may call, events they emit / consume. */
@@ -40,7 +40,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // its own container since N2 step 3 (apps/customers): a workspace with settings.customersIn = 'app' (always together with
   // productsIn = 'app') keeps customers and groups there; the others stay in core's database until moved (step 4).
   // Core keeps the public addresses (/v1/customers, /v1/customer-groups, /internal/core/customers) and forwards.
-  { slug: 'customers', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: [],
+  { slug: 'customers', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'], permissions: [],
     visibility: [{ key: 'customers', label: 'Customers, and their orders, invoices, payments and chats' }],
     emits: ['customer.created', 'customer.updated', 'customer.deleted'],
     // same as apps/customers/src/manifest.ts OPS (core calls them; people and other apps keep core's addresses)
@@ -54,7 +54,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Customers page', 'Customer groups', 'Contacts and addresses'] },
   // its own container since N2 step 2 (apps/products): a workspace with settings.productsIn = 'app' keeps products there;
   // the others stay in core's database until they are moved (step 4). Core keeps the public addresses and forwards.
-  { slug: 'products', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:workspace_read'],
+  { slug: 'products', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'], permissions: ['core:customers_read', 'core:workspace_read'],
     emits: ['product.created', 'product.updated', 'product.deleted'],
     // same as apps/products/src/manifest.ts OPS (core calls them; people and other apps keep core's addresses)
     provides: [
@@ -68,7 +68,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Products page', 'Price lists', 'Customer-specific prices'] },
   // Orders, GST invoices, payments, ledger and stock: one app in its own container (apps/inventory, stage 13). Replaces the
   // former Orders and Invoices & ledger apps (their subscriptions moved here in migration 015).
-  { slug: 'inventory', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read'],
+  { slug: 'inventory', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'], permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read'],
     emits: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received'], consumes: ['product.created'],
     userPermissions: [{ key: 'inventory.opening_stock', label: 'Enter opening stock', roles: ['admin', 'inventory_manager'] }],
     // same as apps/inventory/src/manifest.ts (operations for WhatsApp, AI, payments and core)
@@ -80,14 +80,14 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Orders page with approvals and status', 'Invoices & payments page with GST PDFs', 'Customer ledger and outstanding', 'Stock page (optional stock check on orders)'],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'Orders', path: '/orders', icon: '🧾' }, { label: 'Invoices & payments', path: '/invoices', icon: '💰' }, { label: 'Stock', path: '/stock', icon: '📦' }] } },
   // its own container (apps/payments, P16); the Razorpay keys stay in core's vault and are read through the internal API
-  { slug: 'payments', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'core:pay_links', 'core:notify', 'inventory:read', 'inventory:record_payment', 'whatsapp:send'],
+  { slug: 'payments', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'], permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'core:pay_links', 'core:notify', 'inventory:read', 'inventory:record_payment', 'whatsapp:send'],
     provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }, { name: 'checkout', scope: 'payments:checkout', write: false }, { name: 'submit_utr', scope: 'payments:submit_utr', write: true }, { name: 'chat_utr', scope: 'payments:chat_utr', write: true }, { name: 'pay_link', scope: 'payments:pay_link', write: true }, { name: 'setup', scope: 'payments:setup' }],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'Payments', path: '/', icon: '💳' }, { label: 'UPI settings', path: '/upi/settings', icon: '⚙️' }] },
     name: 'Online payments', icon: '💳', tagline: 'Send payment links. Get paid faster.', setup: 'connect', connectKind: 'payment', dependsOn: ['inventory'], priceMonthlyInr: 199, trialDays: 14,
     description: 'Collect invoice payments by UPI straight into your own UPI ID (free; you confirm each payment by its UTR), or through your own Razorpay account (recorded automatically).',
     adds: ['UPI request on invoices: pay page, QR, WhatsApp message', 'UTR check with approve / reject and history', 'Payments dashboard', 'Razorpay payment links (optional)'] },
   // its own container (apps/whatsapp, P17); core keeps Meta's one webhook address and the number registry
-  { slug: 'whatsapp', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+  { slug: 'whatsapp', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
     permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr', 'payments:pay_link', 'helpdesk:create'],
     provides: [{ name: 'inbound', scope: 'whatsapp:inbound', write: true }, { name: 'flush', scope: 'whatsapp:flush', write: true }, { name: 'send_text', scope: 'whatsapp:send', write: true }, { name: 'catalog_sync', scope: 'whatsapp:catalog_sync', write: true }, { name: 'lead_thread', scope: 'whatsapp:lead', write: true }, { name: 'lead_send', scope: 'whatsapp:lead', write: true },
       { name: 'ticket_thread', scope: 'whatsapp:ticket', write: true }, { name: 'ticket_send', scope: 'whatsapp:ticket', write: true }, { name: 'ticket_templates', scope: 'whatsapp:ticket' },
@@ -97,14 +97,14 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     description: 'Customers message your business number; known customers can place orders by chat. Uses your own WhatsApp Business number.',
     adds: ['Chats page', 'Customers can order by sending a message', 'Reply to customers from here', 'Message templates (English + Hindi ready-made): approved by Meta, sent any time'] },
   // its own container (apps/ai, P18); the AI connections (keys) stay in core's vault
-  { slug: 'ai', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
+  { slug: 'ai', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'], permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
     provides: [{ name: 'email_assist', scope: 'ai:email_assist', write: true }, { name: 'lead_assist', scope: 'ai:lead_assist', write: true }, { name: 'marketing_assist', scope: 'ai:marketing_assist', write: true }, { name: 'helpdesk_assist', scope: 'ai:helpdesk_assist', write: true }, { name: 'setup_assist', scope: 'ai:setup_assist', write: true }, { name: 'workflow_assist', scope: 'ai:workflow_assist', write: true }],   // N7 / N4 / N5 / N10: the Email and Leads apps' AI help, for the person who asks
     name: 'AI assistant', icon: '✨', tagline: 'Ask in plain words. Turn messages into orders.', setup: 'connect', connectKind: 'ai', dependsOn: [], priceMonthlyInr: 299, trialDays: 14,
     description: 'Your own AI account: one "Connect with OpenRouter" button (Claude, Gemini, OpenAI), or your own OpenAI / Claude / Gemini / Azure key. Ask questions like "Sharma ka balance?", or paste a customer message and get an order draft to approve.',
     adds: ['Assistant page', 'Order drafts from customer messages', 'Customer summaries'] },
   // its own container (apps/email, N7): the business's own mailbox (IMAP / SMTP; password sealed by core's vault); only an
   // index is kept in the business's store, full mail is read from the mail server when opened
-  { slug: 'email', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail', 'helpdesk:create', 'helpdesk:mail'],
+  { slug: 'email', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'], permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail', 'helpdesk:create', 'helpdesk:mail'],
     provides: [{ name: 'setup', scope: 'email:setup' }, { name: 'sync', scope: 'email:sync', write: true }, { name: 'lead_threads', scope: 'email:lead', write: true }, { name: 'lead_fill', scope: 'email:lead' }, { name: 'lead_send', scope: 'email:lead', write: true }, { name: 'ticket_threads', scope: 'email:ticket' }, { name: 'ticket_send', scope: 'email:ticket', write: true },
       { name: 'mkt_send', scope: 'email:marketing', write: true }, { name: 'mkt_status', scope: 'email:marketing' }],
     userPermissions: [
@@ -118,7 +118,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     description: 'Connect your business mailbox (Gmail, Zoho, Outlook, Hostinger, GoDaddy or any IMAP/SMTP) and read, reply and send from One. Mail is linked to your customers; each salesperson sees their customers\' mail, the owner the whole mailbox. AI drafts replies and templates with your own AI key; templates fill in names, invoices and UPI payment links.',
     adds: ['Email inbox: folders, threads, search, attachments', 'Reply, forward, send later, signature', 'Templates with variables ({{customer.name}}, {{pay_link}} …)', 'AI reply drafts, summaries and templates (with the AI assistant)', 'Mail on each customer'] },
   // its own container (apps/leads, N4): leads from every source, pipeline, assignment rules, follow-ups, dynamic forms
-  { slug: 'leads', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+  { slug: 'leads', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
     permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist', 'whatsapp:lead', 'email:lead'],
     provides: [{ name: 'setup', scope: 'leads:setup' }, { name: 'hook', scope: 'leads:inbound', write: true }, { name: 'form_page', scope: 'leads:inbound' }, { name: 'form_submit', scope: 'leads:inbound', write: true },
       { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'call_status', scope: 'leads:inbound', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'wf_lead', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' },
@@ -137,7 +137,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Leads list and pipeline (kanban)', 'Lead Sources: webhook, CSV, web form, WhatsApp, email, IndiaMART, Facebook / Instagram lead ads', 'Assignment rules by product, source or city', 'Follow-ups, reminders and escalation', 'Your own fields and public forms', 'Won → customer'] },
   // its own container (apps/helpdesk, N10): the business's own customers' tickets (WhatsApp, email, web form, by hand),
   // assignment + SLA with escalation, replies on WhatsApp / email, feedback (CSAT after a ticket / delivery, NPS)
-  { slug: 'helpdesk', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+  { slug: 'helpdesk', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
     permissions: ['core:customers_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'inventory:read', 'whatsapp:ticket', 'email:ticket', 'ai:helpdesk_assist'],
     provides: [{ name: 'setup', scope: 'helpdesk:setup' }, { name: 'form_page', scope: 'helpdesk:inbound' }, { name: 'form_submit', scope: 'helpdesk:inbound', write: true }, { name: 'tick', scope: 'helpdesk:tick', write: true },
       { name: 'from_whatsapp', scope: 'helpdesk:create', write: true }, { name: 'from_email', scope: 'helpdesk:create', write: true }, { name: 'wf_ticket', scope: 'helpdesk:create', write: true }, { name: 'mail_rules', scope: 'helpdesk:mail' }, { name: 'mail_in', scope: 'helpdesk:mail', write: true }, { name: 'count', scope: 'helpdesk:read' }],
@@ -153,7 +153,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     description: 'Every complaint or question from your customers as a ticket: from a WhatsApp chat (a button, or a keyword you choose), a mail, your own web form, or by hand after a call. Each category has its time to reply and to solve; late tickets go up to the manager. Reply on WhatsApp or email from the ticket, with AI drafts. After a ticket is solved and after an order is delivered, One asks the customer for a rating on WhatsApp; a bad rating opens a ticket by itself.',
     adds: ['Tickets from WhatsApp, email, your web form or by hand', 'Categories with their own reply / solve time (SLA) and team', 'Assignment rules, escalation to the manager', 'Reply on WhatsApp / email from the ticket, AI drafts', 'Ratings after a ticket and after delivery; NPS', 'Dashboard: open, late, by category / person, ratings'] },
   // its own container (apps/workflow, N21): trigger -> conditions -> steps over the other apps' own events and operations
-  { slug: 'workflow', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+  { slug: 'workflow', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
     permissions: ['core:customers_read', 'core:workspace_read', 'core:notify', 'core:vault', 'inventory:read', 'payments:pay_link',
       'whatsapp:send', 'whatsapp:marketing', 'whatsapp:lead', 'email:ticket', 'email:lead', 'ai:workflow_assist', 'leads:create', 'helpdesk:create'],
     provides: [{ name: 'tick', scope: 'workflow:tick', write: true }, { name: 'count', scope: 'workflow:read' }],
@@ -165,7 +165,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     adds: ['Triggers from WhatsApp, Leads, Inventory, Payments, Helpdesk, or a time', 'Conditions: words, customer group, lead stage / source / field, amount, time', 'Steps: WhatsApp, email, AI reply, lead, ticket, bell, webhook, wait', 'Ready recipes: rating after delivery, payment reminder, lead welcome, price list reply', 'Dry run, run log, loop guard, hourly limits, once per customer'] },
   // its own container (apps/marketing, N5 + N6 marketing agent): segments of customers / leads, WhatsApp and email
   // campaigns (consent kept by the WhatsApp app, unsubscribe here), approval, pace, results; AI with the person's key
-  { slug: 'marketing', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'],
+  { slug: 'marketing', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
     permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'customers:read', 'inventory:read', 'leads:marketing', 'whatsapp:marketing', 'email:marketing', 'ai:marketing_assist'],
     provides: [{ name: 'tick', scope: 'marketing:tick', write: true }, { name: 'unsub_page', scope: 'marketing:inbound' }, { name: 'unsubscribe', scope: 'marketing:inbound', write: true }],
     userPermissions: [
@@ -177,7 +177,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     description: 'Pick the right people (customers who have not ordered for 60 days, who bought paint, leads that are interested…) and send them a WhatsApp template or an email, now or later. WhatsApp\'s rules and unsubscribes are kept for you; big campaigns wait for the owner\'s OK. See who got it, read it and replied, and the orders and won leads that followed. The AI writes the text in Hindi, English or Hinglish and suggests ideas for coming festivals, with your own AI key.',
     adds: ['Segments of customers (with what they bought) and leads', 'WhatsApp and email campaigns, scheduled and paced', 'Approval for big campaigns, unsubscribe list', 'Results: delivered, read, replies, orders, won leads; A/B', 'AI campaign text, segments from plain words, festival calendar'] },
   // its own container (apps/webhooks, P19): consumes every public event from the bus; secrets sealed by core's vault
-  { slug: 'webhooks', runtime: 'container', engines: ['postgres', 'mysql', 'sheets'], permissions: ['core:vault'],
+  { slug: 'webhooks', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'], permissions: ['core:vault'],
     provides: [{ name: 'deliver', scope: 'webhooks:deliver', write: true }, { name: 'counts', scope: 'webhooks:read' }],
     consumes: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received', 'whatsapp.unknown_contact',
       'customer.created', 'customer.updated', 'customer.deleted', 'product.created', 'product.updated', 'product.deleted'],

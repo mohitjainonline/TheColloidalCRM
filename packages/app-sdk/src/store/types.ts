@@ -1,4 +1,4 @@
-export type Engine = 'postgres' | 'mysql' | 'sheets';
+export type Engine = 'postgres' | 'mysql' | 'sheets' | 'mssql' | 'mongodb';
 
 /** Where one tenant's data for one app lives. Resolved by core (data_stores) and handed to the app. */
 export interface StoreConfig {

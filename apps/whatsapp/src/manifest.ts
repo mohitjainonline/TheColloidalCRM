@@ -11,7 +11,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: ['inventory'],
   tablePrefix: 'wa_',
-  engines: ['postgres', 'mysql', 'sheets'],
+  engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
   // customers, products and prices are core's; the access token comes from core's vault; orders are the Inventory app's
   permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:whatsapp_connections_read', 'core:notify', 'inventory:create_order', 'inventory:read', 'payments:chat_utr', 'payments:pay_link', 'helpdesk:create'],
   // core receives Meta's webhook (one address for the platform) and forwards each workspace's part; its worker asks for retries

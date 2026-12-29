@@ -11,7 +11,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: [],
   tablePrefix: 'ai_',
-  engines: ['postgres', 'mysql', 'sheets'],
+  engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
   // keys from core's vault; customers/products matched by core; balances and orders are the Inventory app's
   permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:ai_connections', 'inventory:read', 'inventory:create_order', 'inventory:update_order'],
   // N7: the Email app's AI help (drafts, summaries, templates, order drafts) for the person who asks

@@ -15,7 +15,7 @@ export const manifestSchema = z.object({
   dependsOn: z.array(slug).default([]),
   /** Every table of the app (bookkeeping tables too) starts with this, so several apps can share one store. */
   tablePrefix: z.string().regex(/^[a-z][a-z0-9]{1,5}_$/, '2-6 lowercase letters/digits then "_", like "ord_"'),
-  engines: z.array(z.enum(['postgres', 'mysql', 'sheets'])).min(1),
+  engines: z.array(z.enum(['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'])).min(1),
   permissions: z.array(scope).default([]),
   /** N1: permissions for PEOPLE that this app checks with requirePerm (e.g. "inventory.opening_stock"); shown in Settings → Roles
    *  under the app's name. `roles`: system roles that get it by default. Keys start with "<slug>.". */

@@ -18,11 +18,11 @@ function AppStores() {
   const where = (slug: string) => {
     const own = info?.apps?.find((s: any) => s.app_slug === slug);
     if (!own) return 'Hosted by One (free, backed up nightly)';
-    return own.engine === 'sheets' ? 'Your Google Sheet' : own.engine === 'mysql' ? 'Your MySQL database' : 'Your PostgreSQL database';
+    return ({ sheets: 'Your Google Sheet', mysql: 'Your MySQL database', mssql: 'Your SQL Server database', mongodb: 'Your MongoDB database' } as Record<string, string>)[own.engine] ?? 'Your PostgreSQL database';
   };
   return (<div className="panel">
     <h3 style={{ marginTop: 0 }}>Each app&apos;s data</h3>
-    <p className="muted">Every app can keep its data in a different place: <b>hosted by One</b> (free), <b>your own PostgreSQL</b>, <b>your own MySQL 8</b> or <b>a Google Sheet in your Drive</b>. MongoDB and SQL Server: coming soon.</p>
+    <p className="muted">Every app can keep its data in a different place: <b>hosted by One</b> (free), <b>your own PostgreSQL</b>, <b>your own MySQL 8</b>, <b>your own SQL Server</b> (2019+, Azure SQL), <b>your own MongoDB</b> (Atlas or a replica set) or <b>a Google Sheet in your Drive</b>.</p>
     {!apps.length ? <p className="muted">No apps yet. Add apps from Apps.</p>
       : <table><tbody>{apps.map((p) => <tr key={p.slug}><td><b>{p.name}</b></td><td>{where(p.slug)}</td>
         <td style={{ textAlign: 'right' }}><button className="ghost small" onClick={() => setDbFor(p)}>Change</button></td></tr>)}</tbody></table>}

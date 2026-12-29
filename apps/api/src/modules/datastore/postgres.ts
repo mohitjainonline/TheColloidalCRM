@@ -3,7 +3,7 @@ import { Client, type ClientConfig } from 'pg';
 import { resolvePublicHost, type Lookup } from '../common/net-safety.js';
 
 export interface StoreInput { host: string; port: number; database: string; user: string; password: string; tlsMode: 'verify' | 'require' }
-export type Category = 'invalid_host' | 'unreachable' | 'tls_failed' | 'auth_failed' | 'database_missing' | 'failed';
+export type Category = 'invalid_host' | 'unreachable' | 'tls_failed' | 'auth_failed' | 'database_missing' | 'needs_replica_set' | 'failed';
 export type TestResult =
   | { ok: true; latencyMs: number; serverVersion: string; canCreateTables: boolean }
   | { ok: false; category: Category; message: string };
@@ -17,6 +17,7 @@ const MESSAGES: Record<Category, string> = {
   tls_failed: 'The secure (TLS) connection failed. Your server must support TLS with a valid certificate, or choose "require" if it uses a self-signed one.',
   auth_failed: 'The database rejected the user name or password.',
   database_missing: 'That database name does not exist on the server.',
+  needs_replica_set: 'The connection test failed.',
   failed: 'The connection test failed.'
 };
 const fail = (category: Category): TestResult => ({ ok: false, category, message: MESSAGES[category] });

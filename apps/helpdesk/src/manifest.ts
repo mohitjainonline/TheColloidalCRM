@@ -34,7 +34,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: ['customers'],
   tablePrefix: 'hd_',
-  engines: ['postgres', 'mysql', 'sheets'],
+  engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
   // the customer behind a ticket; their orders / invoices (Inventory); the team for routing and escalation; the bell;
   // replies on WhatsApp / email through those apps; AI help with the business's own AI key
   permissions: ['core:customers_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'inventory:read', 'whatsapp:ticket', 'email:ticket', 'ai:helpdesk_assist'],

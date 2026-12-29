@@ -39,7 +39,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: ['customers'],
   tablePrefix: 'ld_',
-  engines: ['postgres', 'mysql', 'sheets'],
+  engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
   // sealed secrets (webhook / IndiaMART keys); Won → customer; products asked about; the team for routing and escalation;
   // the bell; AI help with the person's own AI key
   permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist', 'whatsapp:lead', 'email:lead'],

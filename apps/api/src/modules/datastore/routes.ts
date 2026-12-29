@@ -8,6 +8,9 @@ import { audit } from '../common/helpers.js';
 import type { ClientConfig } from 'pg';
 import { connectionConfig, testPostgres, type StoreInput, type TestHooks, type TestResult } from './postgres.js';
 import { testMysql } from './mysql.js';
+import { testMssql } from './mssql.js';
+import { testMongo } from './mongodb.js';
+import { ENGINE_LABEL } from './app-stores.js';
 import { provisionStore, type TenantProfile } from './provision.js';
 import { latestSchemaVersion, type DataRouter } from './router.js';
 import { appBySlug, isOffered } from '../marketplace/registry.js';
@@ -20,13 +23,18 @@ import type { ProductsPlace } from '../apps-clients/products.js';
 import type { CustomersPlace } from '../apps-clients/customers.js';
 
 const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
-const SUPPORTED = ['postgres', 'mysql'] as const;
+const SUPPORTED = ['postgres', 'mysql', 'mssql', 'mongodb'] as const;   // D-Any phase 5: SQL Server and MongoDB (apps' data only, as MySQL)
+type FormEngine = typeof SUPPORTED[number];
+const DEFAULT_PORT: Record<FormEngine, number> = { postgres: 5432, mysql: 3306, mssql: 1433, mongodb: 27017 };
+/** The connection test of each engine a person can type in. */
+const testStore = (engine: FormEngine, b: StoreInput, hooks?: TestHooks): Promise<TestResult> =>
+  engine === 'mysql' ? testMysql(b, hooks) : engine === 'mssql' ? testMssql(b, hooks) : engine === 'mongodb' ? testMongo(b, hooks) : testPostgres(b, hooks);
 const SHEETS_MAX_ROWS = 20_000;   // the SDK's Sheets adapter refuses writes above this per tab (records/sheets.ts maxRowsPerTab) // D-Any: the workspace's one store; sheets, mssql, mongo follow (docs/d-any-design.md)
 
 const body = z.object({
   engine: z.string(),
   host: z.string().trim().min(1).max(255),
-  port: z.coerce.number().int().min(1).max(65535).optional(),   // default: 5432 (Postgres), 3306 (MySQL)
+  port: z.coerce.number().int().min(1).max(65535).optional(),   // default: 5432 (Postgres), 3306 (MySQL), 1433 (SQL Server), 27017 (MongoDB)
   database: z.string().trim().regex(/^[A-Za-z0-9_.$-]{1,63}$/, 'Database name: letters, digits, _ . $ - only'),
   user: z.string().min(1).max(63),
   password: z.string().min(1).max(500),
@@ -49,18 +57,17 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     if (typeof cfg === 'string') throw new AppError(422, 'datastore_invalid_host', 'That host is not allowed.');
     return cfg;
   };
-  const parse = (raw: unknown): StoreInput & { engine: 'postgres' | 'mysql' } => {
+  const parse = (raw: unknown): StoreInput & { engine: FormEngine } => {
     const b = body.parse(raw);
     if (!(SUPPORTED as readonly string[]).includes(b.engine)) throw badRequest(`Engine '${b.engine}' is not available yet. Available: ${SUPPORTED.join(', ')}`);
-    const engine = b.engine as 'postgres' | 'mysql';
-    return { ...b, port: b.port ?? (engine === 'mysql' ? 3306 : 5432), engine };
+    const engine = b.engine as FormEngine;
+    return { ...b, port: b.port ?? DEFAULT_PORT[engine], engine };
   };
-  /** An app's own database: Postgres, or MySQL 8 when the app supports it (R9). */
-  const parseForApp = (raw: unknown, a: { name: string; engines?: string[] }): StoreInput & { engine: 'postgres' | 'mysql' } => {
-    const b = body.parse(raw);
-    if (b.engine !== 'postgres' && b.engine !== 'mysql') throw badRequest(`Engine '${b.engine}' is not available yet. Available: postgres, mysql`);
-    if (!(a.engines ?? ['postgres']).includes(b.engine)) throw new AppError(422, 'engine_not_supported', `${a.name} cannot keep its data in ${b.engine === 'mysql' ? 'MySQL' : b.engine}.`);
-    return { ...b, port: b.port ?? (b.engine === 'mysql' ? 3306 : 5432), engine: b.engine };
+  /** An app's own database: Postgres, or MySQL 8 / SQL Server / MongoDB when the app supports it (R9, D-Any phase 5). */
+  const parseForApp = (raw: unknown, a: { name: string; engines?: string[] }): StoreInput & { engine: FormEngine } => {
+    const b = parse(raw);
+    if (!(a.engines ?? ['postgres']).includes(b.engine)) throw new AppError(422, 'engine_not_supported', `${a.name} cannot keep its data in ${ENGINE_LABEL[b.engine] ?? b.engine}.`);
+    return b;
   };
 
   app.get('/v1/data-store', { preHandler: guard }, async (req) => ({
@@ -75,29 +82,29 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     hostedHasData: !!(await d.hosted?.row(req.user.tid).catch(() => undefined))
   }));
 
-  // a connection test only (nothing is saved): Postgres, or MySQL 8 for an app's own database (R9)
+  // a connection test only (nothing is saved): PostgreSQL, MySQL 8, SQL Server or MongoDB
   app.post('/v1/data-store/test', { preHandler: guard }, async (req) => {
-    const b = parseForApp(req.body, { name: 'This app', engines: ['postgres', 'mysql'] });
+    const b = parse(req.body);
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
-    return b.engine === 'mysql' ? testMysql(b, d.hooks) : testPostgres(b, d.hooks);
+    return testStore(b.engine, b, d.hooks);
   });
 
   app.post('/v1/data-store', { preHandler: guard }, async (req, reply) => {
     const b = parse(req.body);
-    // D-Any: a MySQL workspace store holds the apps' data only, so core's own customers / products must already be in the
-    // Customers and Products apps (which then keep them in that MySQL), and nothing may be in One's hosted database yet
-    // (moving everything there is a later phase: it would otherwise be left behind unseen).
-    if (b.engine === 'mysql') {
+    // D-Any: a MySQL / SQL Server / MongoDB workspace store holds the apps' data only, so core's own customers / products
+    // must already be in the Customers and Products apps (which then keep them there), and nothing may be in One's hosted
+    // database yet (that is what "Move everything" is for: it would otherwise be left behind unseen).
+    if (b.engine !== 'postgres') {
       if (!(await d.customers?.inApp(req.user.tid)) || !(await d.products?.inApp(req.user.tid)))
-        throw new AppError(409, 'master_data_in_core', 'Your customers and products must move to the Customers and Products apps before your workspace can use MySQL.');
+        throw new AppError(409, 'master_data_in_core', `Your customers and products must move to the Customers and Products apps before your workspace can use ${ENGINE_LABEL[b.engine]}.`);
       if (await d.hosted?.row(req.user.tid)) throw new AppError(409, 'hosted_has_data', 'Your apps already keep data in One\'s database. Use "Move everything" to copy it into your database and switch in one step.');
     }
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
-    const t: TestResult = b.engine === 'mysql' ? await testMysql(b, d.hooks) : await testPostgres(b, d.hooks);
+    const t: TestResult = await testStore(b.engine, b, d.hooks);
     if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
-    if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', b.engine === 'mysql' ? 'This database user needs permission to create tables, so your apps can set themselves up.' : 'This database user needs permission to create tables in the public schema.');
+    if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', b.engine !== 'postgres' ? `This database user needs permission to create ${b.engine === 'mongodb' ? 'collections' : 'tables'}, so your apps can set themselves up.` : 'This database user needs permission to create tables in the public schema.');
     const id = randomUUID();
-    // Postgres: core's own tables are installed/updated in THEIR database; MySQL: each app sets up its own tables on first use
+    // Postgres: core's own tables are installed/updated in THEIR database; MySQL / SQL Server / MongoDB: each app sets up its own tables on first use
     const schemaVersion = b.engine === 'postgres' ? (await provisionStore(await configFor(b), await profileOf(req.user.tid))).schemaVersion : 0;
     const row = await withTenant(d.pool, req.user.tid, async (c) => {
       if ((await c.query(`SELECT 1 FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rowCount) throw new AppError(409, 'datastore_exists', 'A database is already connected. Disconnect it first.');
@@ -128,7 +135,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     }
     const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
     const input = { host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred };
-    const t = cur.engine === 'mysql' ? await testMysql(input, d.hooks) : await testPostgres(input, d.hooks);
+    const t = await testStore((SUPPORTED as readonly string[]).includes(cur.engine) ? cur.engine as FormEngine : 'postgres', input, d.hooks);
     await withTenant(d.pool, req.user.tid, (c) => c.query(
       `UPDATE data_stores SET status=$2, last_checked_at=now(), last_error=$3, server_version=COALESCE($4, server_version) WHERE id=$1`,
       [cur.id, t.ok ? 'connected' : 'error', t.ok ? null : t.category, t.ok ? t.serverVersion : null]));
@@ -186,7 +193,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   app.post('/v1/data-store/move', { preHandler: guard }, async (req, reply) => {
     if (!moves) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
     const b = parse(req.body);
-    if (b.engine !== 'mysql') throw new AppError(422, 'move_target_not_supported', 'Moving everything works into MySQL 8 for now. A PostgreSQL database can be connected directly.');
+    if (b.engine === 'postgres') throw new AppError(422, 'move_target_not_supported', 'Moving everything works into MySQL 8, SQL Server or MongoDB. A PostgreSQL database can be connected directly.');
     if (!(await d.customers?.inApp(req.user.tid)) || !(await d.products?.inApp(req.user.tid)))
       throw new AppError(409, 'master_data_in_core', 'Your customers and products must move to the Customers and Products apps before everything can move to your own database.');
     const cur = await moves.current(req.user.tid);
@@ -194,10 +201,10 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     if (cur && cur.engine === b.engine && cur.host.toLowerCase() === b.host.toLowerCase() && cur.port === b.port && cur.database_name === b.database)
       throw new AppError(422, 'move_same_store', 'Your workspace already keeps its data in that database.');
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
-    const t: TestResult = await testMysql(b, d.hooks);
+    const t: TestResult = await testStore(b.engine, b, d.hooks);
     if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
     if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', 'This database user needs permission to create tables, so your apps can set themselves up.');
-    return reply.status(202).send(await moves.start(req.user.tid, req.user.sub, b, t.serverVersion));
+    return reply.status(202).send(await moves.start(req.user.tid, req.user.sub, { ...b, engine: b.engine }, t.serverVersion));
   });
   app.get('/v1/data-store/move', { preHandler: guard }, async (req) => ({ move: moves ? await moves.status(req.user.tid) : null }));
 
@@ -249,7 +256,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     await ownStore(req.user.tid, slug);
     const b = parseForApp(req.body, a);
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
-    const t: TestResult = b.engine === 'mysql' ? await testMysql(b, d.hooks) : await testPostgres(b, d.hooks);
+    const t: TestResult = await testStore(b.engine, b, d.hooks);
     if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
     if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', `This database user needs permission to create tables, so ${a.name} can set itself up.`);
     const id = randomUUID();
@@ -278,7 +285,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     if (!d.apps) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
     const b = parseForApp(req.body, a);
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
-    const t: TestResult = b.engine === 'mysql' ? await testMysql(b, d.hooks) : await testPostgres(b, d.hooks);
+    const t: TestResult = await testStore(b.engine, b, d.hooks);
     if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
     if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', `This database user needs permission to create tables, so ${a.name} can set itself up.`);
     const id = randomUUID();

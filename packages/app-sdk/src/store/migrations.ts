@@ -43,6 +43,22 @@ function bookkeepingSql(engine: Engine, p: string): string {
     CREATE TABLE IF NOT EXISTS ${p}sagas (id VARCHAR(255) PRIMARY KEY, type VARCHAR(255) NOT NULL, data JSON NOT NULL, status VARCHAR(32) NOT NULL, step INT NOT NULL DEFAULT 0, comp_from INT,
       results JSON NOT NULL, attempts INT NOT NULL DEFAULT 0, next_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), error TEXT,
       created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), KEY ${p}sagas_due (status, next_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;`;
+  if (engine === 'mssql') {
+    // SQL Server: no CREATE TABLE IF NOT EXISTS; each statement is its own batch (GO). Text keys use the binary collation
+    // of the records tables (records/sql.ts mssqlDialect).
+    const T = 'NVARCHAR(255) COLLATE Latin1_General_100_BIN2', X = 'NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2';
+    const make = (name: string, cols: string, extra = '') => `IF OBJECT_ID(N'${name}', N'U') IS NULL BEGIN CREATE TABLE "${name}" (${cols}); ${extra} END`;
+    return [
+      make(`${p}schema_version`, `version INT PRIMARY KEY, name ${T} NOT NULL, applied_at DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME()`),
+      make(`${p}store_owner`, `tenant_id ${T} PRIMARY KEY`),
+      make(`${p}outbox`, `id NVARCHAR(36) COLLATE Latin1_General_100_BIN2 PRIMARY KEY, tenant_id ${T} NOT NULL, event_type ${T} NOT NULL, payload ${X} NULL, created_at DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(), published_at DATETIME2(3) NULL`,
+        `CREATE INDEX "${p}outbox_pending" ON "${p}outbox" (published_at, id);`),
+      make(`${p}processed_events`, `event_id ${T} PRIMARY KEY, event_type ${T} NOT NULL, processed_at DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME()`),
+      make(`${p}idempotency`, `"key" ${T} PRIMARY KEY, result ${X} NULL, created_at DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME()`),
+      make(`${p}sagas`, `id ${T} PRIMARY KEY, type ${T} NOT NULL, data ${X} NOT NULL, status NVARCHAR(32) NOT NULL, step INT NOT NULL DEFAULT 0, comp_from INT NULL, results ${X} NOT NULL DEFAULT N'{}', attempts INT NOT NULL DEFAULT 0, next_at DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(), error ${X} NULL, created_at DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(), updated_at DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME()`,
+        `CREATE INDEX "${p}sagas_due" ON "${p}sagas" (status, next_at);`)
+    ].join('\nGO\n');
+  }
   if (engine !== 'postgres') throw new HttpError(501, 'engine_not_available', `${engine} stores are not supported yet.`);
   return `
     CREATE TABLE IF NOT EXISTS ${p}schema_version (version int PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());

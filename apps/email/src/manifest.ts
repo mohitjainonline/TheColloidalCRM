@@ -11,7 +11,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: ['customers'],
   tablePrefix: 'em_',
-  engines: ['postgres', 'mysql', 'sheets'],
+  engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
   // the mailbox password is sealed by core's vault; customers to link mail to; orders / invoices / pay links for
   // template variables; the AI app writes drafts with the person's own AI key; the bell for new mail
   permissions: ['core:vault', 'core:customers_read', 'core:workspace_read', 'core:notify', 'inventory:read', 'payments:pay_link', 'ai:email_assist', 'leads:create', 'leads:mail', 'helpdesk:create', 'helpdesk:mail'],

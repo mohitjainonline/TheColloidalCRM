@@ -37,7 +37,7 @@ export class WorkspaceMoves {
   constructor(private d: WorkspaceMoveDeps) {}
 
   /** Apps whose data must travel: subscribed container apps that can run on the target engine and have data somewhere. */
-  async appsToMove(tid: string, engine: 'mysql' | 'postgres'): Promise<{ slug: string; from: string }[]> {
+  async appsToMove(tid: string, engine: 'mysql' | 'mssql' | 'mongodb' | 'postgres'): Promise<{ slug: string; from: string }[]> {
     const own = await withTenant(this.d.pool, tid, async (c) => (await c.query<{ app_slug: string; engine: string }>(
       `SELECT app_slug, engine FROM data_stores WHERE app_slug IS NOT NULL AND status <> 'disconnected'`)).rows);
     const ws = await this.current(tid);
@@ -48,7 +48,7 @@ export class WorkspaceMoves {
       if (!(await this.d.apps.gate.access(tid, a.slug))) continue;
       const mine = own.find((r) => r.app_slug === a.slug);
       if (mine) { out.push({ slug: a.slug, from: mine.engine }); continue; }
-      // on the workspace's current place (MySQL / Sheets): every app may have data there
+      // on the workspace's current place (MySQL / SQL Server / MongoDB / Sheets): every app may have data there
       if (ws && (appBySlug(a.slug)?.engines ?? ['postgres']).includes(ws.engine as 'mysql')) { out.push({ slug: a.slug, from: 'workspace' }); continue; }
       const p = STORE_PREFIX[a.slug];
       if (p && hostedTables.includes(`${p}schema_version`)) out.push({ slug: a.slug, from: 'hosted' });
@@ -62,7 +62,7 @@ export class WorkspaceMoves {
       `SELECT id, engine, host, port, database_name FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rows[0]);
   }
 
-  async start(tid: string, uid: string, b: StoreInput & { engine: 'mysql' | 'postgres' }, serverVersion: string | undefined): Promise<Record<string, unknown>> {
+  async start(tid: string, uid: string, b: StoreInput & { engine: 'mysql' | 'mssql' | 'mongodb' | 'postgres' }, serverVersion: string | undefined): Promise<Record<string, unknown>> {
     const cur = await this.current(tid);
     const from = cur ? cur.engine : 'hosted';
     const apps = await this.appsToMove(tid, b.engine);

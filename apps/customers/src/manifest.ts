@@ -28,7 +28,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: [],
   tablePrefix: 'cus_',
-  engines: ['postgres', 'mysql', 'sheets'],
+  engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
   permissions: [],
   provides: OPS,
   events: { emits: ['customer.created', 'customer.updated', 'customer.deleted'], consumes: [] },

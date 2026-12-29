@@ -21,7 +21,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: ['customers'],
   tablePrefix: 'wf_',
-  engines: ['postgres', 'mysql', 'sheets'],
+  engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
   // every step goes through the app that owns it (WhatsApp 24h rule / STOP / consent, email mailbox, AI key, lead and
   // ticket rules), with the rights of the person who made the workflow
   permissions: ['core:customers_read', 'core:workspace_read', 'core:notify', 'core:vault', 'inventory:read', 'payments:pay_link',

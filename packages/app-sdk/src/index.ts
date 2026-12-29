@@ -13,7 +13,9 @@ export { loadSheetsMigrations, checkSheetsMigration, planMigration as planSheets
 export { StoreManager, TenantStore, staticResolver, defaultAdapterFor, defaultMigratorFor, type Tx, type RecordsTx, type StoreManagerOptions } from './store/manager.js';
 export { defineSchema, tableOf, type Schema, type SchemaStep, type TableDef, type ColType, type ColumnDef, type Table, type Column } from './records/schema.js';
 export { RecordConflict, condOf, type Records, type Row, type Value, type Where, type Cond, type FindOptions, type Patch } from './records/api.js';
-export { sqlRecords, schemaMigrations, postgresDialect, mysqlDialect, type SqlDialect } from './records/sql.js';
+export { sqlRecords, schemaMigrations, postgresDialect, mysqlDialect, mssqlDialect, type SqlDialect } from './records/sql.js';
+export { MssqlAdapter, toNamedParams, mssqlConfig, type MssqlConnection } from './store/mssql.js';
+export { MongoStore, mongoClientFor, mongoSupportsTransactions, atScale, NOT_REPLICA_SET, type MongoConnection } from './records/mongo.js';
 export { MySqlAdapter, toQuestionMarks } from './store/mysql.js';
 export { copyRecords, storeFingerprint, checksum as rowsChecksum, type CopyReport } from './records/copy.js';
 export { moveFingerprint, moveImport, type MoveTable } from './records/move.js';

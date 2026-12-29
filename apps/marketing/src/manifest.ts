@@ -24,7 +24,7 @@ export const manifest = defineManifest({
   trialDays: 14,
   dependsOn: ['customers'],
   tablePrefix: 'mk_',
-  engines: ['postgres', 'mysql', 'sheets'],
+  engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
   // customers + groups, products / categories, the team (people and teams for segments), the bell; what customers
   // bought (Inventory), leads (Leads), sending (WhatsApp / Email), AI drafts (the person's own AI key)
   permissions: ['core:customers_read', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'customers:read',
