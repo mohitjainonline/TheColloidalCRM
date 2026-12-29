@@ -19,7 +19,7 @@ import type { ProductsPlace } from '../apps-clients/products.js';
 import type { CustomersPlace } from '../apps-clients/customers.js';
 
 const PUBLIC = 'id, engine, host, port, database_name, tls_mode, status, schema_version, server_version, last_checked_at, last_error, created_at';
-const SUPPORTED = ['postgres'] as const; // mysql, mssql, mongo, sheets follow (see docs/byodb-design.md)
+const SUPPORTED = ['postgres', 'mysql'] as const; // D-Any: the workspace's one store; sheets, mssql, mongo follow (docs/d-any-design.md)
 
 const body = z.object({
   engine: z.string(),
@@ -47,10 +47,11 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     if (typeof cfg === 'string') throw new AppError(422, 'datastore_invalid_host', 'That host is not allowed.');
     return cfg;
   };
-  const parse = (raw: unknown): StoreInput & { engine: 'postgres' } => {
+  const parse = (raw: unknown): StoreInput & { engine: 'postgres' | 'mysql' } => {
     const b = body.parse(raw);
     if (!(SUPPORTED as readonly string[]).includes(b.engine)) throw badRequest(`Engine '${b.engine}' is not available yet. Available: ${SUPPORTED.join(', ')}`);
-    return { ...b, port: b.port ?? 5432, engine: 'postgres' };
+    const engine = b.engine as 'postgres' | 'mysql';
+    return { ...b, port: b.port ?? (engine === 'mysql' ? 3306 : 5432), engine };
   };
   /** An app's own database: Postgres, or MySQL 8 when the app supports it (R9). */
   const parseForApp = (raw: unknown, a: { name: string; engines?: string[] }): StoreInput & { engine: 'postgres' | 'mysql' } => {
@@ -75,20 +76,29 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
 
   app.post('/v1/data-store', { preHandler: guard }, async (req, reply) => {
     const b = parse(req.body);
+    // D-Any: a MySQL workspace store holds the apps' data only, so core's own customers / products must already be in the
+    // Customers and Products apps (which then keep them in that MySQL), and nothing may be in One's hosted database yet
+    // (moving everything there is a later phase: it would otherwise be left behind unseen).
+    if (b.engine === 'mysql') {
+      if (!(await d.customers?.inApp(req.user.tid)) || !(await d.products?.inApp(req.user.tid)))
+        throw new AppError(409, 'master_data_in_core', 'Your customers and products must move to the Customers and Products apps before your workspace can use MySQL.');
+      if (await d.hosted?.row(req.user.tid)) throw new AppError(409, 'hosted_has_data', 'Your apps already keep data in One\'s database. Moving everything to your own database is coming soon; until then give single apps their own database.');
+    }
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
-    const t: TestResult = await testPostgres(b, d.hooks);
+    const t: TestResult = b.engine === 'mysql' ? await testMysql(b, d.hooks) : await testPostgres(b, d.hooks);
     if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
-    if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', 'This database user needs permission to create tables in the public schema.');
+    if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', b.engine === 'mysql' ? 'This database user needs permission to create tables, so your apps can set themselves up.' : 'This database user needs permission to create tables in the public schema.');
     const id = randomUUID();
-    const { schemaVersion } = await provisionStore(await configFor(b), await profileOf(req.user.tid)); // installs/updates the schema in THEIR database
+    // Postgres: core's own tables are installed/updated in THEIR database; MySQL: each app sets up its own tables on first use
+    const schemaVersion = b.engine === 'postgres' ? (await provisionStore(await configFor(b), await profileOf(req.user.tid))).schemaVersion : 0;
     const row = await withTenant(d.pool, req.user.tid, async (c) => {
       if ((await c.query(`SELECT 1 FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rowCount) throw new AppError(409, 'datastore_exists', 'A database is already connected. Disconnect it first.');
       const { data, keyVersion } = d.vault.encrypt(JSON.stringify({ user: b.user, password: b.password }), `${req.user.tid}:${id}`);
       const r = (await c.query(
         `INSERT INTO data_stores (id, tenant_id, engine, host, port, database_name, tls_mode, secret_enc, key_version, server_version, schema_version, last_checked_at, created_by)
-         VALUES ($1,$2,'postgres',$3,$4,$5,$6,$7,$8,$9,$10,now(),$11) RETURNING ${PUBLIC}`,
-        [id, req.user.tid, b.host, b.port, b.database, b.tlsMode, data, keyVersion, t.serverVersion, schemaVersion, req.user.sub])).rows[0];
-      await audit(c, req.user.tid, req.user.sub, 'datastore.connect', 'data_store', id, { engine: 'postgres', host: b.host, port: b.port, database: b.database }); // never the credentials
+         VALUES ($1,$2,$12,$3,$4,$5,$6,$7,$8,$9,$10,now(),$11) RETURNING ${PUBLIC}`,
+        [id, req.user.tid, b.host, b.port, b.database, b.tlsMode, data, keyVersion, t.serverVersion, schemaVersion, req.user.sub, b.engine])).rows[0];
+      await audit(c, req.user.tid, req.user.sub, 'datastore.connect', 'data_store', id, { engine: b.engine, host: b.host, port: b.port, database: b.database }); // never the credentials
       return r;
     });
     d.router.evict(req.user.tid);
@@ -99,10 +109,11 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   app.post('/v1/data-store/check', { preHandler: guard }, async (req) => {
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
     const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
-      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
+      `SELECT id, engine, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
     if (!cur) throw notFound('No database is connected');
     const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
-    const t = await testPostgres({ host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred }, d.hooks);
+    const input = { host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred };
+    const t = cur.engine === 'mysql' ? await testMysql(input, d.hooks) : await testPostgres(input, d.hooks);
     await withTenant(d.pool, req.user.tid, (c) => c.query(
       `UPDATE data_stores SET status=$2, last_checked_at=now(), last_error=$3, server_version=COALESCE($4, server_version) WHERE id=$1`,
       [cur.id, t.ok ? 'connected' : 'error', t.ok ? null : t.category, t.ok ? t.serverVersion : null]));
@@ -112,8 +123,8 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   // the business profile (company name, GSTIN, state, currency, timezone, policies) is mirrored into the customer's database; re-copy it after a change
   app.post('/v1/data-store/sync-profile', { preHandler: guard }, async (req) => {
     const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
-      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
-    if (!cur) throw notFound('No database is connected');
+      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND engine = 'postgres' AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
+    if (!cur) throw notFound('No PostgreSQL database is connected');
     const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
     await provisionStore(await configFor({ host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred }), await profileOf(req.user.tid));
     return { synced: true };
@@ -123,8 +134,8 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   app.post('/v1/data-store/upgrade', { preHandler: guard }, async (req) => {
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many requests; try again in a few minutes');
     const cur = await withTenant(d.pool, req.user.tid, async (c) => (await c.query(
-      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
-    if (!cur) throw notFound('No database is connected');
+      `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND engine = 'postgres' AND status <> 'disconnected' AND secret_enc IS NOT NULL`)).rows[0]);
+    if (!cur) throw notFound('No PostgreSQL database is connected');
     const cred = JSON.parse(d.vault.decrypt(cur.secret_enc, cur.key_version, `${req.user.tid}:${cur.id}`)) as { user: string; password: string };
     const { schemaVersion } = await provisionStore(await configFor({ host: cur.host, port: cur.port, database: cur.database_name, tlsMode: cur.tls_mode, ...cred }), await profileOf(req.user.tid));
     await withTenant(d.pool, req.user.tid, async (c) => {

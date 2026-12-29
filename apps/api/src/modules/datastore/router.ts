@@ -22,7 +22,8 @@ const POOL_TTL = 10 * 60_000;   // pools are rebuilt periodically so the resolve
 
 /**
  * Resolves, per tenant, the database that holds their business data: their own (BYODB) or, for tenants that have not connected
- * one, the platform database (legacy mode, protected by row-level security). Pools are small and capped so RAM stays bounded.
+ * one, the platform database (legacy mode, protected by row-level security). Only a PostgreSQL workspace store holds core's
+ * own tables; a MySQL workspace store (D-Any) serves the apps only, so core keeps using the platform database for that tenant. Pools are small and capped so RAM stays bounded.
  */
 export class DataRouter implements TenantPools {
   private descs = new Map<string, { at: number; store?: Store }>();
@@ -55,7 +56,7 @@ export class DataRouter implements TenantPools {
     if (c && Date.now() - c.at < (this.d.hooks?.descTtlMs ?? DESC_TTL)) return c.store;
     const store = (await this.d.adminPool.query<Store>(
       `SELECT id, host, port, database_name, tls_mode, secret_enc, key_version, schema_version FROM data_stores
-        WHERE tenant_id=$1 AND app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected' AND secret_enc IS NOT NULL`, [tenantId])).rows[0];
+        WHERE tenant_id=$1 AND app_slug IS NULL AND kind = 'byodb' AND engine = 'postgres' AND status <> 'disconnected' AND secret_enc IS NOT NULL`, [tenantId])).rows[0];
     this.descs.set(tenantId, { at: Date.now(), store });
     return store;
   }

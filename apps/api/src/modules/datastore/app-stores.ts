@@ -6,11 +6,12 @@ import type { GoogleSheets, SheetsAccess } from './google.js';
 import { connectionConfig, type TestHooks } from './postgres.js';
 import { mysqlConnection, type MysqlConnection } from './mysql.js';
 import { unavailable } from './router.js';
+import { appBySlug } from '../marketplace/registry.js';
 
 /** What an app container receives for one workspace: the store to use and how to connect (credentials decrypted). */
 export type AppStoreConfig =
   | { id: string; engine: 'postgres'; connection: ClientConfig; migrator?: ClientConfig; scope: 'app' | 'workspace' | 'hosted' }
-  | { id: string; engine: 'mysql'; connection: MysqlConnection; scope: 'app' }   // R9: a customer's MySQL 8 (pinned address, TLS name check)
+  | { id: string; engine: 'mysql'; connection: MysqlConnection; scope: 'app' | 'workspace' }   // R9: a customer's MySQL 8 (pinned address, TLS name check); D-Any: also the workspace's one store
   | { id: string; engine: 'sheets'; connection: SheetsAccess; scope: 'app' };   // P22: the app's own Google Sheet (access token, never the refresh token)
 
 /**
@@ -21,6 +22,7 @@ export type AppStoreConfig =
  *      with two logins (P21): `connection` for the app at runtime (rows only) and `migrator` for its migrations (DDL).
  *      A customer database has one login (theirs) for both.
  * Customer databases: the host is checked against the public-address rule again and connected to by address.
+ * D-Any: the workspace store may be MySQL; an app that cannot run on MySQL then uses the hosted store (or is refused).
  */
 export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks; hosted?: HostedStores; google?: GoogleSheets }, tenantId: string, appSlug: string): Promise<AppStoreConfig> {
   const s = (await d.adminPool.query<{ id: string; app_slug: string | null; kind: 'byodb' | 'hosted'; engine: string; host: string; port: number; database_name: string; tls_mode: 'verify' | 'require'; secret_enc: Buffer; key_version: number }>(
@@ -36,11 +38,16 @@ export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; ho
     if (!d.google?.enabled) throw unavailable();
     return { id: s.id, engine: 'sheets', connection: await d.google.access(tenantId, s), scope: 'app' };
   }
-  if (s.engine === 'mysql' && s.app_slug) {
+  if (s.engine === 'mysql' && !s.app_slug && !(appBySlug(appSlug)?.engines ?? ['postgres']).includes('mysql')) {
+    if (!d.hosted?.enabled) throw new AppError(409, 'engine_not_supported', 'This app cannot keep its data in MySQL. Give it its own database (Settings, Your database).');
+    const h = await d.hosted.forApp(tenantId);
+    return { id: h.row.id, engine: 'postgres', connection: h.connection, migrator: h.migrator, scope: 'hosted' };
+  }
+  if (s.engine === 'mysql') {
     const cred = JSON.parse(d.vault.decrypt(s.secret_enc, s.key_version, `${tenantId}:${s.id}`)) as { user: string; password: string };
     const cfg = await mysqlConnection({ host: s.host, port: s.port, database: s.database_name, tlsMode: s.tls_mode, ...cred }, d.hooks);
     if (typeof cfg === 'string') throw unavailable();
-    return { id: s.id, engine: 'mysql', connection: cfg, scope: 'app' };
+    return { id: s.id, engine: 'mysql', connection: cfg, scope: s.app_slug ? 'app' : 'workspace' };
   }
   if (s.engine !== 'postgres') throw new AppError(501, 'engine_not_available', `${s.engine} stores are not supported yet.`);
   const cred = JSON.parse(d.vault.decrypt(s.secret_enc, s.key_version, `${tenantId}:${s.id}`)) as { user: string; password: string };

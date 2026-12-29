@@ -34,3 +34,7 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 - LinkedIn Lead Sync API apply
 - 8 GB server; privacy policy / lawyer
 - Platform billing chalu karna: Razorpay platform keys (key id, secret, webhook secret) — tab tak sab free
+| 2026-12-29 | D-Any phase 1 | Core me customers/products ka doosra (MySQL) code nahi; PostgreSQL ke alawa har jagah data Customers/Products apps (records layer) se. Workspace MySQL tabhi jab customers+products apps me hon | `docs/d-any-design.md` §2 |
+| 2026-12-29 | D-Any phase 1 | Workspace MySQL mana jab hosted store pehle se hai (data peeche na chhoote) — Move everything aane tak | Phase 3 |
+| 2026-12-29 | D-Any phase 1 | Jo app MySQL nahi chalati wo workspace MySQL hone par hosted store pe | — |
+| 2026-12-29 | D-Any | Migration number 034 (033 N9 ke liye rakha) | — |

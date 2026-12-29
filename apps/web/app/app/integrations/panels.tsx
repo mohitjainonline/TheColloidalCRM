@@ -274,27 +274,28 @@ const STORE_ERR: Record<string, string> = {
 };
 export function DatabasePanel({ onChange }: { onChange: () => void }) {
   const [info, setInfo] = useState<any>(null);
-  const [f, setF] = useState({ host: '', port: '5432', database: '', user: '', password: '', tlsMode: 'verify' });
+  const [f, setF] = useState({ engine: 'postgres', host: '', port: '5432', database: '', user: '', password: '', tlsMode: 'verify' });
   const [res, setRes] = useState<any>(null);
   const load = useCallback(() => { api('/v1/data-store').then(setInfo).catch(() => {}); onChange(); }, [onChange]);
   useEffect(() => { load(); }, [load]);
   const { err, note, setErr, setNote, act } = useAct(load);
-  const payload = () => ({ engine: 'postgres', host: f.host, port: Number(f.port), database: f.database, user: f.user, password: f.password, tlsMode: f.tlsMode });
+  const payload = () => ({ engine: f.engine, host: f.host, port: Number(f.port), database: f.database, user: f.user, password: f.password, tlsMode: f.tlsMode });
   const runTest = async (e: FormEvent) => { e.preventDefault(); setErr(''); setNote(''); setRes(null); try { setRes(await api('/v1/data-store/test', { body: payload() })); } catch (x) { setErr(errText(x)); } };
   const store = info?.store;
   return (<div>
-    <div className="panel" style={{ border: '1px solid var(--muted)' }}>Your business data (customers, products, stock, orders, invoices, payments, WhatsApp chats) is stored in <b>your own PostgreSQL database</b>. The platform keeps only your login, subscription and integration keys. <b>Records created before you connect are not copied</b>; connect before you start entering real data.</div>
+    <div className="panel" style={{ border: '1px solid var(--muted)' }}>Your business data (customers, products, stock, orders, invoices, payments, WhatsApp chats) is stored in <b>your own database</b> (PostgreSQL, or MySQL 8 for workspaces whose customers and products are in the Customers and Products apps). The platform keeps only your login, subscription and integration keys. <b>Records created before you connect are not copied</b>; connect before you start entering real data.</div>
     {store ? <div className="panel"><b>Connected</b> <span className="badge">{store.status}</span>
       <p>{store.engine} · {store.host}:{store.port} / {store.database_name} · {store.server_version ?? ''}</p>
       {store.last_error && <p className="err">Last check failed: {STORE_ERR[store.last_error] ?? store.last_error}</p>}
       <p className="muted">Last checked: {store.last_checked_at ? String(store.last_checked_at).slice(0, 19).replace('T', ' ') : 'never'} · schema v{store.schema_version} (latest v{info.latestSchemaVersion})</p>
-      {store.schema_version < info.latestSchemaVersion && <p className="err">Your database needs an upgrade before the CRM can use it.</p>}
-      <p className="row">{store.schema_version < info.latestSchemaVersion && <button className="primary" onClick={() => act(() => api('/v1/data-store/upgrade', { method: 'POST', body: {} }), 'Database upgraded')}>Upgrade database</button>}
-        <button className="ghost" onClick={() => act(() => api('/v1/data-store/sync-profile', { method: 'POST', body: {} }), 'Business profile copied to your database')}>Sync business profile</button>
+      {store.engine === 'postgres' && store.schema_version < info.latestSchemaVersion && <p className="err">Your database needs an upgrade before the CRM can use it.</p>}
+      <p className="row">{store.engine === 'postgres' && store.schema_version < info.latestSchemaVersion && <button className="primary" onClick={() => act(() => api('/v1/data-store/upgrade', { method: 'POST', body: {} }), 'Database upgraded')}>Upgrade database</button>}
+        {store.engine === 'postgres' && <button className="ghost" onClick={() => act(() => api('/v1/data-store/sync-profile', { method: 'POST', body: {} }), 'Business profile copied to your database')}>Sync business profile</button>}
         <button className="ghost" onClick={() => act(async () => { const r = await api('/v1/data-store/check', { method: 'POST', body: {} }); if (!r.ok) throw new Error(STORE_ERR[r.category] ?? 'Check failed'); }, 'Connection is healthy')}>Check now</button>
         <button className="ghost" onClick={() => confirm('Disconnect your database? The stored credentials are deleted.') && act(() => api('/v1/data-store', { method: 'DELETE' }), 'Disconnected')}>Disconnect</button></p></div>
-    : <form className="panel" onSubmit={runTest} autoComplete="off"><b>Connect PostgreSQL</b>
-      <p className="muted">Use an <b>empty database</b> (public schema) and a user that owns it: we create the tables and the pg_trgm and citext extensions. If your database has a firewall, write to us for the address to allow. TLS is required.</p>
+    : <form className="panel" onSubmit={runTest} autoComplete="off"><b>Connect your database</b>
+      <div className="row"><div><label>Database type</label><select value={f.engine} onChange={(e) => { setRes(null); setF({ ...f, engine: e.target.value, port: e.target.value === 'mysql' ? '3306' : '5432' }); }}><option value="postgres">PostgreSQL</option><option value="mysql">MySQL 8</option></select></div></div>
+      <p className="muted">Use an <b>empty database</b> and a user that owns it: we create the tables{f.engine === 'postgres' ? ' and the pg_trgm and citext extensions' : ' (every app sets up its own)'}. If your database has a firewall, write to us for the address to allow. TLS is required.</p>
       <div className="row"><div><label>Host</label><input required value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></div>
         <div><label>Port</label><input required type="number" min="1024" max="65535" style={{ width: 90 }} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></div>
         <div><label>Database</label><input required value={f.database} onChange={(e) => setF({ ...f, database: e.target.value })} /></div></div>
