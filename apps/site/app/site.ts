@@ -12,10 +12,10 @@ export const SITE = {
   company: 'The Colloidal',
   proprietor: 'Himani Jain',                       // The Colloidal is a sole proprietorship registered in her name (owner, 2026-12-29)                        // registered business name (confirmed by the owner, 2026-11-28)
   address: 'C-5 and 6, Vikas Enclave, Vikas Nagar, Uttam Nagar, New Delhi, Delhi 110059, India',
-  email: 'thecolloidal@gmail.com',
+  email: 'info@thecolloidal.com',
   phone: '+91 88023 06776',
   grievanceOfficer: 'Mohit Jain',
-  grievanceEmail: 'mohit.jainonline@gmail.com',
+  grievanceEmail: 'admin@thecolloidal.com',
   jurisdictionCity: 'Delhi',                     // courts for disputes (Terms)
   url: 'https://www.thecolloidal.com',             // this website (canonical address; thecolloidal.com redirects here)
   appUrl: 'https://one.thecolloidal.com',          // the CRM app (One): where people sign up and log in
