@@ -119,5 +119,12 @@ export const schema = defineSchema('ld_', [
         status: 'text', duration_sec: n('int'), recording_url: n('text'), activity_id: n('uuid'),
         created_at: 'timestamp', ended_at: n('timestamp')
       }, index: [['lead_id', 'created_at']] }
+    } },
+  // Many forms + conditional fields (2026-12-30): a field may be shown only when another field's answer matches
+  // (`show_if` {field, op, value}); each form keeps its own defaults (source, person, team, stage) in `config`.
+  { version: 4,
+    addColumns: {
+      fields: { show_if: { type: 'json', nullable: true } },
+      forms: { config: { type: 'json', nullable: true } }
     } }
 ]);

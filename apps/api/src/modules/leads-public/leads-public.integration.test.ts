@@ -100,6 +100,15 @@ test('LEADS DOORS: the webhook link and the public form reach the Leads app of t
   assert.match(String(page.headers['content-type']), /text\/html/);
   assert.match(String(page.headers['content-security-policy']), /default-src 'none'/);
   assert.equal(appCalls.at(-1)!.body.action, `https://one.example.com/api/public/leads/${b.tenantId}/form/${FORM}`);
+  assert.doesNotMatch(String(page.headers['content-security-policy']), /script-src/);
+  // conditional fields: only the app's one fixed script, by its hash; anything that is not a sha256 hash is ignored
+  const HASH = `sha256-${'A'.repeat(43)}=`;
+  appAnswer = (op) => op === 'form_page' ? { status: 200, json: { html: '<!doctype html><form>ok</form><script>x</script>', scriptHash: HASH } } : { status: 200, json: { html: '<p>Thank you</p>' } };
+  const withJs = await app.inject({ method: 'GET', url: `/public/leads/${b.tenantId}/form/${FORM}` });
+  assert.match(String(withJs.headers['content-security-policy']), new RegExp(`script-src '${HASH.replace(/[+/=]/g, '\\$&')}';`));
+  assert.doesNotMatch(String(withJs.headers['content-security-policy']), /script-src[^;]*unsafe/);
+  appAnswer = (op) => op === 'form_page' ? { status: 200, json: { html: '<form>ok</form>', scriptHash: "'unsafe-inline'" } } : { status: 200, json: { html: '<p>Thank you</p>' } };
+  assert.doesNotMatch(String((await app.inject({ method: 'GET', url: `/public/leads/${b.tenantId}/form/${FORM}` })).headers['content-security-policy']), /script-src/);
   const sent = await app.inject({ method: 'POST', url: `/public/leads/${b.tenantId}/form/${FORM}`, payload: 'name=Neha&phone=9811100002&needs=Primer&needs=Paint&website=', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   assert.equal(sent.statusCode, 200);
   assert.deepEqual(appCalls.at(-1)!.body.fields, { name: 'Neha', phone: '9811100002', needs: ['Primer', 'Paint'], website: '' });

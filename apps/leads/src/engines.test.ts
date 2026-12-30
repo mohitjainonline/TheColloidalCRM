@@ -180,6 +180,47 @@ for (const eng of engines) {
     for (let i = 0; i < 6; i++) await op('form_submit', { formId: fid, fields: { name: `Flood ${i}`, phone: `98111002${10 + i}`, site_type: 'Home' }, ip: '9.9.9.9' });
     assert.equal((await op('form_submit', { formId: fid, fields: { name: 'Flood x', phone: '9811100299', site_type: 'Home' }, ip: '9.9.9.9' })).json().error.code, 'rate_limited');
 
+    // ---- conditional fields + several forms: show / require only when the answer matches, chains, no loops
+    assert.equal((await as(OWN, 'POST', '/fields', { key: 'office_size', label: 'Office size (sq ft)', type: 'number', required: true, showIf: { field: 'site_type', op: 'equals', value: 'Office' } })).statusCode, 200);
+    assert.equal((await as(OWN, 'POST', '/fields', { key: 'floors', label: 'Floors', type: 'number', showIf: { field: 'office_size', op: 'gt', value: 1000 } })).statusCode, 200);
+    assert.equal((await as(OWN, 'POST', '/fields', { key: 'site_type', label: 'Site type', type: 'dropdown', options: ['Home', 'Office', 'Factory'], required: true, showIf: { field: 'floors', op: 'not_empty' } })).json().error.code, 'condition_loop');
+    assert.equal((await as(OWN, 'POST', '/fields', { key: 'xx', label: 'X', type: 'text', showIf: { field: 'nope', op: 'not_empty' } })).json().error.code, 'bad_condition');
+    assert.equal((await as(OWN, 'POST', '/fields', { key: 'xy', label: 'X', type: 'text', showIf: { field: 'site_type', op: 'equals' } })).statusCode, 400);
+    assert.equal((await as(OWN, 'DELETE', '/fields/site_type')).json().error.code, 'field_in_use');
+    assert.equal((await as(OWN, 'POST', '/forms', { name: 'Bad', fieldKeys: ['name', 'phone', 'office_size'] })).json().error.code, 'condition_field_missing');
+    const f2 = await as(OWN, 'POST', '/forms', { name: 'Office form', fieldKeys: ['name', 'phone', 'site_type', 'office_size', 'floors'], source: 'instagram', userId: SP2, stage: 'contacted', thankYou: 'Shukriya!' });
+    assert.equal(f2.statusCode, 201, f2.body);
+    assert.deepEqual([f2.json().source, f2.json().userId, f2.json().public], ['instagram', SP2, true]);
+    assert.equal((await as(OWN, 'POST', '/forms', { name: 'Bad stage', stage: 'nope' })).json().error.code, 'bad_stage');
+    const fid2 = f2.json().id;
+    assert.equal((await as(OWN, 'GET', '/forms')).json().data.length, 2);
+    const pg2 = (await op('form_page', { formId: fid2, action: 'https://one.example.com/x' })).json();
+    assert.ok(pg2.html.includes('data-if="site_type"') && pg2.html.includes('(only if Site type is Office)') && pg2.html.includes('<script>'), pg2.html);
+    assert.match(pg2.scriptHash, /^sha256-[A-Za-z0-9+/]{43}=$/);
+    assert.ok(!/name="office_size"[^>]*required/.test(pg2.html));       // conditional: not required in the HTML (the script sets it when shown)
+    assert.equal((await op('form_page', { formId: fid, action: 'https://one.example.com/x' })).json().scriptHash, undefined);   // no conditions, no script
+    // Home: office size is hidden, so not required, and an answer sent anyway is dropped (the chain too)
+    const home = await op('form_submit', { formId: fid2, fields: { name: 'Cond Home', phone: '9811100401', site_type: 'Home', office_size: '5000', floors: '3' }, ip: '7.7.7.1' });
+    assert.ok(home.json().html.includes('Shukriya!'), home.body);
+    const hl = (await as(OWN, 'GET', '/leads?q=Cond Home')).json().data[0];
+    assert.deepEqual([hl.custom.site_type, hl.custom.office_size, hl.custom.floors, hl.source, hl.assigned_user_id, hl.stage], ['Home', undefined, undefined, 'instagram', SP2, 'contacted']);
+    // Office: office size shown and required; floors shown only above 1000
+    assert.equal((await op('form_submit', { formId: fid2, fields: { name: 'Cond Office', phone: '9811100402', site_type: 'Office' }, ip: '7.7.7.2' })).json().error.code, 'field_required');
+    await op('form_submit', { formId: fid2, fields: { name: 'Cond Office', phone: '9811100402', site_type: 'Office', office_size: '800', floors: '2' }, ip: '7.7.7.2' });
+    const ol = (await as(OWN, 'GET', '/leads?q=Cond Office')).json().data[0];
+    assert.deepEqual([ol.custom.office_size, ol.custom.floors], [800, undefined]);
+    // a form switched off stops taking entries
+    await as(OWN, 'PUT', `/forms/${fid2}`, { name: 'Office form', fieldKeys: ['name', 'phone', 'site_type', 'office_size'], public: false });
+    assert.equal((await op('form_page', { formId: fid2, action: 'x' })).statusCode, 404);
+    // in the app: hidden answers dropped, required only while shown
+    assert.equal((await as(OWN, 'POST', '/leads', { name: 'App Office', phone: '9811100403', custom: { site_type: 'Office' } })).json().error.code, 'field_required');
+    const ao = await as(OWN, 'POST', '/leads', { name: 'App Home', phone: '9811100404', custom: { site_type: 'Home', office_size: 99 } });
+    assert.equal(ao.statusCode, 201, ao.body);
+    assert.equal(ao.json().lead.custom.office_size, undefined);
+    const ed = await as(OWN, 'PATCH', `/leads/${ao.json().lead.id}`, { custom: { site_type: 'Office' } });
+    assert.equal(ed.json().error.code, 'field_required');
+    assert.equal((await as(OWN, 'PATCH', `/leads/${ao.json().lead.id}`, { custom: { site_type: 'Office', office_size: 1500, floors: 4 } })).json().custom.floors, 4);
+
     // ---- CSV: preview shows duplicates, import adds the rest
     const csv = 'Name,Mobile,City,Requirement\n"Joshi, Traders",9811100020,Pune,Primer\nSharma again,+919811122334,Delhi,\n,,,\nBansal,9811100021,Jaipur,"Line1\nLine2"\n';
     const pv = (await as(OWN, 'POST', '/csv/preview', { csv })).json();
@@ -253,7 +294,7 @@ for (const eng of engines) {
 
     // ---- export: leads.export + the "export" switch; formula-looking cells are made safe
     assert.equal((await as(AG1, 'GET', '/export.csv')).statusCode, 403);
-    await as(OWN, 'POST', '/leads', { name: '=HYPERLINK("http://evil")', phone: '9811100050' });
+    await as(OWN, 'POST', '/leads', { name: '=HYPERLINK("http://evil")', phone: '9811100050', custom: { site_type: 'Home' } });
     const csvOut = await as(OWN, 'GET', '/export.csv');
     assert.equal(csvOut.statusCode, 200);
     assert.ok(csvOut.body.includes(`"'=HYPERLINK(""http://evil"")"`));

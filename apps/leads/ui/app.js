@@ -1,6 +1,6 @@
 // Leads app UI (N4). Runs in the shell's sandboxed frame; everything goes through window.crm (contract in
 // apps/web/lib/appFrame.ts) and reaches only this app's routes. Pages: leads (list / pipeline), one lead, Lead Sources,
-// Settings (stages, own fields, forms, assignment rules).
+// Forms (many web forms, builder with conditional fields and live preview), Settings (stages, own fields, assignment rules).
 const root = document.getElementById('app');
 const ctx = await crm.ready;
 const perms = new Set(ctx.perms || []);
@@ -68,6 +68,9 @@ async function render(path) {
   if (l) return renderLead(l[1]);
   if (p.startsWith('/sources')) return renderSources();
   if (p === '/settings') return renderSettings();
+  if (p === '/forms') return renderForms();
+  const fm = /^\/forms\/(new|[0-9a-f-]{36})$/i.exec(p);
+  if (fm) return renderFormBuilder(fm[1] === 'new' ? null : fm[1]);
   return renderList();
 }
 const go = (p) => { crm.navigate(p); render(p); };
@@ -81,6 +84,7 @@ async function renderList() {
     h('div', { class: 'right row' },
       can('leads.write') ? h('button', { class: 'primary', onclick: addLead }, '+ Add lead') : null,
       h('button', { onclick: () => go('/sources') }, '🔌 Lead sources'),
+      meta.me.canManage ? h('button', { onclick: () => go('/forms') }, '📝 Forms') : null,
       meta.me.canManage ? h('button', { onclick: () => go('/settings') }, '⚙️ Settings') : null,
       meta.me.canExport ? h('button', { onclick: safe(async () => crm.open('/export.csv')) }, '⬇ CSV') : null));
   const q = h('input', { placeholder: 'Search name, phone, company, number…', value: filters.q, style: 'flex:1;min-width:180px' });
@@ -154,9 +158,15 @@ function leadFormFields(l = {}) {
     for (const [k, { el, x }] of Object.entries(custom)) out.custom[k] = x.type === 'checkbox' ? el.checked : x.type === 'multiselect' ? el.value.split(',').map((s) => s.trim()).filter(Boolean) : el.value;
     return out;
   };
+  for (const c of Object.values(custom)) c.box = h('div', {}, h('label', {}, c.x.label, c.x.required ? ' *' : '', c.x.show_if ? h('span', { class: 'muted', style: 'font-weight:400' }, ` (${condWords(c.x.show_if)})`) : null), c.el);
   const nodes = h('div', { class: 'form grid2' }, [['Name *', f.name], ['Phone', f.phone], ['Email', f.email], ['Company', f.company], ['City', f.city], ['Product / need', f.productName], ['Value (₹)', f.value]].map(([lab, el]) => h('div', {}, h('label', {}, lab), el)),
-    Object.values(custom).map(({ el, x }) => h('div', {}, h('label', {}, x.label, x.required ? ' *' : ''), el)), h('div', { style: 'grid-column:1/-1' }, h('label', {}, 'Message / notes'), f.message));
-  return { nodes, read };
+    Object.values(custom).map((c) => c.box), h('div', { style: 'grid-column:1/-1' }, h('label', {}, 'Message / notes'), f.message));
+  // a field shown "only if …" appears while its condition matches (the server checks the same and drops hidden answers)
+  const shown = () => { const r = read(); return [r, shownKeys(meta.fields, { ...r, ...r.custom })]; };
+  const sync = () => { const [, on] = shown(); for (const [k, c] of Object.entries(custom)) c.box.hidden = !on.has(k); };
+  nodes.addEventListener('input', sync); nodes.addEventListener('change', sync); sync();
+  const readShown = () => { const [r, on] = shown(); for (const k of Object.keys(r.custom)) if (!on.has(k)) delete r.custom[k]; return r; };
+  return { nodes, read: readShown };
 }
 function addLead() {
   const { nodes, read } = leadFormFields();
@@ -403,7 +413,7 @@ async function renderSources() {
       h('details', {}, h('summary', { class: 'muted' }, 'How to set it up'), h('ol', {}, c.steps.map((st) => h('li', {}, st))), c.docs ? h('p', {}, h('span', { class: 'muted' }, 'Docs: '), h('span', { class: 'mono' }, c.docs)) : null),
       h('div', { class: 'row' }, add ? h('button', { class: 'primary', onclick: () => addSource(c) }, c.kind === 'facebook' ? 'Connect with Facebook' : c.kind === 'csv' ? 'Import a CSV' : 'Add') : null,
         c.kind === 'csv' && meta.me.canManage && have.length ? h('button', { onclick: () => addSource(c) }, 'Import a CSV') : null,
-        c.kind === 'form' ? h('button', { onclick: () => go('/settings') }, 'Forms') : null,
+        c.kind === 'form' ? h('button', { onclick: () => go('/forms') }, 'Forms') : null,
         c.status === 'guide' && meta.me.canManage ? h('button', { onclick: () => addSource(r.catalog.find((x) => x.kind === (/email/.test(c.via || '') ? 'email_rules' : 'webhook'))) }, /email/.test(c.via || '') ? 'Set up lead emails' : 'Make a webhook link') : null));
   };
   const list = r.sources.length ? h('div', { class: 'card', style: 'padding:0;overflow:auto' }, h('table', { class: 'srcs' }, h('thead', {}, h('tr', {}, h('th', {}, 'Source'), h('th', {}, 'Status'), h('th', { class: 'hide-sm' }, 'Last lead'), h('th', { class: 'hide-sm' }, 'Leads'), h('th', {}))),
@@ -592,15 +602,12 @@ async function renderSettings() {
     h('button', { class: 'primary', onclick: safe(async () => { await api('/stages', { method: 'PUT', body: st.map((s) => ({ key: /^[a-z]/.test(s.key) ? s.key : `s_${s.key}`, label: s.label, kind: s.kind, color: s.color || null })) }); crm.toast('Stages saved'); await loadMeta(); }) }, 'Save stages'));
   drawStages();
   // own fields
-  const fields = h('div', {}, meta.fields.map((f) => h('div', { class: 'row' }, h('b', {}, f.label), h('span', { class: 'muted' }, ` ${f.type}${f.required ? ' · required' : ''} · key ${f.key}`),
-    h('button', { class: 'right', onclick: safe(async () => { if (!confirm(`Remove the field "${f.label}"? Values already saved stay on leads.`)) return; await api(`/fields/${f.key}`, { method: 'DELETE' }); await loadMeta(); renderSettings(); }) }, 'Remove'))),
+  const fields = h('div', {}, meta.fields.map((f) => h('div', { class: 'row' }, h('b', {}, f.label), h('span', { class: 'muted' }, ` ${f.type}${f.required ? ' · required' : ''} · key ${f.key}${f.show_if ? ` · ${condWords(f.show_if)}` : ''}`),
+    h('button', { class: 'right', onclick: () => condDialog(f, () => renderSettings()) }, 'Show when…'),
+    h('button', { onclick: safe(async () => { if (!confirm(`Remove the field "${f.label}"? Values already saved stay on leads.`)) return; await api(`/fields/${f.key}`, { method: 'DELETE' }); await loadMeta(); renderSettings(); }) }, 'Remove'))),
     h('button', { onclick: addField }, '+ Field'));
-  // forms
-  const formList = h('div', {}, forms.data.map((f) => h('div', { class: 'card', style: 'margin-bottom:8px' }, h('b', {}, f.name), f.public ? h('span', { class: 'tag' }, 'public') : null,
-    h('div', { class: 'mono muted' }, f.link), h('div', { class: 'row' }, h('button', { onclick: () => crm.copy(f.link) }, 'Copy link'), h('button', { onclick: () => crm.external(f.link) }, 'Open'),
-      h('button', { onclick: () => crm.copy(`<iframe src="${f.link}" style="width:100%;max-width:560px;height:640px;border:0" title="${f.name.replace(/"/g, '')}"></iframe>`) }, 'Copy website snippet'),
-      h('button', { onclick: () => editForm(f) }, 'Edit'), h('button', { onclick: safe(async () => { if (!confirm('Delete this form? Its link stops working.')) return; await api(`/forms/${f.id}`, { method: 'DELETE' }); renderSettings(); }) }, 'Delete')))),
-    h('button', { onclick: () => editForm(null) }, '+ Form'));
+  // forms: their own page (Leads → Forms)
+  const formList = h('div', {}, h('p', {}, `${forms.data.length} form${forms.data.length === 1 ? '' : 's'}.`), h('button', { onclick: () => go('/forms') }, 'Open Forms'));
   // rules
   const ruleList = h('div', {}, rules.data.length ? rules.data.map((r) => h('div', { class: 'card', style: 'margin-bottom:8px' }, h('b', {}, r.name), r.enabled ? null : h('span', { class: 'tag' }, 'off'),
     h('div', { class: 'muted' }, ruleText(r)), h('div', { class: 'row' }, h('button', { onclick: () => editRule(r) }, 'Edit'), h('button', { onclick: safe(async () => { await api(`/rules/${r.id}`, { method: 'DELETE' }); renderSettings(); }) }, 'Delete')))) : h('p', { class: 'muted' }, 'No rules yet: new leads go to the source\'s person / team, else stay with nobody for a manager to give.'),
@@ -644,7 +651,7 @@ function editRule(r) {
     crm.toast('Rule saved'); renderSettings();
   });
 }
-function addField() {
+function addField(done) {
   const label = h('input', { placeholder: 'e.g. Site type' });
   const type = h('select', {}, ['text', 'number', 'phone', 'email', 'dropdown', 'multiselect', 'date', 'photo', 'location', 'checkbox'].map((t) => h('option', {}, t)));
   const options = h('input', { placeholder: 'Choices, comma separated (dropdown / multi-select)' });
@@ -653,24 +660,169 @@ function addField() {
     const key = label.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'f_$1').slice(0, 40);
     if (key.length < 2) { crm.toast('Give the field a name', true); return false; }
     await api('/fields', { method: 'POST', body: { key, label: label.value.trim(), type: type.value, options: options.value ? options.value.split(',').map((s) => s.trim()).filter(Boolean) : undefined, required: req.checked } });
-    await loadMeta(); renderSettings();
+    await loadMeta(); if (done) await done(); else renderSettings();
   });
 }
-function editForm(f) {
-  const name = h('input', { value: f?.name || 'Website enquiry' });
-  const title = h('input', { value: f?.title || '', placeholder: 'Heading people see' });
-  const intro = h('input', { value: f?.intro || '' });
-  const thanks = h('input', { value: f?.thank_you || '', placeholder: 'Shown after sending' });
-  const chosen = new Set(f?.field_keys || ['name', 'phone', 'message']);
-  const all = [...meta.builtinFormFields.map((k) => [k, k[0].toUpperCase() + k.slice(1)]), ...meta.fields.map((x) => [x.key, x.label])];
-  const boxes = all.map(([k, lab]) => { const b = h('input', { type: 'checkbox', checked: chosen.has(k), style: 'width:auto' }); return [k, h('label', {}, b, ` ${lab}`), b]; });
-  dialog(f ? 'Edit form' : 'New form', h('div', { class: 'form' }, h('label', {}, 'Name (for you)'), name, h('label', {}, 'Heading'), title, h('label', {}, 'Intro'), intro, h('label', {}, 'Thank-you message'), thanks,
-    h('label', {}, 'Fields'), boxes.map(([, el]) => el)), async () => {
-    const body = { name: name.value.trim() || 'Form', title: title.value.trim() || null, intro: intro.value.trim() || null, thankYou: thanks.value.trim() || null, fieldKeys: boxes.filter(([, , b]) => b.checked).map(([k]) => k), public: true, productId: null };
-    if (!body.fieldKeys.includes('name')) body.fieldKeys.unshift('name');
-    if (f) await api(`/forms/${f.id}`, { method: 'PUT', body }); else await api('/forms', { method: 'POST', body });
-    crm.toast('Form saved'); renderSettings();
+// ------------------------------------------------------------ conditions (the same rules as the server: conditions.ts)
+const COND_OPS = [['equals', 'is'], ['one_of', 'is one of'], ['not_empty', 'is filled'], ['gt', 'is more than'], ['lt', 'is less than']];
+const BUILTIN_LABEL = { name: 'Name', phone: 'Phone / WhatsApp', email: 'Email', company: 'Company / shop', city: 'City', message: 'What do you need?' };
+const fieldLabel = (k) => BUILTIN_LABEL[k] || meta.fields.find((x) => x.key === k)?.label || k;
+const normAns = (v) => { if (v == null || v === false) return []; if (v === true) return ['yes']; if (Array.isArray(v)) return v.map((x) => String(x).trim().toLowerCase()).filter(Boolean); const s = String(v).trim().toLowerCase(); return s ? [s === 'on' || s === 'true' ? 'yes' : s] : []; };
+function condOk(c, ans) {
+  const got = normAns(ans);
+  if (c.op === 'not_empty') return got.length > 0;
+  if (c.op === 'gt' || c.op === 'lt') { const n = Number(Array.isArray(ans) ? ans[0] : ans), w = Number(c.value); if (ans == null || ans === '' || !Number.isFinite(n)) return false; return c.op === 'gt' ? n > w : n < w; }
+  const want = (Array.isArray(c.value) ? c.value : c.op === 'one_of' ? String(c.value ?? '').split(',') : [String(c.value ?? '')]).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+  return got.some((g) => want.includes(g));
+}
+function shownKeys(fields, values) {
+  const by = new Map(fields.map((f) => [f.key, f])); const memo = new Map();
+  const vis = (k, d) => { if (memo.has(k)) return memo.get(k); const c = by.get(k)?.show_if; let o = true;
+    if (c && d > 40) o = false; else if (c && (by.has(c.field) || BUILTIN_LABEL[c.field])) o = vis(c.field, d + 1) && condOk(c, values[c.field]);
+    memo.set(k, o); return o; };
+  return new Set(fields.map((f) => f.key).filter((k) => vis(k, 0)));
+}
+function condWords(c) { const v = Array.isArray(c.value) ? c.value.join(' or ') : String(c.value ?? ''); return `only if ${fieldLabel(c.field)} ${({ equals: `is ${v}`, one_of: `is ${v}`, not_empty: 'is filled', gt: `is more than ${v}`, lt: `is less than ${v}` })[c.op]}`; }
+const fieldBodyOf = (x, showIf) => ({ key: x.key, label: x.label, type: x.type, options: x.options || undefined, required: !!x.required, inList: !!x.in_list, showIf });
+
+/** "Show this when [field] [is] [value]": one row; returns { el, read() → condition or null }. */
+function condRow(x, choices, cur) {
+  const on = h('input', { type: 'checkbox', checked: !!cur, style: 'width:auto' });
+  const dep = h('select', {}, choices.filter((k) => k !== x.key).map((k) => h('option', { value: k }, fieldLabel(k))));
+  const op = h('select', {}, COND_OPS.map(([k, t]) => h('option', { value: k }, t)));
+  const val = h('span', {});
+  let input = null;
+  const drawVal = () => {
+    const d = meta.fields.find((f) => f.key === dep.value);
+    const keep = input ? (input.multiple ? [...input.selectedOptions].map((o) => o.value) : input.value) : (cur?.value ?? '');
+    if (op.value === 'not_empty') input = null;
+    else if (d && (d.type === 'dropdown' || d.type === 'multiselect') && (op.value === 'equals' || op.value === 'one_of')) {
+      input = h('select', { multiple: op.value === 'one_of' }, (d.options || []).map((o) => h('option', { value: o, selected: Array.isArray(keep) ? keep.includes(o) : keep === o }, o)));
+    } else if (d && d.type === 'checkbox' && op.value === 'equals') input = h('select', {}, h('option', { value: 'yes' }, 'ticked'));
+    else input = h('input', { type: op.value === 'gt' || op.value === 'lt' ? 'number' : 'text', value: Array.isArray(keep) ? keep.join(', ') : keep, placeholder: op.value === 'one_of' ? 'A, B, C' : 'answer', style: 'max-width:160px' });
+    val.replaceChildren(input || '');
+  };
+  if (cur) { dep.value = cur.field; op.value = cur.op; }
+  dep.onchange = drawVal; op.onchange = drawVal; drawVal();
+  const box = h('div', { class: 'row', style: 'margin:4px 0' }, h('label', { style: 'margin:0;font-weight:400' }, on, ' Show this when'), dep, op, val);
+  const read = () => {
+    if (!on.checked || !dep.value) return null;
+    const c = { field: dep.value, op: op.value };
+    if (op.value === 'not_empty') return c;
+    if (input.multiple) c.value = [...input.selectedOptions].map((o) => o.value);
+    else if (op.value === 'one_of') c.value = input.value.split(',').map((s) => s.trim()).filter(Boolean);
+    else if (op.value === 'gt' || op.value === 'lt') c.value = Number(input.value);
+    else c.value = input.value.trim();
+    return c;
+  };
+  return { el: box, read };
+}
+function condDialog(x, done) {
+  const r = condRow(x, [...meta.builtinFormFields, ...meta.fields.map((f) => f.key)], x.show_if);
+  dialog(`${x.label}: when to show`, h('div', {}, h('p', { class: 'muted' }, 'Untick to always show it. Hidden fields are not asked, and "required" counts only while shown — in forms and when adding a lead here.'), r.el), async () => {
+    await api('/fields', { method: 'POST', body: fieldBodyOf(x, r.read()) }); await loadMeta(); crm.toast('Saved'); done();
   });
+}
+
+// ------------------------------------------------------------ Forms: many forms, each its own fields, link, defaults
+const FORM_SOURCES = [['form', 'Web form'], ['website', 'Website'], ['instagram', 'Instagram'], ['facebook', 'Facebook'], ['whatsapp', 'WhatsApp'], ['qr', 'QR code / poster'], ['event', 'Event / stall'], ['referral', 'Referral']];
+const snippet = (f) => `<iframe src="${f.link}" style="width:100%;max-width:560px;height:700px;border:0" title="${String(f.title || f.name).replace(/["<>&]/g, '')}" loading="lazy"></iframe>`;
+const waShare = (f) => `https://wa.me/?text=${encodeURIComponent(`${f.title || f.name}: ${f.link}`)}`;
+const formBodyOf = (f, over = {}) => ({ name: f.name, title: f.title ?? null, intro: f.intro ?? null, thankYou: f.thank_you ?? null, fieldKeys: f.field_keys, public: !!f.public, productId: f.product_id ?? null,
+  source: f.source || 'form', userId: f.userId ?? null, teamId: f.teamId ?? null, stage: f.stage ?? null, productName: f.productName ?? null, ...over });
+async function renderForms() {
+  if (!meta.me.canManage) { root.replaceChildren(h('p', {}, 'Only people with "Lead sources, rules, stages and forms" can change forms.')); return; }
+  const forms = (await api('/forms')).data;
+  const toggle = (f) => safe(async () => { await api(`/forms/${f.id}`, { method: 'PUT', body: formBodyOf(f, { public: !f.public }) }); crm.toast(f.public ? 'Form switched off: its link shows "not available"' : 'Form is taking entries'); renderForms(); });
+  root.replaceChildren(h('div', { class: 'row' }, h('button', { onclick: () => go('/') }, '←'), h('div', {}, h('h2', {}, 'Forms'), h('p', { class: 'sub' }, 'A form for each use: website, Instagram bio, a poster QR, an event. Each has its own fields, link and who gets its leads.')),
+    h('button', { class: 'primary right', onclick: () => go('/forms/new') }, '+ New form')),
+    forms.length ? h('div', { class: 'cards' }, forms.map((f) => h('div', { class: 'sc' }, h('h4', {}, f.name, ' ', h('span', { class: 'tag' }, f.public ? 'on' : 'off')),
+      h('div', { class: 'muted', style: 'font-size:.85rem' }, `${f.field_keys.length} fields · source ${FORM_SOURCES.find(([k]) => k === f.source)?.[1] || f.source}${f.userId ? ` · to ${personName(f.userId)}` : f.teamId ? ` · team ${meta.teams.find((t) => t.id === f.teamId)?.name || ''}` : ''}`),
+      h('div', { class: 'mono muted', style: 'margin:6px 0' }, f.link),
+      h('div', { class: 'row' }, h('button', { onclick: () => crm.copy(f.link) }, 'Copy link'), h('button', { onclick: () => crm.external(waShare(f)) }, 'Share on WhatsApp'),
+        h('button', { onclick: () => crm.copy(snippet(f)) }, 'Copy website code'), h('button', { onclick: () => crm.external(f.link) }, 'Open')),
+      h('div', { class: 'row' }, h('button', { onclick: () => go(`/forms/${f.id}`) }, 'Edit'), h('button', { onclick: toggle(f) }, f.public ? 'Switch off' : 'Switch on'),
+        h('button', { onclick: safe(async () => { if (!confirm('Delete this form? Its link stops working.')) return; await api(`/forms/${f.id}`, { method: 'DELETE' }); renderForms(); }) }, 'Delete'))))) : h('p', { class: 'muted' }, 'No form yet. Make one in a minute: pick the questions, share the link.'));
+}
+
+async function renderFormBuilder(id) {
+  if (!meta.me.canManage) { root.replaceChildren(h('p', {}, 'Only people with "Lead sources, rules, stages and forms" can change forms.')); return; }
+  const f = id ? (await api('/forms')).data.find((x) => x.id === id) : null;
+  if (id && !f) { root.replaceChildren(h('p', {}, 'Form not found.'), h('button', { onclick: () => go('/forms') }, '← Forms')); return; }
+  const keys = [...(f?.field_keys || ['name', 'phone', 'message'])];
+  const conds = Object.fromEntries(meta.fields.map((x) => [x.key, x.show_if || null]));
+  const reqs = Object.fromEntries(meta.fields.map((x) => [x.key, !!x.required]));
+  const inp = (v, ph = '') => h('input', { value: v || '', placeholder: ph });
+  const name = inp(f?.name || 'Website enquiry'), title = inp(f?.title, 'Heading people see'), intro = inp(f?.intro, 'One line under the heading (optional)'), thanks = inp(f?.thank_you, 'Shown after sending');
+  const source = h('select', {}, FORM_SOURCES.map(([k, t]) => h('option', { value: k }, t))); source.value = f?.source || 'form';
+  const person = h('select', {}, h('option', { value: '' }, 'Assignment rules decide'), meta.people.map((p) => h('option', { value: p.id }, p.name))); person.value = f?.userId || '';
+  const team = h('select', {}, h('option', { value: '' }, '—'), meta.teams.map((t) => h('option', { value: t.id }, t.name))); team.value = f?.teamId || '';
+  const stage = h('select', {}, h('option', { value: '' }, 'First stage'), meta.stages.filter((s) => s.kind === 'open').map((s) => h('option', { value: s.key }, s.label))); stage.value = f?.stage || '';
+  const product = inp(f?.productName, 'e.g. Exterior paint (optional)');
+  const active = h('input', { type: 'checkbox', checked: f ? !!f.public : true, style: 'width:auto' });
+  const list = h('div', {}), preview = h('div', { class: 'card' });
+  const rows = {};
+  const answers = {};
+  const condNow = (k) => (rows[k] ? rows[k].read() : conds[k]);
+  // the live preview: the same show / hide as the real page (try answers here)
+  function drawPreview() {
+    const cur = meta.fields.filter((x) => keys.includes(x.key)).map((x) => ({ ...x, show_if: condNow(x.key), required: reqs[x.key] }));
+    const on = shownKeys(cur, answers);
+    const items = keys.filter((k) => !cur.some((x) => x.key === k) || on.has(k)).map((k) => {
+      const x = cur.find((y) => y.key === k);
+      const set = (v) => { answers[k] = v; drawPreview(); };
+      if (x && x.type === 'checkbox') return h('label', { style: 'font-weight:400' }, h('input', { type: 'checkbox', checked: !!answers[k], style: 'width:auto', onchange: (e) => set(e.target.checked) }), ` ${x.label}`);
+      let el;
+      if (x && x.type === 'dropdown') el = h('select', { onchange: (e) => set(e.target.value) }, h('option', { value: '' }, 'Choose…'), (x.options || []).map((o) => h('option', { selected: answers[k] === o }, o)));
+      else if (x && x.type === 'multiselect') el = h('div', {}, (x.options || []).map((o) => h('label', { style: 'font-weight:400' }, h('input', { type: 'checkbox', checked: (answers[k] || []).includes(o), style: 'width:auto', onchange: (e) => set(e.target.checked ? [...(answers[k] || []), o] : (answers[k] || []).filter((y) => y !== o)) }), ` ${o}`)));
+      else el = h(k === 'message' ? 'textarea' : 'input', { value: answers[k] || '', type: x?.type === 'number' ? 'number' : x?.type === 'date' ? 'date' : 'text', onchange: (e) => set(e.target.value) });
+      return h('div', {}, h('label', {}, fieldLabel(k), (x ? x.required : k === 'name') ? ' *' : ''), el);
+    });
+    preview.replaceChildren(h('div', { class: 'muted', style: 'font-size:.8rem' }, 'Preview — try answers to see questions appear'), h('h3', { style: 'margin:6px 0' }, title.value || name.value || 'Contact us'),
+      intro.value ? h('p', { class: 'muted' }, intro.value) : null, h('div', { class: 'form' }, items), h('button', { class: 'primary', disabled: true, style: 'margin-top:10px;width:100%' }, 'Send'));
+  }
+  const draw = () => {
+    for (const k of Object.keys(rows)) { conds[k] = rows[k].read(); delete rows[k]; }
+    const avail = [...meta.builtinFormFields, ...meta.fields.map((x) => x.key)].filter((k) => !keys.includes(k));
+    const add = h('select', {}, h('option', { value: '' }, '+ Add a question…'), avail.map((k) => h('option', { value: k }, fieldLabel(k))));
+    add.onchange = () => { if (add.value) { keys.push(add.value); draw(); } };
+    list.replaceChildren(...keys.map((k, i) => {
+      const x = meta.fields.find((y) => y.key === k);
+      if (x) { rows[k] = condRow(x, keys.filter((y) => y !== k), conds[k]); rows[k].el.addEventListener('change', drawPreview); rows[k].el.addEventListener('input', drawPreview); }
+      const req = x ? h('input', { type: 'checkbox', checked: reqs[k], style: 'width:auto', onchange: (e) => { reqs[k] = e.target.checked; drawPreview(); } }) : null;
+      return h('div', { class: 'card', style: 'margin-bottom:6px;padding:8px' },
+        h('div', { class: 'row', style: 'margin:0' }, h('b', {}, fieldLabel(k)), h('span', { class: 'muted' }, x ? x.type : 'built-in'), h('span', { class: 'right' }),
+          x ? h('label', { style: 'margin:0;font-weight:400' }, req, ' required') : k === 'name' ? h('span', { class: 'muted' }, 'always asked') : null,
+          h('button', { disabled: i === 0, onclick: () => { [keys[i - 1], keys[i]] = [keys[i], keys[i - 1]]; draw(); } }, '↑'),
+          h('button', { disabled: i === keys.length - 1, onclick: () => { [keys[i + 1], keys[i]] = [keys[i], keys[i + 1]]; draw(); } }, '↓'),
+          k === 'name' ? null : h('button', { onclick: () => { keys.splice(i, 1); draw(); } }, '✕')),
+        x ? rows[k].el : null);
+    }), h('div', { class: 'row' }, add, h('button', { onclick: () => addField(async () => { for (const x of meta.fields) { if (!(x.key in reqs)) { reqs[x.key] = !!x.required; conds[x.key] = x.show_if || null; } } draw(); }) }, '+ New field')));
+    drawPreview();
+  };
+  for (const el of [name, title, intro]) el.oninput = drawPreview;
+  const save = safe(async () => {
+    if (!keys.includes('name')) keys.unshift('name');
+    // conditions and "required" live on the fields (the same everywhere): save the changed ones first (loops are refused there)
+    for (const x of meta.fields) {
+      if (!keys.includes(x.key)) continue;
+      const c = condNow(x.key);
+      if (JSON.stringify(c || null) !== JSON.stringify(x.show_if || null) || reqs[x.key] !== !!x.required) await api('/fields', { method: 'POST', body: { ...fieldBodyOf(x, c), required: reqs[x.key] } });
+    }
+    const body = { name: name.value.trim() || 'Form', title: title.value.trim() || null, intro: intro.value.trim() || null, thankYou: thanks.value.trim() || null, fieldKeys: keys, public: active.checked, productId: f?.product_id ?? null,
+      source: source.value, userId: person.value || null, teamId: team.value || null, stage: stage.value || null, productName: product.value.trim() || null };
+    const r = f ? await api(`/forms/${f.id}`, { method: 'PUT', body }) : await api('/forms', { method: 'POST', body });
+    crm.toast('Form saved'); go(`/forms/${r.id}`);
+  });
+  const L = (t, el) => h('div', {}, h('label', {}, t), el);
+  root.replaceChildren(h('div', { class: 'row' }, h('button', { onclick: () => go('/forms') }, '←'), h('h2', {}, f ? `Form: ${f.name}` : 'New form'), h('button', { class: 'primary right', onclick: save }, 'Save form')),
+    f ? h('div', { class: 'row' }, h('span', { class: 'mono muted' }, f.link), h('button', { onclick: () => crm.copy(f.link) }, 'Copy link'), h('button', { onclick: () => crm.external(waShare(f)) }, 'Share on WhatsApp'), h('button', { onclick: () => crm.copy(snippet(f)) }, 'Copy website code')) : null,
+    h('div', { class: 'grid2' },
+      h('div', {}, h('div', { class: 'card form' }, h('h3', { style: 'margin:0' }, 'About the form'), L('Name (for you)', name), L('Heading', title), L('Intro', intro), L('Thank-you message', thanks), h('label', {}, active, ' Taking entries (off = the link says "not available")')),
+        h('div', { class: 'card form', style: 'margin-top:10px' }, h('h3', { style: 'margin:0' }, 'Leads from this form'), L('Source', source), L('Give to', person), L('Team', team), L('Stage', stage), L('Product / need', product)),
+        h('div', { class: 'card', style: 'margin-top:10px' }, h('h3', { style: 'margin:0 0 6px' }, 'Questions'), h('p', { class: 'muted' }, 'Order with ↑ ↓. "Show this when" asks a question only after a matching answer (chains are fine). Conditions and "required" belong to the field, so they apply in every form and on the add-lead screen.'), list)),
+      h('div', {}, preview)));
+  draw();
 }
 
 await render();

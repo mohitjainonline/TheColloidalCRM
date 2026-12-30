@@ -4,11 +4,12 @@ import { HttpError, StoreManager, createAppServer, switchOn, uuidv7, visibleUser
 import { manifest } from './manifest.js';
 import { schema } from './schema.js';
 import {
-  BUILTIN_FORM_FIELDS, activityBody, addActivity, createLead, createManual, deleteField, deleteLead, fieldBody, formBody, getLead, leadInput, leadPatch, listFields, listLeads,
+  BUILTIN_FORM_FIELDS, activityBody, addActivity, createLead, createManual, deleteField, deleteLead, fieldBody, formBody, formOut, getLead, leadInput, leadPatch, listFields, listLeads,
   need, overLimit, ruleBody, saveField, saveForm, saveSettings, saveStages, seesLead, settings, settingsBody, shape, stages, stagesBody, updateLead, type Ctx, type TeamInfo
 } from './service.js';
 import { CATALOG, GROUPS, csvCell, facebookLead, hashToken, indiamartPull, mapFields, newToken, normEmail, normPhone, parseBody, parseCsv, sameHash, verifySignature, type IncomingLead } from './sources.js';
-import { formPage, thanksPage } from './form-page.js';
+import { FORM_SCRIPT_HASH, formPage, thanksPage } from './form-page.js';
+import { visibleFields } from './conditions.js';
 import { OUTCOME_TEXT, callLogBody, dialBody, exotelConnect, exotelStatus, leadValues, outcomeOf, telQr, type DialConfig } from './comms.js';
 import { HOOK_KINDS, SAMPLES, callHook, googleAds, indiamartPush, isHookKind, justdial, leadFromMail, mailMatches, typeform, type MailRule, type PresetResult } from './presets.js';
 
@@ -404,9 +405,9 @@ export function buildLeadsApp(o: LeadsAppOptions) {
       app.put('/stages', async (req) => { const c = manage(req); return read(req, (rec) => saveStages(rec, stagesBody.parse(req.body), c)); });
       app.post('/fields', async (req) => { const c = manage(req); return read(req, (rec) => saveField(rec, fieldBody.parse(req.body), c)); });
       app.delete('/fields/:key', async (req) => { const c = manage(req); await read(req, (rec) => deleteField(rec, z.object({ key: z.string().max(40) }).parse(req.params).key, c)); return { deleted: true }; });
-      app.get('/forms', async (req) => { need(person(req), 'leads.read'); return read(req, async (rec) => ({ data: (await rec.find('forms', {}, { orderBy: [['created_at', 'asc']] })).map((f) => ({ ...f, field_keys: arr(f.field_keys), link: `${publicUrl}/api/public/leads/${req.ctx.tenantId}/form/${f.id}` })) })); });
-      app.post('/forms', async (req, reply) => { const c = manage(req); const f = await read(req, (rec) => saveForm(rec, null, formBody.parse(req.body), c)); return reply.code(201).send({ ...f, link: `${publicUrl}/api/public/leads/${req.ctx.tenantId}/form/${f.id}` }); });
-      app.put('/forms/:id', async (req) => { const c = manage(req); return read(req, (rec) => saveForm(rec, z.object({ id: uuid }).parse(req.params).id, formBody.parse(req.body), c)); });
+      app.get('/forms', async (req) => { need(person(req), 'leads.read'); return read(req, async (rec) => ({ data: (await rec.find('forms', {}, { orderBy: [['created_at', 'asc']] })).map((f) => ({ ...formOut(f), link: `${publicUrl}/api/public/leads/${req.ctx.tenantId}/form/${f.id}` })) })); });
+      app.post('/forms', async (req, reply) => { const c = manage(req); const f = await read(req, (rec) => saveForm(rec, null, formBody.parse(req.body), c)); return reply.code(201).send({ ...formOut(f as never), link: `${publicUrl}/api/public/leads/${req.ctx.tenantId}/form/${f.id}` }); });
+      app.put('/forms/:id', async (req) => { const c = manage(req); const f = await read(req, (rec) => saveForm(rec, z.object({ id: uuid }).parse(req.params).id, formBody.parse(req.body), c)); return { ...formOut(f as never), link: `${publicUrl}/api/public/leads/${req.ctx.tenantId}/form/${f.id}` }; });
       app.delete('/forms/:id', async (req) => { manage(req); const n = await read(req, (rec) => rec.delete('forms', { id: z.object({ id: uuid }).parse(req.params).id })); if (!n) throw new HttpError(404, 'not_found', 'Form not found'); return { deleted: true }; });
       app.get('/rules', async (req) => { need(person(req), 'leads.read'); return read(req, async (rec) => ({ data: (await rec.find('rules', {}, { orderBy: [['position', 'asc']] })).map((r) => ({ id: r.id, name: r.name, position: r.position, enabled: !!r.enabled, conditions: obj(r.conditions), teamId: r.team_id ?? null, userIds: arr(r.user_ids), method: r.method })) })); });
       app.post('/rules', async (req, reply) => {
@@ -599,7 +600,8 @@ export function buildLeadsApp(o: LeadsAppOptions) {
           const f = await rec.get('forms', b.formId);
           if (!f || !f.public) throw new HttpError(404, 'not_found', 'This form is not available');
           const w = await core.workspace.get(req.ctx.tenantId).catch(() => null) as { displayName?: string | null; legalName?: string } | null;
-          return { html: formPage(f, await listFields(rec), b.action, w?.displayName ?? w?.legalName ?? '') };
+          const html = formPage(f, await listFields(rec), b.action, w?.displayName ?? w?.legalName ?? '');
+          return { html, ...(html.includes('<script>') ? { scriptHash: FORM_SCRIPT_HASH } : {}) };
         });
       },
       form_submit: async (req) => {
@@ -614,11 +616,14 @@ export function buildLeadsApp(o: LeadsAppOptions) {
         if (await store.records(({ rec }) => overLimit(rec, `form:${f.id}:${b.ip ?? '-'}`, 5, now())) || await store.records(({ rec }) => overLimit(rec, `form:${f.id}`, FORM_PER_MINUTE, now())))
           throw new HttpError(429, 'rate_limited', 'Too many entries just now. Please try again in a minute.');
         const own = await store.records(({ rec }) => listFields(rec));
-        const keys = arr<string>(f.field_keys);
+        // only this form's fields; a field hidden by its condition (the answer it depends on does not match) is dropped
+        const formFields = own.filter((x) => arr<string>(f.field_keys).includes(x.key as string));
+        const shown = visibleFields(formFields, b.fields);
+        const keys = arr<string>(f.field_keys).filter((k) => !formFields.some((x) => x.key === k) || shown.has(k));
         for (const k of keys) {
           const isOwn = own.find((x) => x.key === k);
           const v = b.fields[k];
-          const empty = v == null || v === '' || (Array.isArray(v) && !v.length);
+          const empty = v == null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.some((x) => x.trim()));
           if (empty && ((k === 'name') || (isOwn && isOwn.required))) throw new HttpError(400, 'field_required', `${isOwn ? isOwn.label : 'Name'} is required`);
         }
         if (keys.includes('phone') && b.fields.phone && !normPhone(b.fields.phone)) throw new HttpError(400, 'bad_phone', 'Please check the phone number');
@@ -626,10 +631,15 @@ export function buildLeadsApp(o: LeadsAppOptions) {
         const data = mapFields(Object.fromEntries(keys.filter((k) => b.fields[k] !== undefined).map((k) => [own.some((x) => x.key === k) ? k : k, b.fields[k]])), Object.fromEntries(own.map((x) => [x.key as string, `custom.${x.key}`])), own.map((x) => x.key as string));
         if (!data.name && !data.phone && !data.email) throw new HttpError(400, 'field_required', 'Please give your name and a phone or email');
         if (f.product_id) data.productId = f.product_id as string;
+        const fc = obj(f.config);
+        if (typeof fc.productName === 'string' && fc.productName && !data.productName) data.productName = fc.productName;
         let src = (await store.records(({ rec }) => rec.find('sources', { kind: 'form' }, { limit: 1 })))[0];
         if (!src) { const id = uuidv7(); await store.records(({ rec }) => rec.insert('sources', { id, kind: 'form', name: 'Your own web form', enabled: true, token_hash: null, secret_sealed: null, config: {} as Row[string], cursor: null, last_run_at: null, last_lead_at: null, last_error: null, leads_count: 0, created_at: new Date() })); src = { id, kind: 'form', config: {}, enabled: true } as Row; }
         if (!src.enabled) throw new HttpError(403, 'source_off', 'This form is not taking entries right now');
-        await ingest(req.ctx.tenantId, store, { kind: 'form', id: src.id as string, config: src.config }, { ...data, tags: [String(f.name).slice(0, 40)] }, `Form: ${f.name}`);
+        // the form's own defaults (person, team, stage, source name) come before the "Your own web form" source's
+        const sd = obj(obj(src.config).defaults);
+        const defaults = { ...sd, ...Object.fromEntries(Object.entries({ userId: fc.userId, teamId: fc.teamId, stage: fc.stage, productId: f.product_id }).filter(([, v]) => typeof v === 'string' && v)) };
+        await ingest(req.ctx.tenantId, store, { kind: typeof fc.source === 'string' && fc.source ? fc.source : 'form', id: src.id as string, config: { ...obj(src.config), defaults } }, { ...data, tags: [String(f.name).slice(0, 40)] }, `Form: ${f.name}`);
         return { html: thanksPage(f, biz) };
       },
       facebook_lead: async (req) => {
@@ -731,7 +741,7 @@ export function buildLeadsApp(o: LeadsAppOptions) {
           const st = await stages(rec);
           const rows = (b.ids ? await rec.find('leads', { id: { in: b.ids.length ? b.ids : ['00000000-0000-0000-0000-000000000000'] } }) : await rec.find('leads', { deleted_at: null }))
             .filter((l) => !l.deleted_at && seesLead(c, l));
-          return { stages: st.map((x) => ({ key: x.key, label: x.label, kind: x.kind, position: x.position })), fields: (await listFields(rec)).map((f) => ({ key: f.key, label: f.label, type: f.type, options: f.options ?? null })),
+          return { stages: st.map((x) => ({ key: x.key, label: x.label, kind: x.kind, position: x.position })), fields: (await listFields(rec)).map((f) => ({ key: f.key, label: f.label, type: f.type, options: f.options ?? null, showIf: f.show_if ?? null })),
             data: rows.map((l) => ({ id: l.id, number: l.number, name: l.name, phone: l.phone ?? null, email: l.email ?? null, company: l.company ?? null, city: l.city ?? null, source: l.source,
               productId: l.product_id ?? null, productName: l.product_name ?? null, stage: l.stage, assignedUserId: l.assigned_user_id ?? null, teamId: l.team_id ?? null, value: l.value ?? null,
               score: l.score ?? null, lastActivityAt: l.last_activity_at ?? null, createdAt: l.created_at, wonAt: l.won_at ?? null, customerId: l.customer_id ?? null, custom: obj(l.custom) })) };

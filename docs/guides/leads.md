@@ -15,8 +15,12 @@ Leads → **Lead sources**. Each card says how to set it up.
   `city`, `product`, `message`. Different field names? Open the source's Settings and map them
   (`their_field = phone`, `size = custom.site_size`). For your own server you can require a signature.
 - **CSV file**: upload, match the columns, see which rows are already leads, import.
-- **Your own web form**: Leads → Settings → Web forms → + Form. Share the link (WhatsApp, Instagram bio, QR code) or copy
-  the website snippet. Bots are stopped and entries per minute are limited.
+- **Your own web forms**: Leads → **Forms** → + New form. Make as many as you need (website, Instagram bio, a poster
+  QR, an event stall). Each has its own questions and order, heading, thank-you text, and what its leads get: a source
+  name (Website, Instagram, QR…), a person or team (else your assignment rules decide), a stage and a product / need.
+  Switch a form off and its link says "not available". Each form card has **Copy link**, **Share on WhatsApp** and
+  **Copy website code** (paste it into your website to show the form there). Bots are stopped and entries per minute
+  are limited.
 - **WhatsApp new numbers**: when someone who is not a customer writes to your WhatsApp Business number, a lead is made
   (needs the WhatsApp app connected).
 - **Email**: in the Email app open a mail and press **Make lead**.
@@ -56,6 +60,15 @@ Leads → **Settings**:
 - **Stages**: rename, add, reorder. Keep one Won and one Lost stage (Lost asks for a reason).
 - **Your own fields**: ask what matters (budget, site type, visit date, photo link…). They show on every lead and can
   be used in forms and rules.
+- **Questions that appear only when needed**: in the form builder (or Settings → a field → **Show when…**) tick
+  "Show this when", then pick the question and the answer: *is* / *is one of* / *is filled* / *is more than* / *is less
+  than*. Example: "Office size" shows only when "Site type is Office", and "Floors" only when "Office size is more
+  than 1000". Chains are fine; a circle (A needs B, B needs A) is refused. A hidden question is not asked, its answer
+  is not saved, and "required" counts only while it is shown — on the public form and when adding or editing a lead
+  here. The form builder shows a live preview: try answers and watch questions appear. A field used by another
+  field's condition must be on the same form, and cannot be removed until that condition is changed.
+- On the public form, questions appear and hide as people answer. If their browser runs no scripts, every question
+  is shown with a note like "(only if Site type is Office)", and One checks the same rules when the form is sent.
 - **Assignment rules**: "if the product has *paint* → Paints team, round-robin", "IndiaMART → Ravi and Sita, least busy".
   The first rule that matches wins. The team lead (TL) is not given leads by round-robin; they hand out and check.
   Each source can also send its leads to one person or team directly.

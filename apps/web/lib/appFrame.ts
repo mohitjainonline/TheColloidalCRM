@@ -109,6 +109,8 @@ export function safeExternal(url: unknown, origin: string): string | null {
   try { u = new URL(url); } catch { return null; }
   if (u.protocol !== 'https:' || u.username || u.password) return null;
   if (u.hostname === 'wa.me' && /^\/\d{6,15}$/.test(u.pathname)) return u.toString();
+  // Leads forms (2026-12-30): "Share on WhatsApp" — WhatsApp's own share screen with a prepared text only (the person picks the chat)
+  if (u.hostname === 'wa.me' && u.pathname === '/' && [...u.searchParams.keys()].every((k) => k === 'text') && u.searchParams.has('text')) return u.toString();
   if (u.origin === origin && /^\/pay\/[A-Za-z0-9_-]{64}$/.test(u.pathname) && !u.search) return u.toString();
   // N4: Facebook's own login window (connect a Page for lead ads); it comes back to One's callback, which checks a signed state
   if (u.hostname === 'www.facebook.com' && /^\/v\d+\.\d+\/dialog\/oauth$/.test(u.pathname) && u.searchParams.get('redirect_uri')?.startsWith(`${origin}/api/v1/leads/facebook/callback`)) return u.toString();

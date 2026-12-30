@@ -13,7 +13,8 @@ import type { AppCaller } from '../internal/auth.js';
  * the business's team list, and the Facebook Page tokens (in its vault):
  *  - POST /public/leads/<business>/hook/<source>?token=…   a webhook link (website, Pabbly, Zapier, Make, any CRM):
  *    the app checks the token (only its hash is kept) and the optional HMAC signature; per-IP and per-link limits.
- *  - GET / POST /public/leads/<business>/form/<form>        the business's public web form (plain HTML, no script).
+ *  - GET / POST /public/leads/<business>/form/<form>        the business's public web forms (plain HTML; one fixed
+ *    script for conditional fields, allowed by its hash only; works without it).
  *  - Facebook / Instagram lead ads: the business connects its Pages in Facebook's own window (Facebook Login for
  *    Business, config META_LEADS_CONFIG_ID); Meta's "leadgen" webhook comes to the same Meta webhook address as
  *    WhatsApp; core reads the lead with the Page's token and hands the answers to the app (buffered if it is down).
@@ -153,8 +154,9 @@ export async function leadsPublicRoutes(app: FastifyInstance, d: LeadsPublicDeps
     scope.post('/public/leads/:tid/hook/:sourceId', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, hook);
     scope.get('/public/leads/:tid/hook/:sourceId', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, hook);
 
-    const page = (reply: import('fastify').FastifyReply, html: string, code = 200) => reply.code(code).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store')
-      .header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors *; base-uri 'none'").header('x-robots-tag', 'noindex').send(html);
+    // no script runs, except (conditional fields) the one fixed script the app names by its sha256 hash
+    const page = (reply: import('fastify').FastifyReply, html: string, code = 200, scriptHash?: unknown) => reply.code(code).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store')
+      .header('content-security-policy', `default-src 'none'; style-src 'unsafe-inline'; ${typeof scriptHash === 'string' && /^sha256-[A-Za-z0-9+/]{43}=$/.test(scriptHash) ? `script-src '${scriptHash}'; ` : ''}form-action 'self'; frame-ancestors *; base-uri 'none'`).header('x-robots-tag', 'noindex').send(html);
     const formPath = (tid: string, formId: string) => `${d.facebook.publicUrl.replace(/\/$/, '')}/api/public/leads/${tid}/form/${formId}`;
     const errHtml = (m: string) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Please check</title><div style="font-family:system-ui;max-width:520px;margin:24px auto;padding:20px;border:1px solid #e5e7eb;border-radius:14px"><h1 style="font-size:1.3rem">Please check</h1><p>${m.replace(/[&<>"']/g, '')}</p><p style="color:#777">Go back and try again.</p></div>`;
 
@@ -162,8 +164,8 @@ export async function leadsPublicRoutes(app: FastifyInstance, d: LeadsPublicDeps
       const p = z.object({ tid: uuid, formId: uuid }).safeParse(req.params);
       if (!p.success || !(await d.gate.has(p.data.tid, 'leads'))) return page(reply, errHtml('This form is not available.'), 404);
       try {
-        const out = await callAppOp<{ html: string }>(d, 'leads', 'form_page', p.data.tid, { formId: p.data.formId, action: formPath(p.data.tid, p.data.formId) });
-        return page(reply, out.html);
+        const out = await callAppOp<{ html: string; scriptHash?: string }>(d, 'leads', 'form_page', p.data.tid, { formId: p.data.formId, action: formPath(p.data.tid, p.data.formId) });
+        return page(reply, out.html, 200, out.scriptHash);
       } catch (e) { return page(reply, errHtml(e instanceof AppError && e.status < 500 ? e.message : 'This form is not available right now.'), e instanceof AppError && e.status < 500 ? e.status : 503); }
     });
     scope.post('/public/leads/:tid/form/:formId', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {

@@ -62,3 +62,8 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 | 2026-12-30 | N9b | Reply webhook: 10 s timeout, 6 koshish (1–32 min backoff), phir failed + bell (integration.manage); channel band / URL nahi = turant failed | — |
 | 2026-12-30 | N9b | Helpdesk channel.message_in ko WhatsApp jaisa leta (khula ticket timeline, keyword se ticket, source `channel`); Workflow trigger "message.in" me channel any / whatsapp / external | — |
 | 2026-12-30 | N9 site | `/developers` + `/openapi.json` website pe bane, saaf note ke saath ("latest release ke saath aata hai"); deploy ke saath hi live; Postman collection abhi nahi | site rule |
+| 2026-12-30 | Leads forms | Condition field pe rakhi (har form + app ke add / edit me ek jaisi), form-wise alag condition nahi | — |
+| 2026-12-30 | Leads forms | Chhupe field ka jawab save nahi hota; required sirf dikhne par. App me "Add lead" ab dikhne wale required fields maangta; edit me tab jab custom fields bheje (webhook / CSV / IndiaMART jaise sources pe required nahi, pehle jaisa) | — |
+| 2026-12-30 | Leads forms | Public form pe sirf ek fixed script (conditions wale form pe hi), CSP hash se; bina JS saare sawaal "(only if …)" ke saath, server check | — |
+| 2026-12-30 | Leads forms | Form source naam fixed list: form, website, instagram, facebook, whatsapp, qr, event, referral (rules + filter isi pe); default product naam (text), product chunna baad me | — |
+| 2026-12-30 | Leads forms | Form ka person / team / stage source ke defaults se pehle; person na ho to assignment rules | — |

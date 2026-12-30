@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { HttpError, seesUser, switchOn, uuidv7, visibleUsers, type Records, type RecordsTx, type Row, type VisSubject } from '@crm/app-sdk';
 import { normEmail, normPhone, type IncomingLead } from './sources.js';
+import { condOf, condSchema, findCycle, visibleFields } from './conditions.js';
 
 /**
  * Leads on the portable records API (Postgres, MySQL, a Google Sheet alike).
@@ -67,11 +68,16 @@ async function nextNumber(rec: Records): Promise<string> {
 }
 
 // ------------------------------------------------------------------ the business's own fields (dynamic form)
+export const BUILTIN_FORM_FIELDS = ['name', 'phone', 'email', 'company', 'city', 'message'];
+/** The "source" a form's leads carry (the Leads list filters and the assignment rules read it). */
+export const FORM_SOURCES = ['form', 'website', 'instagram', 'facebook', 'whatsapp', 'qr', 'event', 'referral'] as const;
 export const FIELD_TYPES = ['text', 'number', 'phone', 'email', 'dropdown', 'multiselect', 'date', 'photo', 'location', 'checkbox'] as const;
 export const fieldBody = z.object({
   key: z.string().trim().regex(/^[a-z][a-z0-9_]{1,39}$/, 'Use lower-case letters, digits and _ (2-40), starting with a letter'),
   label: z.string().trim().min(1).max(80), type: z.enum(FIELD_TYPES), options: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
-  required: z.boolean().default(false), inList: z.boolean().default(false)
+  required: z.boolean().default(false), inList: z.boolean().default(false),
+  // shown (and required) only when another field's answer matches; null = always
+  showIf: condSchema.nullable().optional()
 }).strict();
 const RESERVED = new Set(['name', 'phone', 'email', 'company', 'city', 'message', 'product', 'value', 'tags', 'stage', 'source', '_extra']);
 export async function listFields(rec: Records): Promise<Row[]> {
@@ -81,21 +87,33 @@ export async function saveField(rec: Records, b: z.infer<typeof fieldBody>, c: C
   if (RESERVED.has(b.key)) throw new HttpError(400, 'reserved_field', `"${b.key}" is a built-in lead field`);
   if ((b.type === 'dropdown' || b.type === 'multiselect') && !(b.options ?? []).length) throw new HttpError(400, 'options_required', 'A dropdown needs its choices');
   const cur = await rec.get('fields', b.key);
-  const row = { key: b.key, label: b.label, type: b.type, options: (b.options ?? null) as Row[string], required: b.required, in_list: b.inList, deleted_at: null };
+  const others = (await listFields(rec)).filter((f) => f.key !== b.key);
+  const showIf = b.showIf === undefined ? (cur && !cur.deleted_at ? condOf(cur) : null) : b.showIf;
+  if (showIf) {
+    if (showIf.field === b.key) throw new HttpError(400, 'bad_condition', 'A field cannot depend on itself');
+    if (!BUILTIN_FORM_FIELDS.includes(showIf.field) && !others.some((f) => f.key === showIf.field)) throw new HttpError(400, 'bad_condition', `Unknown field ${showIf.field} in the condition`);
+    const loop = findCycle([...others, { key: b.key, show_if: showIf }]);
+    if (loop) throw new HttpError(400, 'condition_loop', `These fields depend on each other in a circle: ${loop.join(' → ')}`);
+  }
+  const row = { key: b.key, label: b.label, type: b.type, options: (b.options ?? null) as Row[string], required: b.required, in_list: b.inList, show_if: (showIf ?? null) as Row[string], deleted_at: null };
   if (cur) await rec.update('fields', { key: b.key }, row);
   else await rec.insert('fields', { ...row, position: await rec.count('fields') });
   await audit(rec, 'field.save', b.key, actorOf(c), { type: b.type });
   return row;
 }
 export async function deleteField(rec: Records, key: string, c: Ctx) {
+  const users = (await listFields(rec)).filter((f) => condOf(f)?.field === key);
+  if (users.length) throw new HttpError(409, 'field_in_use', `${users.map((f) => f.label).join(', ')} ${users.length > 1 ? 'are' : 'is'} shown depending on this field: change ${users.length > 1 ? 'their conditions' : 'its condition'} first`);
   if (!(await rec.update('fields', { key }, { deleted_at: new Date() }))) throw notFound('Field');
   await audit(rec, 'field.delete', key, actorOf(c));
 }
 /** The business's own fields, checked and tidied (unknown keys kept in _extra by the mapping, never here). */
-export function cleanCustom(fields: Row[], custom: Record<string, unknown>, requireAll = false): Record<string, unknown> {
+export function cleanCustom(fields: Row[], custom: Record<string, unknown>, requireAll = false, base: Record<string, unknown> = {}): Record<string, unknown> {
   const out: Record<string, unknown> = {};
+  const shown = visibleFields(fields, { ...base, ...custom });
   for (const f of fields) {
     const k = f.key as string, v = custom[k];
+    if (!shown.has(k)) continue;                                    // hidden by its condition: its answer is dropped
     const empty = v == null || v === '' || (Array.isArray(v) && !v.length);
     if (empty) { if (requireAll && f.required) throw new HttpError(400, 'field_required', `${f.label} is required`); continue; }
     const opts = arr<string>(f.options);
@@ -211,7 +229,7 @@ async function findDuplicate(rec: Records, phone: string | null, email: string |
   return undefined;
 }
 
-export interface Incoming { source: string; sourceId?: string | null; data: IncomingLead; defaults?: { userId?: string | null; teamId?: string | null; productId?: string | null; stage?: string | null } }
+export interface Incoming { source: string; sourceId?: string | null; data: IncomingLead; requireFields?: boolean; defaults?: { userId?: string | null; teamId?: string | null; productId?: string | null; stage?: string | null } }
 export interface CreateResult { lead: Record<string, unknown>; duplicate: boolean; assignedTo: string | null }
 
 /**
@@ -224,7 +242,7 @@ export async function createLead(t: RecordsTx, inc: Incoming, c: Ctx, team: Team
   const phone = d.phone ?? null, email = d.email ?? null;
   if (!d.name && !phone && !email) throw new HttpError(400, 'empty_lead', 'A lead needs a name, phone or email');
   const fields = await listFields(rec);
-  const custom = cleanCustom(fields, d.custom ?? {});
+  const custom = cleanCustom(fields, d.custom ?? {}, !!inc.requireFields, { name: d.name, phone, email, company: d.company, city: d.city, message: d.message });
   const now = d.at && !Number.isNaN(d.at.getTime()) && d.at.getTime() < Date.now() + 60_000 ? d.at : new Date();
   if (d.sourceRef) {
     const seen = (await rec.find('leads', { source_ref: d.sourceRef }, { limit: 3 })).find((r) => r.source === inc.source);
@@ -269,7 +287,7 @@ export async function createManual(t: RecordsTx, b: LeadInput, c: Ctx, team: Tea
   const phone = b.phone ? normPhone(b.phone) : null, email = b.email ? normEmail(b.email) : null;
   if (b.phone && !phone) throw new HttpError(400, 'bad_phone', 'Phone number looks wrong');
   if (b.email && !email) throw new HttpError(400, 'bad_email', 'Email looks wrong');
-  const r = await createLead(t, { source: 'manual', data: { name: b.name, phone, email, company: b.company, city: b.city, message: b.message, productId: b.productId, productName: b.productName, value: b.value != null ? b.value.toFixed(2) : null, tags: b.tags, custom: b.custom },
+  const r = await createLead(t, { source: 'manual', requireFields: true, data: { name: b.name, phone, email, company: b.company, city: b.city, message: b.message, productId: b.productId, productName: b.productName, value: b.value != null ? b.value.toFixed(2) : null, tags: b.tags, custom: b.custom },
     defaults: { userId: own ?? null, teamId: b.teamId ?? null, stage: b.stage ?? null } }, c, team);
   if (b.nextFollowupAt && !r.duplicate) await t.rec.update('leads', { id: r.lead.id as string }, { next_followup_at: b.nextFollowupAt });
   return r;
@@ -322,7 +340,10 @@ export async function updateLead(t: RecordsTx, id: string, p: z.infer<typeof lea
   if (p.phone !== undefined) { const v = p.phone ? normPhone(p.phone) : null; if (p.phone && !v) throw new HttpError(400, 'bad_phone', 'Phone number looks wrong'); patch.phone = v; }
   if (p.email !== undefined) { const v = p.email ? normEmail(p.email) : null; if (p.email && !v) throw new HttpError(400, 'bad_email', 'Email looks wrong'); patch.email = v; }
   if (p.value !== undefined) patch.value = p.value == null ? null : p.value.toFixed(2);
-  if (p.custom !== undefined) patch.custom = cleanCustom(await listFields(rec), { ...obj(cur.custom), ...p.custom }) as Row[string];
+  if (p.custom !== undefined) {
+    const base = Object.fromEntries(['name', 'phone', 'email', 'company', 'city', 'message'].map((k) => [k, patch[k] !== undefined ? patch[k] : cur[k]]));
+    patch.custom = cleanCustom(await listFields(rec), { ...obj(cur.custom), ...p.custom }, true, base) as Row[string];
+  }
   if (p.nextFollowupAt !== undefined) { patch.followup_escalated_at = null; acts.push({ kind: 'followup', body: null, detail: { at: p.nextFollowupAt } }); }
   if (p.stage !== undefined && p.stage !== cur.stage) {
     const st = (await stages(rec)).find((s) => s.key === p.stage);
@@ -391,14 +412,28 @@ export async function saveStages(rec: Records, list: z.infer<typeof stagesBody>,
 // ------------------------------------------------------------------ forms (made of the fields)
 export const formBody = z.object({
   name: z.string().trim().min(1).max(80), title: z.string().trim().max(120).nullable().default(null), intro: z.string().trim().max(500).nullable().default(null),
-  thankYou: z.string().trim().max(300).nullable().default(null), fieldKeys: z.array(z.string().max(40)).max(40).default([]), public: z.boolean().default(true), productId: uuid.nullable().default(null)
+  thankYou: z.string().trim().max(300).nullable().default(null), fieldKeys: z.array(z.string().max(40)).max(40).default([]), public: z.boolean().default(true), productId: uuid.nullable().default(null),
+  // what a lead from this form gets: its source name, person / team (else the assignment rules), first stage
+  source: z.enum(FORM_SOURCES).default('form'), userId: uuid.nullable().default(null), teamId: uuid.nullable().default(null), stage: z.string().max(40).nullable().default(null),
+  productName: z.string().trim().max(160).nullable().default(null)
 }).strict();
-export const BUILTIN_FORM_FIELDS = ['name', 'phone', 'email', 'company', 'city', 'message'];
+export const formOut = (f: Row) => { const cfg = obj(f.config); return { ...f, field_keys: arr<string>(f.field_keys), public: !!f.public, source: (cfg.source as string) ?? 'form', userId: (cfg.userId as string) ?? null, teamId: (cfg.teamId as string) ?? null, stage: (cfg.stage as string) ?? null, productName: (cfg.productName as string) ?? null }; };
 export async function saveForm(rec: Records, id: string | null, b: z.infer<typeof formBody>, c: Ctx) {
-  const own = new Set((await listFields(rec)).map((f) => f.key as string));
+  const fields = await listFields(rec);
+  const own = new Set(fields.map((f) => f.key as string));
   for (const k of b.fieldKeys) if (!BUILTIN_FORM_FIELDS.includes(k) && !own.has(k)) throw new HttpError(400, 'bad_field', `Unknown field ${k}`);
-  const keys = b.fieldKeys.length ? b.fieldKeys : ['name', 'phone', 'message'];
-  const row = { name: b.name, title: b.title, intro: b.intro, thank_you: b.thankYou, field_keys: keys as Row[string], public: b.public, product_id: b.productId, updated_at: new Date() };
+  const keys = [...new Set(b.fieldKeys.length ? b.fieldKeys : ['name', 'phone', 'message'])];
+  // a field shown "only if X …" needs X on the same form (else nobody could ever see it)
+  for (const k of keys) {
+    const cond = condOf(fields.find((f) => f.key === k) ?? {});
+    if (cond && !keys.includes(cond.field)) {
+      const lab = (x: string) => (fields.find((f) => f.key === x)?.label as string) ?? x;
+      throw new HttpError(400, 'condition_field_missing', `${lab(k)} is shown only by ${lab(cond.field)}: add ${lab(cond.field)} to the form too`);
+    }
+  }
+  if (b.stage && !(await stages(rec)).some((s) => s.key === b.stage)) throw new HttpError(400, 'bad_stage', 'No such stage');
+  const config = { source: b.source, userId: b.userId, teamId: b.teamId, stage: b.stage, productName: b.productName };
+  const row = { name: b.name, title: b.title, intro: b.intro, thank_you: b.thankYou, field_keys: keys as Row[string], public: b.public, product_id: b.productId, config: config as Row[string], updated_at: new Date() };
   if (id) { if (!(await rec.update('forms', { id }, row))) throw notFound('Form'); }
   else { id = uuidv7(); await rec.insert('forms', { id, ...row, created_at: new Date() }); }
   await audit(rec, 'form.save', id, actorOf(c));
