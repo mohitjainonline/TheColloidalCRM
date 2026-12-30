@@ -19,7 +19,7 @@ interface Shown { title: string; key?: string; signingSecret?: string; webhookSe
 const roleLabel = (n: string) => n.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 const MODULE_LABEL: Record<string, string> = { customers: 'Customers', products: 'Products', prices: 'Prices', stock: 'Stock', orders: 'Orders', invoices: 'Invoices',
   payments: 'Payments', leads: 'Leads', helpdesk: 'Helpdesk tickets', channel: 'External channel (chats)' };
-const DOCS = 'https://one.thecolloidal.com/developers';
+const DOCS = 'https://www.thecolloidal.com/developers';
 
 function Secret({ label, value }: { label: string; value: string }) {
   const toast = useToast();

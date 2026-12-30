@@ -50,6 +50,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
                 <Link href="/subprocessors">Sub-processors</Link>
                 <Link href="/refunds">Refunds &amp; Cancellation</Link>
                 <Link href="/guides">Guides</Link>
+                <Link href="/developers">Developers (API)</Link>
                 <Link href="/contact">Contact</Link>
               </nav>
             </div>

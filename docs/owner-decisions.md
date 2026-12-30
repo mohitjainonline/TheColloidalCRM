@@ -52,3 +52,13 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 | 2026-12-29 | D-Any phase 5 | Sabhi 12 container apps (customers, products, inventory, payments, whatsapp, ai, email, leads, helpdesk, workflow, marketing, webhooks) ke engines tests mssql + mongodb par pass → sab ke manifest me dono engine on. hello (dev) sirf postgres | — |
 | 2026-12-29 | D-Any phase 5 | Test containers: `crm-test-mssql` (ARM server par Azure SQL Edge, x86 par SQL Server 2022) aur `crm-test-mongo` (mongo:7, ek member replica set) — test-integration.sh unhe chalata hai, crm-test-mysql jaisa chalte rehte hain | — |
 | 2026-12-29 | D-Any phase 5 | Website (apps/site) me SQL Server / MongoDB abhi nahi likha (live nahi). Deploy ke saath site + guide ek saath update/deploy karna | site rule |
+| 2026-12-30 | N9 | Migration number **037** (033 khaali chhoda; 032 coupons, 034–036 D-Any) | — |
+| 2026-12-30 | N9 | Idempotency-Key har POST pe core me (`api_idempotency`, 1 din); sirf 2xx yaad, fail par key phir use ho sakti; replay = 200 + `Idempotent-Replay: true` | — |
+| 2026-12-30 | N9 | Default: key 60 calls/min, business 20,000 calls/din, galat key 30/min per IP; signature window 5 min; log 7 din, summary 90 din; sirf method/route/status/IP/ms, body/query kabhi nahi | — |
+| 2026-12-30 | N9 | Naya key form me role default `read_only`, "acts as" default banane wala khud; key koi bhi role tabhi de sakta jab uske saare permissions khud ke paas hon | — |
+| 2026-12-30 | N9b | External channel ke messages core ke platform DB me (`ext_*`, crm_admin hi), 90 din; workspace ke apne database me le jaana baad me (abhi WhatsApp app jaisi alag app nahi banayi) | gap |
+| 2026-12-30 | N9b | Inbound ke liye key ko `channel:write` + role me `comms.read`; status / reply ke liye `comms.send`. Web: External chats dekhna comms.read, jawab comms.send; set-up integration.manage | — |
+| 2026-12-30 | N9b | Thread visibility: anjaan contact sabko (comms.read wale), customer wali chat sirf jo us customer ko dekhe (N1b scope, customer ka assigned user) | — |
+| 2026-12-30 | N9b | Reply webhook: 10 s timeout, 6 koshish (1–32 min backoff), phir failed + bell (integration.manage); channel band / URL nahi = turant failed | — |
+| 2026-12-30 | N9b | Helpdesk channel.message_in ko WhatsApp jaisa leta (khula ticket timeline, keyword se ticket, source `channel`); Workflow trigger "message.in" me channel any / whatsapp / external | — |
+| 2026-12-30 | N9 site | `/developers` + `/openapi.json` website pe bane, saaf note ke saath ("latest release ke saath aata hai"); deploy ke saath hi live; Postman collection abhi nahi | site rule |
