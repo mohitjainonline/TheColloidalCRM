@@ -60,10 +60,14 @@ function Shell({ children }: { children: ReactNode }) {
     return () => { document.removeEventListener('touchstart', start); document.removeEventListener('touchend', end); };
   }, [open]);
   const logout = async () => { const s = getSession(); try { if (s) await api('/v1/auth/logout', { body: { refreshToken: s.refreshToken } }); } catch { /* ignore */ } clearSession(); window.location.href = '/login'; };
+  // N9b: the External channel's chats, once the business has joined a messaging tool
+  const [extChats, setExtChats] = useState(false);
+  useEffect(() => { if (can('comms.read')) api('/v1/channel-threads').then((r) => setExtChats(r.data.length > 0)).catch(() => {}); }, []);
   const link = (i: Item) => <Link key={i.href} href={i.href} className={path === i.href ? 'on' : ''}><span className="ico">{i.icon}</span>{i.label}</Link>;
   // apps in their own containers bring their own menu entries (shown in a sandboxed frame at /app/x/<slug>/...)
   const framed: Item[] = plugins.filter((p) => p.ui && has(p.slug)).flatMap((p) => p.ui!.nav.map((n) => ({ href: `/app/x/${p.slug}${n.path === '/' ? '' : n.path}`, label: n.label, icon: n.icon, app: p.slug })));
-  const mine = [...APPS.filter((i) => has(i.app!) && (!i.perm || can(i.perm))), ...framed];
+  const mine = [...APPS.filter((i) => has(i.app!) && (!i.perm || can(i.perm))), ...framed,
+    ...(extChats ? [{ href: '/app/channel', label: 'External chats', icon: '📨' }] : [])];
   return (
     <div className="shell">
       {open && <div className="side-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />}

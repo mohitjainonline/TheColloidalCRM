@@ -194,7 +194,7 @@ export class ExternalChannels {
       customerId: customer?.id ?? null, customerName: customer?.name ?? name, phone, contactId: b.from.id, leadId, text: b.text.slice(0, 4000) } }]);
     if (isNewThread)
       await notify(this.d.adminPool, tid, 'core', { kind: 'channel.new_contact', title: `New chat on ${ch.name}`, body: `${(customer?.name ?? name ?? phone ?? b.from.id).slice(0, 60)}: ${b.text.slice(0, 120)}`,
-        perm: 'comms.read', link: '/app/chats#external', groupKey: `ext-new:${ch.id}` }).catch(() => {});
+        perm: 'comms.read', link: '/app/channel', groupKey: `ext-new:${ch.id}` }).catch(() => {});
     return { status: 201, body: { id: msgId, threadId, customerId: customer?.id ?? null, leadId, duplicate: false } };
   }
 
