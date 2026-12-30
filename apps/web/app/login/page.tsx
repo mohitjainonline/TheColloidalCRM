@@ -1,6 +1,12 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errText, setSession } from '../../lib/api';
+
+/** N8: back to the page that sent the person here (e.g. an AI app's "Allow" screen); only a path on this site. */
+function afterLogin(): string {
+  const n = new URLSearchParams(window.location.search).get('next') ?? '';
+  return n.startsWith('/') && !n.startsWith('//') && !n.startsWith('/\\') ? n : '/app';
+}
 import { Field } from '../ui';
 import { facebookLoginToken, type FbConfig } from '../../lib/facebook';
 import { renderGoogleButton } from '../../lib/google';
@@ -28,7 +34,7 @@ export default function Login() {
     const r = await api(`/v1/auth/${provider}`, { body: { ...(provider === 'google' ? { credential: token } : { accessToken: token }), ...extra } });
     if (r.needsSignup) { setSocial({ provider, token }); setMode('signup'); setF((x) => ({ ...x, fullName: r.name ?? x.fullName, email: r.email })); return; }
     if (r.needsTenant) { setSocial({ provider, token }); setMode('login'); setTenants(r.tenants); return; }
-    setSession(r); window.location.href = '/app';
+    setSession(r); window.location.href = afterLogin();
   }
   async function facebook() {
     setErr(''); setBusy(true);
@@ -48,7 +54,7 @@ export default function Login() {
         ? await api('/v1/auth/signup', { body: { email: f.email, password: f.password, fullName: f.fullName, businessName: f.businessName } })
         : await api('/v1/auth/login', { body: { identifier: f.email.trim(), ...(isCode ? { pin: f.password } : { password: f.password }), ...(tenantId ? { tenantId } : {}) } });
       if (r.needsTenant) { setTenants(r.tenants); return; }
-      setSession(r); window.location.href = '/app';
+      setSession(r); window.location.href = afterLogin();
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   }
 

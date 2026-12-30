@@ -6,7 +6,15 @@ export default {
   poweredByHeader: false,
   // The browser talks to /api/* on this origin; Next forwards it to the API (no CORS, one public hostname, easy to move).
   async rewrites() {
-    return [{ source: '/api/:path*', destination: `${process.env.API_INTERNAL_URL || 'http://localhost:4000'}/:path*` }];
+    const api = process.env.API_INTERNAL_URL || 'http://localhost:4000';
+    return [
+      { source: '/api/:path*', destination: `${api}/:path*` },
+      // N8 One MCP server: OAuth discovery at the site root, where MCP clients look for it (RFC 8414 / RFC 9728 path forms)
+      { source: '/.well-known/oauth-authorization-server/:path*', destination: `${api}/.well-known/oauth-authorization-server/:path*` },
+      { source: '/.well-known/oauth-authorization-server', destination: `${api}/.well-known/oauth-authorization-server` },
+      { source: '/.well-known/oauth-protected-resource/:path*', destination: `${api}/.well-known/oauth-protected-resource/:path*` },
+      { source: '/.well-known/oauth-protected-resource', destination: `${api}/.well-known/oauth-protected-resource` }
+    ];
   },
   experimental: {
     outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url))

@@ -11,6 +11,7 @@ import { setupAssist } from './setup-assist.js';
 import { helpdeskAssist } from './helpdesk-assist.js';
 import { workflowAssist } from './workflow-assist.js';
 import { marketingAssist } from './marketing-assist.js';
+import { operatorPlan } from './operator-plan.js';
 import { aiHttpError, commandSchema, confirmBody, confirmProposal, createOrderProposal, extractItems, getProposal, listProposals, matchItems, rejectProposal, runCommand, viewProposal, visibleCustomer, type User } from './assistant.js';
 
 /** The app's stores: tables (or Sheet tabs) come from the records schema, so any engine works (R6). */
@@ -61,7 +62,8 @@ export function buildAiApp(o: { corePublicKey: KeyInput; stores: StoreManager; c
       setup_assist: async (req) => ai(() => setupAssist({ gateway }, user(req), req.body)),   // N20
       helpdesk_assist: async (req) => ai(() => helpdeskAssist({ gateway }, user(req), req.body)),
       workflow_assist: async (req) => ai(() => workflowAssist({ gateway }, user(req), req.body)),
-      marketing_assist: async (req) => ai(() => marketingAssist({ gateway }, user(req), req.body))
+      marketing_assist: async (req) => ai(() => marketingAssist({ gateway }, user(req), req.body)),
+      operator_plan: async (req) => ai(() => operatorPlan({ gateway }, user(req), req.body))   // N8: core's AI operator asks for a plan
     },
     routes: (app) => {
       // ------------------------------------------------------------ connection test and visibility

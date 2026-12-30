@@ -61,6 +61,8 @@ import { setupRoutes } from './modules/setup/routes.js';
 import { FeedbackService } from './modules/feedback/service.js';
 import { feedbackRoutes } from './modules/feedback/routes.js';
 import { publicApiRoutes, newInnerSecret } from './modules/public-api/routes.js';
+import { operatorRoutes } from './modules/operator/routes.js';
+import type { Planner } from './modules/operator/engine.js';
 import { ApiKeys } from './modules/public-api/keys.js';
 import { ExternalChannels } from './modules/public-api/external-channel.js';
 import { listCustomers } from './modules/crm/service.js';
@@ -97,9 +99,10 @@ export interface Deps {
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
   channelSend?: Send; channelLookup?: Lookup;   // N9b tests only: the External channel's webhook sender and DNS
   exposeChannels?: (c: ExternalChannels) => void; // tests only
+  operatorPlanner?: Planner;                      // tests only: a fake model for the N8 AI operator
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, openRouterFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus, channelSend, channelLookup, exposeChannels }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, openRouterFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus, channelSend, channelLookup, exposeChannels, operatorPlanner }: Deps): Promise<FastifyInstance> {
   // the platform's email (verification codes, team invites): SMTP when configured (Gmail), else the log (dev)
   const mailer: OtpSender = otpSender ?? (config.SMTP_HOST && config.SMTP_USER && config.SMTP_PASS
     ? new SmtpMailer({ host: config.SMTP_HOST, port: config.SMTP_PORT, user: config.SMTP_USER, pass: config.SMTP_PASS, from: config.MAIL_FROM })
@@ -268,6 +271,8 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await setupRoutes(app, { gate, signingKey, adminPool, ...appTarget });   // N20 Setup Assistant
   // N11: feedback and suggestions from subscribers to the One team (tickets, board, votes; the team answers in One Admin)
   await publicApiRoutes(app, { adminPool, keys: new ApiKeys({ adminPool, vault }), channels, innerSecret });
+  // N8: the AI operator (chat panel) and the One MCP server (OAuth 2.1), tools run as the person
+  await operatorRoutes(app, { adminPool, innerSecret, publicUrl: config.PUBLIC_APP_URL, ops: opDeps, planner: operatorPlanner });
   await feedbackRoutes(app, { svc: new FeedbackService({ adminPool, platformDir, mailer, publicUrl: config.PUBLIC_APP_URL }), admin, adminPool });
   await dataStoreRoutes(app, { pool, adminPool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },
     adminBackup: { connect: (state, code) => adminDrive.connect(state, code, async (uid) => !!(await admin.adminEmail(uid))) } });

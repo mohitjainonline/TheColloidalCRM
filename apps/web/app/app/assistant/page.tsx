@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api, errText } from '../../../lib/api';
 import { NeedsApp, PageHead } from '../../ui';
+import { OperatorPanel } from './operator';
 
 type Item = { text: string; qty: string | null; unit: string | null; status: string; productId?: string; productName?: string; sku?: string; candidates: { productId: string; sku: string; name: string }[] };
 
@@ -70,5 +71,5 @@ function AssistantInner() {
 }
 
 export default function Assistant() {
-  return (<><PageHead title="AI assistant" sub="Ask in plain words, or paste a customer message and get an order to approve." /><NeedsApp slug="ai"><AssistantInner /></NeedsApp></>);
+  return (<><PageHead title="AI assistant" sub="Ask in plain words, or paste a customer message and get an order to approve." /><NeedsApp slug="ai"><OperatorPanel /><AssistantInner /></NeedsApp></>);
 }
