@@ -7,7 +7,9 @@ import { schema } from './schema.js';
 import { actorOf, businessDay, can, notFound, seesAllCustomers, seesCustomer, setSetting, stockTrackingOn, type Actor } from './common.js';
 import { customerSummary, invoicesFor } from './reports.js';
 import { changeStatus, createOrder, listOrders, loadOrder, outstanding } from './orders.js';
-import { createInvoiceForOrder, invoiceContext, listInvoices, loadInvoice, voidInvoice } from './invoices.js';
+import { createCreditNote, createInvoiceForOrder, invoiceContext, listInvoices, loadInvoice, updateEinvoiceDetails, voidInvoice } from './invoices.js';
+import { AATO_BANDS, UQC, buildEinvoice, customerAddresses, einvoiceSettings, hsnMinDigits, hsnProblem, importIrnResults, looksLikeService, productGst, recordIrnCancel,
+  saveCustomerAddress, saveEinvoiceSettings, saveProductGst, storeIrn, unitKey, unitMap, uqcFor } from './einvoice.js';
 import { ledger, listPayments, recordPayment } from './payments.js';
 import { adjustStock, ensureLevel, level, levels, movements } from './stock.js';
 import { formatScaled, parseScaled } from './money.js';
@@ -236,6 +238,148 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         return reply.type('application/pdf').header('content-disposition', `attachment; filename="${String(inv.invoice_no).replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`).send(pdf);
       });
 
+      // ---------------------------------------------------------------- N16 P1: credit notes and e-invoice (free portal route)
+      app.post('/invoices/:id/credit-note', async (req, reply) => {
+        requirePerm(req.ctx, 'invoice.write');
+        const { s, id } = await invoiceFor(req);
+        const b = z.object({ reason: z.string().trim().min(3).max(300), lines: z.array(z.object({ lineNo: z.number().int().min(1), qty: z.number().positive() })).max(1000).optional(), includeShipping: z.boolean().optional() }).strict().parse(req.body);
+        const ws = await core.workspace.get(req.ctx.tenantId);
+        return reply.code(201).send(await s.records((t) => createCreditNote(t, id, b, ws.timezone)));
+      });
+      const addressIn = z.object({ legal_name: z.string().trim().max(100).nullable().optional(), line1: z.string().trim().max(100).nullable().optional(), line2: z.string().trim().max(100).nullable().optional(),
+        city: z.string().trim().max(100).nullable().optional(), pincode: z.string().trim().regex(/^[1-9]\d{5}$/, 'PIN code must be 6 digits').nullable().optional(),
+        state_code: z.string().regex(/^\d{2}$/, 'Two-digit GST state code, for example 27').nullable().optional() }).strict();
+      app.put('/invoices/:id/einvoice-details', async (req) => {
+        requirePerm(req.ctx, 'invoice.write');
+        const { s, id } = await invoiceFor(req);
+        const b = z.object({ buyer: addressIn.optional(), ship: addressIn.nullable().optional(), supplyType: z.enum(['B2B', 'SEZWP', 'SEZWOP', 'EXPWP', 'EXPWOP', 'DEXP']).optional(),
+          transport: z.object({ vehicle_no: z.string().trim().toUpperCase().max(20).nullable().optional(), vehicle_type: z.enum(['R', 'O']).nullable().optional(),
+            transporter_id: z.string().trim().toUpperCase().max(15).nullable().optional(), transporter_name: z.string().trim().max(100).nullable().optional(),
+            trans_mode: z.enum(['1', '2', '3', '4']).nullable().optional(), trans_doc_no: z.string().trim().max(15).nullable().optional(),
+            trans_doc_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), distance_km: z.number().int().min(0).max(4000).nullable().optional() }).strict().optional() }).strict().parse(req.body);
+        return s.records(({ rec }) => updateEinvoiceDetails(rec, id, b));
+      });
+      app.get('/invoices/:id/einvoice', async (req) => {
+        requirePerm(req.ctx, 'invoice.read');
+        const { s, inv } = await invoiceFor(req);
+        const ws = await core.workspace.get(req.ctx.tenantId);
+        return s.records(async ({ rec }) => {
+          const original = inv.credit_of ? await rec.get('invoices', inv.credit_of as string) : null;
+          const r = buildEinvoice(inv as Parameters<typeof buildEinvoice>[0], await einvoiceSettings(rec), { today: businessDay(ws.timezone), original });
+          return { invoiceNo: inv.invoice_no, ...r };
+        });
+      });
+      // many invoices at once (picked, or all B2B invoices of a date range without an IRN): a JSON array for the portal's bulk upload
+      app.post('/einvoice/export', async (req) => {
+        requirePerm(req.ctx, 'invoice.read');
+        const b = z.object({ invoiceIds: z.array(uuid).max(500).optional(), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).strict()
+          .refine((v) => v.invoiceIds?.length || (v.from && v.to), 'Pick invoices or a date range').parse(req.body);
+        const a = actorOf(req.ctx); const vis = await visibleCustomers(a);
+        const ws = await core.workspace.get(a.tenantId);
+        return (await req.store()).records(async ({ rec }) => {
+          const es = await einvoiceSettings(rec);
+          const rows = b.invoiceIds?.length ? await rec.find('invoices', { id: { in: b.invoiceIds } })
+            : (await rec.find('invoices', { status: { ne: 'void' } }, { orderBy: [['issue_date', 'desc'], ['invoice_no', 'desc']], limit: 5000 }))
+              .filter((r) => { const d = (r.issue_date instanceof Date ? r.issue_date.toISOString() : String(r.issue_date)).slice(0, 10); return d >= b.from! && d <= b.to!; }).reverse()
+              .filter((r) => r.irn_status !== 'active' && /^\d{2}[A-Z0-9]{13}$/.test(String((typeof r.buyer_snapshot === 'string' ? JSON.parse(r.buyer_snapshot) : r.buyer_snapshot as { gstin?: string })?.gstin ?? '')));
+          const out: unknown[] = []; const problems: { invoiceId: string; invoiceNo: string; errors: string[] }[] = []; const warnings: { invoiceNo: string; warnings: string[] }[] = [];
+          for (const r of rows) {
+            if (vis && !vis.has(r.customer_id as string)) continue;
+            const inv = await loadInvoice(rec, r.id as string);
+            const original = inv?.credit_of ? await rec.get('invoices', inv.credit_of as string) : null;
+            const x = buildEinvoice(inv as Parameters<typeof buildEinvoice>[0], es, { today: businessDay(ws.timezone), original });
+            if (x.json) out.push(x.json); else problems.push({ invoiceId: r.id as string, invoiceNo: r.invoice_no as string, errors: x.errors });
+            if (x.warnings.length) warnings.push({ invoiceNo: r.invoice_no as string, warnings: x.warnings });
+          }
+          return { count: out.length, invoices: out, problems, warnings };
+        });
+      });
+      // files for the portal (the screen downloads through the shell with GET): one invoice, or the B2B invoices of a date range
+      const jsonFile = (reply: import('fastify').FastifyReply, name: string, data: unknown) =>
+        reply.type('application/json').header('content-disposition', `attachment; filename="${name.replace(/[^A-Za-z0-9-]/g, '_')}.json"`).send(JSON.stringify(data, null, 1));
+      app.get('/invoices/:id/einvoice.json', async (req, reply) => {
+        const r = await app.inject({ method: 'GET', url: `/invoices/${(req.params as { id: string }).id}/einvoice`, headers: req.headers as Record<string, string> });
+        const b = r.json() as { json?: unknown; errors?: string[]; invoiceNo?: string; error?: unknown };
+        if (r.statusCode !== 200) return reply.code(r.statusCode).send(b);
+        if (!b.json) throw new HttpError(422, 'einvoice_invalid', `Fix these first: ${(b.errors ?? []).join('; ')}`);
+        return jsonFile(reply, `einvoice-${b.invoiceNo}`, [b.json]);
+      });
+      app.get('/einvoice/export.json', async (req, reply) => {
+        const q = z.object({ from: z.string(), to: z.string() }).parse(req.query);
+        const r = await app.inject({ method: 'POST', url: '/einvoice/export', payload: q, headers: { ...(req.headers as Record<string, string>), 'content-type': 'application/json' } });
+        if (r.statusCode !== 200) return reply.code(r.statusCode).send(r.json());
+        return jsonFile(reply, `einvoice-${q.from}-to-${q.to}`, r.json().invoices);
+      });
+      app.post('/einvoice/import', async (req) => {
+        requirePerm(req.ctx, 'invoice.write');
+        const { data } = z.object({ data: z.unknown() }).strict().parse(req.body);
+        return (await req.store()).records(({ rec }) => importIrnResults(rec, data));
+      });
+      app.put('/invoices/:id/irn', async (req) => {
+        requirePerm(req.ctx, 'invoice.write');
+        const { s, id } = await invoiceFor(req);
+        const b = z.object({ irn: z.string().trim(), ackNo: z.string().trim().max(20).nullable().optional(), ackDate: z.string().trim().max(30).nullable().optional(), signedQr: z.string().trim().max(8000).nullable().optional() }).strict().parse(req.body);
+        return s.records(async ({ rec }) => { await storeIrn(rec, id, { irn: b.irn, ackNo: b.ackNo ?? null, ackDate: b.ackDate ?? null, signedQr: b.signedQr ?? null, ewbNo: null, ewbDate: null, ewbValidTill: null }); return loadInvoice(rec, id); });
+      });
+      app.post('/invoices/:id/irn/cancel', async (req) => {
+        requirePerm(req.ctx, 'invoice.write');
+        const { s, id } = await invoiceFor(req);
+        const b = z.object({ reason: z.enum(['1', '2', '3', '4']), remark: z.string().trim().min(3).max(100) }).strict().parse(req.body);
+        return s.records(async (t) => { await recordIrnCancel(t, id, b.reason, b.remark); return loadInvoice(t.rec, id); });
+      });
+      // GST data per customer (billing / shipping address) and per product (goods or service, UQC, cess)
+      app.get('/customers/:id/addresses', async (req) => {
+        requirePerm(req.ctx, 'invoice.read');
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        if (!(await customerVisible(actorOf(req.ctx), id))) throw notFound('Customer');
+        return (await req.store()).records(({ rec }) => customerAddresses(rec, id));
+      });
+      app.put('/customers/:id/addresses', async (req) => {
+        requirePerm(req.ctx, 'invoice.write');
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        if (!(await customerVisible(actorOf(req.ctx), id))) throw notFound('Customer');
+        const b = z.object({ billing: addressIn.nullable().optional(), shipping: addressIn.nullable().optional() }).strict().parse(req.body);
+        return (await req.store()).records(async ({ rec }) => {
+          if (b.billing !== undefined) await saveCustomerAddress(rec, id, 'billing', b.billing);
+          if (b.shipping !== undefined) await saveCustomerAddress(rec, id, 'shipping', b.shipping);
+          return customerAddresses(rec, id);
+        });
+      });
+      app.get('/einvoice/products', async (req) => {
+        requirePerm(req.ctx, 'invoice.read');
+        const q = z.object({ q: z.string().trim().max(100).optional() }).parse(req.query);
+        const rows = await core.products.list(req.ctx.tenantId, { q: q.q || undefined, limit: 100 });
+        return (await req.store()).records(async ({ rec }) => {
+          const [g, units, es] = await Promise.all([productGst(rec, rows.map((p) => p.id)), unitMap(rec), einvoiceSettings(rec)]);
+          return { data: rows.map((p) => { const x = g.get(p.id); return { id: p.id, sku: p.sku, name: p.name, uom: p.uom, hsn_sac: p.hsn_sac,
+            hsn_problem: hsnProblem(p.hsn_sac, hsnMinDigits(es.aatoBand)) || null, is_service: x?.is_service ?? null, service_guess: looksLikeService(p.hsn_sac),
+            uqc: x?.uqc ?? null, uqc_guess: uqcFor(p.uom, units), cess_rate: x?.cess_rate ?? null }; }) };
+        });
+      });
+      app.put('/einvoice/products/:productId', async (req) => {
+        requirePerm(req.ctx, 'settings.manage');
+        const { productId } = z.object({ productId: uuid }).parse(req.params);
+        const b = z.object({ isService: z.boolean().nullable().optional(), uqc: z.string().toUpperCase().nullable().optional(), cessRate: z.string().regex(/^\d{1,3}(\.\d{1,3})?$/).nullable().optional() }).strict().parse(req.body);
+        await core.products.get(req.ctx.tenantId, productId).catch(() => { throw notFound('Product'); });
+        await (await req.store()).records(({ rec }) => saveProductGst(rec, productId, b));
+        return { ok: true };
+      });
+      app.get('/einvoice/units', async (req) => {
+        requirePerm(req.ctx, 'invoice.read');
+        return (await req.store()).records(async ({ rec }) => {
+          const map = await unitMap(rec);
+          const seen = [...new Set((await rec.find('order_lines', {}, { orderBy: [['id', 'desc']], limit: 2000 })).map((l) => unitKey(l.uom as string)).filter(Boolean))];
+          return { uqc: UQC, map, units: seen.map((u) => ({ unit: u, uqc: uqcFor(u, map), chosen: !!map[u] })) };
+        });
+      });
+      app.put('/einvoice/units', async (req) => {
+        requirePerm(req.ctx, 'settings.manage');
+        const { map } = z.object({ map: z.record(z.string().max(30), z.string().toUpperCase().refine((v) => !!UQC[v], 'Not a GST unit code')) }).strict().parse(req.body);
+        const clean = Object.fromEntries(Object.entries(map).map(([k, v]) => [unitKey(k), v]));
+        await (await req.store()).records(({ rec }) => setSetting(rec, 'uqc_map', JSON.stringify(clean)));
+        return { map: clean };
+      });
+
       // ---------------------------------------------------------------- payments and ledger
       app.post('/payments', async (req, reply) => {
         requirePerm(req.ctx, 'payment.record');
@@ -311,12 +455,18 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
       });
 
       // ---------------------------------------------------------------- settings
-      app.get('/settings', async (req) => ({ stockTracking: await (await req.store()).records(({ rec: db }) => stockTrackingOn(db)) }));
+      const readSettings = (db: Parameters<typeof stockTrackingOn>[0]) => Promise.all([stockTrackingOn(db), einvoiceSettings(db)])
+        .then(([stockTracking, e]) => ({ stockTracking, roundOff: e.roundOff, einvoice: { enabled: e.enabled, aatoBand: e.aatoBand } }));
+      app.get('/settings', async (req) => (await req.store()).records(({ rec: db }) => readSettings(db)));
       app.put('/settings', async (req) => {
         requirePerm(req.ctx, 'settings.manage');
-        const b = z.object({ stockTracking: z.boolean() }).strict().parse(req.body);
-        await (await req.store()).records(({ rec: db }) => setSetting(db, 'stock_tracking', String(b.stockTracking)));
-        return b;
+        const b = z.object({ stockTracking: z.boolean().optional(), roundOff: z.boolean().optional(),
+          einvoice: z.object({ enabled: z.boolean().optional(), aatoBand: z.enum(AATO_BANDS).optional() }).strict().optional() }).strict().parse(req.body);
+        return (await req.store()).records(async ({ rec: db }) => {
+          if (b.stockTracking !== undefined) await setSetting(db, 'stock_tracking', String(b.stockTracking));
+          await saveEinvoiceSettings(db, { roundOff: b.roundOff, ...b.einvoice });
+          return readSettings(db);
+        });
       });
     }
   });

@@ -49,17 +49,17 @@ function Businesses() {
 
 function Business() {
   const toast = useToast(); const { refresh } = useWorkspace();
-  const [f, setF] = useState({ legalName: '', gstin: '', stateCode: '', line1: '', city: '', pincode: '' });
+  const [f, setF] = useState({ legalName: '', gstin: '', stateCode: '', line1: '', line2: '', city: '', pincode: '' });
   const [loaded, setLoaded] = useState(false); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api('/v1/business-profile').then((p) => { setF({ legalName: p.legalName ?? '', gstin: p.gstin ?? '', stateCode: p.stateCode ?? '', line1: p.address?.line1 ?? '', city: p.address?.city ?? '', pincode: p.address?.pincode ?? '' }); setLoaded(true); }).catch((e) => toast(errText(e), true));
+    api('/v1/business-profile').then((p) => { setF({ legalName: p.legalName ?? '', gstin: p.gstin ?? '', stateCode: p.stateCode ?? '', line1: p.address?.line1 ?? '', line2: p.address?.line2 ?? '', city: p.address?.city ?? '', pincode: p.address?.pincode ?? '' }); setLoaded(true); }).catch((e) => toast(errText(e), true));
   }, [toast]);
   async function save(e: FormEvent) {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
       await api('/v1/business-profile', { method: 'PATCH', body: {
         legalName: f.legalName.trim(), gstin: f.gstin.trim() ? f.gstin.trim().toUpperCase() : null, stateCode: f.gstin.trim() ? null : (f.stateCode.trim() || null),
-        address: { line1: f.line1.trim(), city: f.city.trim(), pincode: f.pincode.trim() } } });
+        address: { line1: f.line1.trim(), ...(f.line2.trim() ? { line2: f.line2.trim() } : {}), city: f.city.trim(), pincode: f.pincode.trim() } } });
       toast('Business details saved'); void refresh();
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   }
@@ -72,6 +72,7 @@ function Business() {
       <Field label="GST number (GSTIN)" hint="15 characters, for example 27ABCDE1234F1Z5. We take your state from it."><input disabled={!canEdit} value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value })} /></Field>
       {!f.gstin.trim() && <Field label="State code" hint="No GST number? Enter your 2-digit GST state code instead (Maharashtra is 27, Delhi 07, Karnataka 29)."><input disabled={!canEdit} inputMode="numeric" maxLength={2} value={f.stateCode} onChange={(e) => setF({ ...f, stateCode: e.target.value })} /></Field>}
       <Field label="Address"><input disabled={!canEdit} placeholder="Street and area" value={f.line1} onChange={(e) => setF({ ...f, line1: e.target.value })} /></Field>
+      <Field label="Address line 2" hint="Optional: building, landmark. The e-invoice needs address, city, 6-digit PIN code and state."><input disabled={!canEdit} value={f.line2} onChange={(e) => setF({ ...f, line2: e.target.value })} /></Field>
       <div className="row"><div style={{ flex: 1, minWidth: 160 }}><Field label="City"><input disabled={!canEdit} value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} /></Field></div>
         <div style={{ width: 160 }}><Field label="PIN code"><input disabled={!canEdit} inputMode="numeric" value={f.pincode} onChange={(e) => setF({ ...f, pincode: e.target.value })} /></Field></div></div>
       {err && <div className="err">{err}</div>}

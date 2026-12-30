@@ -1,6 +1,6 @@
 # N16 research: GST e-invoice (IRN) + e-way bill — decision doc
 
-Status: research done 2026-12-30. Nothing built yet. "(uncertain)" means I could not confirm it from an official page, so check it before building.
+Status: research done 2026-12-30. **P1 built 2026-12-30** (free portal JSON route, see tasks.md N16; schema not yet verified against the official pages, which were unreachable from our server). "(uncertain)" means I could not confirm it from an official page, so check it before building.
 
 ## 1. Who must do it (the law)
 - **E-invoice is mandatory** for B2B, export and SEZ invoices, credit notes and debit notes of any GSTIN whose AATO crossed **Rs 5 crore** in any FY since 2017-18 (rule in force from 1 Aug 2023). B2C invoices are not e-invoiced. A 2026 source says the Rs 5 crore limit has not changed. I found no newer notification. [1][2]

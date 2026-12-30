@@ -64,5 +64,25 @@ export const schema = defineSchema('inv_', [
       id: 'uuid', customer_id: 'uuid', entry_type: 'text', debit: money, credit: money, ref_type: 'text', ref_id: 'uuid', entry_date: 'date',
       narration: n('text'), created_at: 'timestamp'
     }, unique: [['ref_type', 'ref_id', 'entry_type']], index: [['customer_id', 'entry_date']] }
+  } },
+  // N16 P1 (e-invoice, free portal route): structured addresses, goods/service + UQC + cess per product, round-off and cess
+  // on invoices, credit notes (type 'credit_note', credit_of = the invoice), the signed IRN result and e-way bill Part B
+  { version: 2, addColumns: {
+    invoices: {
+      cess: money, round_off: money, credited: money, credit_of: 'uuid', note_reason: 'text', supply_type: 'text', ship_snapshot: 'json',
+      irn: 'text', ack_no: 'text', ack_date: 'text', signed_qr: 'text', irn_status: 'text', irn_imported_at: 'timestamp',
+      irn_cancelled_at: 'timestamp', irn_cancel_reason: 'text', irn_cancel_remark: 'text',
+      vehicle_no: 'text', vehicle_type: 'text', transporter_id: 'text', transporter_name: 'text', trans_mode: 'text', trans_doc_no: 'text',
+      trans_doc_date: 'date', distance_km: 'int', ewb_no: 'text', ewb_date: 'text', ewb_valid_till: 'text'
+    },
+    invoice_lines: { uom: 'text', uqc: 'text', is_service: 'bool', cess_rate: { type: 'decimal', scale: 3 }, cess_amt: money, product_id: 'uuid', credit_of_line: 'int' }
+  }, tables: {
+    // a customer's billing and shipping address for invoices (key "<customer id>:billing" / ":shipping")
+    customer_addresses: { key: 'id', columns: {
+      id: 'text', customer_id: 'uuid', type: 'text', legal_name: n('text'), line1: n('text'), line2: n('text'), city: n('text'), pincode: n('text'),
+      state_code: n('text'), updated_at: 'timestamp'
+    }, index: [['customer_id']] },
+    // what GST reporting needs per product (core's product has no such fields): goods or service, UQC, cess
+    product_gst: { key: 'product_id', columns: { product_id: 'uuid', is_service: n('bool'), uqc: n('text'), cess_rate: { type: 'decimal', scale: 3, nullable: true }, updated_at: 'timestamp' } }
   } }
 ]);

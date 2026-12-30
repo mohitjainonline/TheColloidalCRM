@@ -23,10 +23,10 @@ export function addDays(day: string, n: number): string {
 }
 
 /** Document number series; a store made by the records schema starts them on first use. */
-const SERIES = { order: { prefix: 'ORD-', padding: 5 }, invoice: { prefix: 'INV-', padding: 5 } } as const;
+const SERIES = { order: { prefix: 'ORD-', padding: 5 }, invoice: { prefix: 'INV-', padding: 5 }, credit_note: { prefix: 'CRN-', padding: 5 } } as const;
 
 /** Gap-free document numbers (ORD-00001, INV-00001), taken under a lock in the caller's transaction (never twice). */
-export async function nextNumber(rec: Records, code: 'order' | 'invoice'): Promise<string> {
+export async function nextNumber(rec: Records, code: keyof typeof SERIES): Promise<string> {
   await rec.lock(`inv-seq:${code}`);
   const r = await rec.get('sequences', code, { forUpdate: true });
   if (!r) {

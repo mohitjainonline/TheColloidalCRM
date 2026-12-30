@@ -97,7 +97,7 @@ test('STOCK: off by default; when on, orders reserve, cancel releases, dispatch 
   const c = cust({}); const p = prod({});
   assert.equal((await order(c.id as string, [{ productId: p.id as string, qty: 50 }])).statusCode, 201);   // stock tracking off: no stock needed
   assert.deepEqual((await call('PUT', '/settings', 'sales', { stockTracking: true })).statusCode, 403);
-  assert.deepEqual((await call('PUT', '/settings', 'boss', { stockTracking: true })).json(), { stockTracking: true });
+  assert.deepEqual((await call('PUT', '/settings', 'boss', { stockTracking: true })).json().stockTracking, true);
   assert.equal((await call('POST', '/stock/adjust', 'boss', { productId: p.id, qty: 10, type: 'opening', reason: 'opening stock' })).json().onHand, '10.000');
   assert.equal((await order(c.id as string, [{ productId: p.id as string, qty: 50 }])).json().error.code, 'insufficient_stock');
   const o = (await order(c.id as string, [{ productId: p.id as string, qty: 4 }])).json();

@@ -69,7 +69,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // Orders, GST invoices, payments, ledger and stock: one app in its own container (apps/inventory, stage 13). Replaces the
   // former Orders and Invoices & ledger apps (their subscriptions moved here in migration 015).
   { slug: 'inventory', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'], permissions: ['core:customers_read', 'core:products_read', 'core:pricing_read', 'core:workspace_read'],
-    emits: ['order.created', 'order.status_changed', 'invoice.created', 'payment.received'], consumes: ['product.created'],
+    emits: ['order.created', 'order.status_changed', 'invoice.created', 'invoice.credit_note_created', 'invoice.irn_cancelled', 'payment.received'], consumes: ['product.created'],
     userPermissions: [{ key: 'inventory.opening_stock', label: 'Enter opening stock', roles: ['admin', 'inventory_manager'] }],
     // same as apps/inventory/src/manifest.ts (operations for WhatsApp, AI, payments and core)
     provides: [{ name: 'create_order', scope: 'inventory:create_order', write: true }, { name: 'change_order_status', scope: 'inventory:update_order', write: true },
@@ -77,8 +77,8 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
       { name: 'customer_summary', scope: 'inventory:read' }, { name: 'list_invoices', scope: 'inventory:read' }, { name: 'get_invoice', scope: 'inventory:read' }, { name: 'counts', scope: 'inventory:read' }, { name: 'customer_stats', scope: 'inventory:read' }],
     name: 'Inventory', icon: '📦', tagline: 'Orders, stock, GST invoices and payments.', setup: 'none', dependsOn: ['customers', 'products'], priceMonthlyInr: 299, trialDays: 14,
     description: 'Take orders with the right prices, turn them into GST invoices (PDF), record payments and see what every customer owes. Optionally track stock, so orders reserve it and you never oversell.',
-    adds: ['Orders page with approvals and status', 'Invoices & payments page with GST PDFs', 'Customer ledger and outstanding', 'Stock page (optional stock check on orders)'],
-    ui: { bundle: '/ui/app.js', nav: [{ label: 'Orders', path: '/orders', icon: '🧾' }, { label: 'Invoices & payments', path: '/invoices', icon: '💰' }, { label: 'Stock', path: '/stock', icon: '📦' }] } },
+    adds: ['Orders page with approvals and status', 'Invoices & payments page with GST PDFs', 'Customer ledger and outstanding', 'Stock page (optional stock check on orders)', 'Credit notes; GST e-invoice JSON for the free portal, IRN + QR on the PDF'],
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'Orders', path: '/orders', icon: '🧾' }, { label: 'Invoices & payments', path: '/invoices', icon: '💰' }, { label: 'Stock', path: '/stock', icon: '📦' }, { label: 'E-invoice', path: '/einvoice', icon: '🧾' }] } },
   // its own container (apps/payments, P16); the Razorpay keys stay in core's vault and are read through the internal API
   { slug: 'payments', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'], permissions: ['core:customers_read', 'core:workspace_read', 'core:payment_connections_read', 'core:pay_links', 'core:notify', 'inventory:read', 'inventory:record_payment', 'whatsapp:send'],
     provides: [{ name: 'webhook', scope: 'payments:webhook', write: true }, { name: 'checkout', scope: 'payments:checkout', write: false }, { name: 'submit_utr', scope: 'payments:submit_utr', write: true }, { name: 'chat_utr', scope: 'payments:chat_utr', write: true }, { name: 'pay_link', scope: 'payments:pay_link', write: true }, { name: 'setup', scope: 'payments:setup' }],

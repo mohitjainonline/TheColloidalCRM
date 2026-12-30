@@ -32,7 +32,7 @@ async function api(path, opts) {
 }
 const ORDER_STATUS = { pending_approval: ['Needs approval', 'warn'], confirmed: ['Confirmed', 'info'], processing: ['Being packed', 'info'], dispatched: ['On the way', 'info'],
   delivered: ['Delivered', 'ok'], completed: ['Completed', 'ok'], cancelled: ['Cancelled', 'bad'], draft: ['Draft', ''] };
-const INVOICE_STATUS = { issued: ['Unpaid', 'warn'], partially_paid: ['Part paid', 'info'], paid: ['Paid', 'ok'], void: ['Cancelled', 'bad'] };
+const INVOICE_STATUS = { issued: ['Unpaid', 'warn'], partially_paid: ['Part paid', 'info'], paid: ['Paid', 'ok'], credited: ['Credited', 'info'], void: ['Cancelled', 'bad'] };
 const badge = (map, v) => { const [label, tone] = map[v] || [v, '']; return h('span', { class: `badge ${tone}` }, label); };
 const NEXT = { confirmed: ['processing', 'Start packing'], processing: ['dispatched', 'Mark as sent'], dispatched: ['delivered', 'Mark as delivered'], delivered: ['completed', 'Complete'] };
 const MOVES = { opening: 'Opening stock', adjustment: 'Manual change', reserve: 'Reserved for an order', release: 'Order cancelled', consume: 'Sent to customer' };
@@ -154,7 +154,8 @@ async function invoicesPage() {
     h('div', { class: 'card' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num' }, 'To pay'), h('th', {}, 'Due'), h('th', {}))),
       h('tbody', {}, shown.map((i) => h('tr', {},
-        h('td', {}, h('b', {}, i.invoice_no), h('div', { class: 'muted', style: 'font-size:.85rem' }, day(i.issue_date))), h('td', {}, i.customer_name),
+        h('td', {}, h('b', {}, i.invoice_no), i.type === 'credit_note' ? h('span', { class: 'badge info', style: 'margin-left:6px' }, 'Credit note') : null,
+          i.irn_status === 'active' ? h('span', { class: 'badge ok', style: 'margin-left:6px' }, 'IRN') : null, h('div', { class: 'muted', style: 'font-size:.85rem' }, day(i.issue_date))), h('td', {}, i.customer_name),
         h('td', {}, badge(INVOICE_STATUS, i.status)), h('td', { class: 'num' }, money(i.total)), h('td', { class: 'num' }, open(i) ? h('b', {}, money(i.balance)) : '—'),
         h('td', {}, overdue(i) ? h('span', { class: 'badge bad' }, `Overdue · ${day(i.due_date)}`) : day(i.due_date)),
         h('td', {}, h('div', { class: 'row', style: 'justify-content:flex-end' },
@@ -162,7 +163,9 @@ async function invoicesPage() {
           hasApp('payments') && can('payment.record') && open(i) ? h('button', { class: 'small', onclick: () => upiRequest(i) }, 'UPI request') : null,
           hasApp('payments') && can('payment.record') && open(i) ? h('button', { class: 'small', onclick: () => paymentLink(i) }, 'Payment link') : null,
           hasApp('whatsapp') && can('comms.send') && i.customer_id && crm.go ? h('button', { class: 'small', title: 'Send a WhatsApp template', onclick: () => crm.go('whatsapp', `/send/${i.customer_id}/invoice/${i.id}`) }, '📝 WhatsApp') : null,
-          can('invoice.write') && open(i) && Number(i.amount_paid) === 0 ? h('button', { class: 'small', onclick: () => voidInvoice(i) }, 'Cancel') : null,
+          can('invoice.write') && open(i) && Number(i.amount_paid) === 0 && i.irn_status !== 'active' ? h('button', { class: 'small', onclick: () => voidInvoice(i) }, 'Cancel') : null,
+          can('invoice.write') && i.type !== 'credit_note' && i.status !== 'void' ? h('button', { class: 'small', onclick: () => creditNote(i) }, 'Credit note') : null,
+          i.status !== 'void' ? h('button', { class: 'small', onclick: () => einvoiceFor(i) }, 'E-invoice') : null,
           h('button', { class: 'small', onclick: () => crm.open(`/invoices/${i.id}/pdf`) }, 'PDF'))))))),
       shown.length === 0 ? h('p', { class: 'muted', style: 'padding:16px' }, 'Nothing here.') : null)];
 }
@@ -224,6 +227,135 @@ async function voidInvoice(i) {
   const reason = prompt(`Why is invoice ${i.invoice_no} being cancelled?`);
   if (!reason || reason.trim().length < 3) return;
   try { await api(`/invoices/${i.id}/void`, { method: 'POST', body: { reason: reason.trim() } }); crm.toast('Invoice cancelled'); render(); } catch (e) { fail(e); }
+}
+
+// ------------------------------------------------------------------ N16: credit notes and e-invoice (free government portal)
+async function creditNote(i) {
+  let inv; try { inv = await api(`/invoices/${i.id}`); } catch (e) { return fail(e); }
+  const reason = h('input', { maxlength: '300', placeholder: 'For example: goods returned, rate difference' });
+  const rows = inv.lines.map((l) => ({ l, n: h('input', { type: 'number', min: '0', step: 'any', value: '0', style: 'width:90px', 'aria-label': `Quantity of ${l.description}` }) }));
+  const err = h('div', { class: 'err' });
+  const save = h('button', { class: 'primary', onclick: async (e) => {
+    const lines = rows.filter((r) => Number(r.n.value) > 0).map((r) => ({ lineNo: r.l.line_no, qty: Number(r.n.value) }));
+    if (reason.value.trim().length < 3) { err.textContent = 'Say why (at least 3 letters).'; return; }
+    e.target.disabled = true;
+    try { const n = await api(`/invoices/${i.id}/credit-note`, { method: 'POST', body: { reason: reason.value.trim(), ...(lines.length ? { lines } : {}) } }); crm.toast(`Credit note ${n.invoice_no}: ${money(n.total)}`); close(); render(); }
+    catch (x) { err.textContent = x.message; e.target.disabled = false; }
+  } }, 'Issue credit note');
+  const close = modal(`Credit note against ${i.invoice_no}`, h('div', {},
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'GST is reversed in proportion. Leave all quantities at 0 to credit everything not credited yet (with shipping).'),
+    field('Reason', reason), h('table', {}, h('tbody', {}, rows.map(({ l, n }) => h('tr', {}, h('td', {}, l.description), h('td', { class: 'num muted' }, `of ${qty(l.qty)}`), h('td', {}, n))))), err), [save], true);
+}
+
+const ADDR = [['legal_name', 'Legal name'], ['line1', 'Address line 1'], ['line2', 'Address line 2'], ['city', 'City / place'], ['pincode', 'PIN code'], ['state_code', 'State code (2 digits)']];
+const addressForm = (a) => {
+  const ins = Object.fromEntries(ADDR.map(([k]) => [k, h('input', { value: (a && a[k]) || '' })]));
+  return { el: h('div', {}, ADDR.map(([k, l]) => field(l, ins[k]))), get: () => Object.fromEntries(Object.entries(ins).map(([k, v]) => [k, v.value.trim() || null])) };
+};
+
+async function einvoiceFor(i) {
+  let x, inv;
+  try { [x, inv] = await Promise.all([api(`/invoices/${i.id}/einvoice`), api(`/invoices/${i.id}`)]); } catch (e) { return fail(e); }
+  const btns = [];
+  const done = (msg) => { crm.toast(msg); close(); render(); };
+  const body = h('div', {});
+  if (inv.irn_status === 'active') {
+    body.append(h('div', { class: 'notice' }, h('b', {}, 'IRN: '), h('code', { style: 'word-break:break-all' }, inv.irn), h('div', {}, `Ack no ${inv.ack_no || '—'} · ${inv.ack_date || '—'}`),
+      h('div', { class: 'muted' }, 'The invoice is locked. The PDF shows the IRN and the signed QR code.')));
+    if (can('invoice.write')) {
+      const reason = h('select', {}, [['1', 'Duplicate'], ['2', 'Data entry mistake'], ['3', 'Order cancelled'], ['4', 'Others']].map(([v, l]) => h('option', { value: v }, l)));
+      const remark = h('input', { maxlength: '100' });
+      body.append(h('h4', {}, 'Cancelled it on the portal?'), h('p', { class: 'muted' }, 'The portal allows cancelling only within 24 hours. After that, issue a credit note.'), field('Reason', reason), field('Remark', remark));
+      btns.push(h('button', { class: 'danger', onclick: async () => { try { await api(`/invoices/${i.id}/irn/cancel`, { method: 'POST', body: { reason: reason.value, remark: remark.value.trim() } }); done('IRN cancellation recorded'); } catch (e) { fail(e); } } }, 'Record cancellation'));
+    }
+  } else {
+    body.append(x.errors.length ? h('div', { class: 'notice warn' }, h('b', {}, 'Fix these before uploading:'), h('ul', {}, x.errors.map((m) => h('li', {}, m))))
+      : h('div', { class: 'notice' }, 'Ready. Download the file and upload it on einvoice1.gst.gov.in (bulk upload).'),
+      x.warnings.length ? h('ul', { class: 'muted' }, x.warnings.map((m) => h('li', {}, m))) : null);
+    if (!x.errors.length) btns.push(h('button', { class: 'primary', onclick: () => crm.open(`/invoices/${i.id}/einvoice.json`) }, 'Download JSON'));
+    if (can('invoice.write')) {
+      const b = addressForm(typeof inv.buyer_snapshot === 'string' ? JSON.parse(inv.buyer_snapshot) : inv.buyer_snapshot);
+      const t = Object.fromEntries([['vehicle_no', 'Vehicle number'], ['transporter_id', 'Transporter ID (GSTIN)'], ['transporter_name', 'Transporter name'], ['distance_km', 'Distance (km, 0 = from PIN codes)']]
+        .map(([k, l]) => [k, { l, el: h('input', { value: inv[k] ?? '' }) }]));
+      const irn = h('input', { placeholder: '64 characters' }), ack = h('input'), ackDt = h('input', { placeholder: '2026-12-30 18:05:00' }), qr = h('textarea', { rows: '3', style: 'width:100%' });
+      const saveTransport = async () => {
+        const d = t.distance_km.el.value.trim();
+        try { await api(`/invoices/${i.id}/einvoice-details`, { method: 'PUT', body: { transport: { vehicle_no: t.vehicle_no.el.value.trim() || null, transporter_id: t.transporter_id.el.value.trim() || null,
+          transporter_name: t.transporter_name.el.value.trim() || null, distance_km: d === '' ? null : Number(d) } } }); done('Transport saved'); } catch (e) { fail(e); }
+      };
+      body.append(h('details', {}, h('summary', {}, 'Buyer billing address on this invoice'), b.el,
+        h('button', { class: 'small', onclick: async () => { try { await api(`/invoices/${i.id}/einvoice-details`, { method: 'PUT', body: { buyer: b.get() } }); done('Address saved'); } catch (e) { fail(e); } } }, 'Save address')),
+        h('details', {}, h('summary', {}, 'E-way bill Part B (transport)'), Object.values(t).map((v) => field(v.l, v.el)), h('button', { class: 'small', onclick: saveTransport }, 'Save transport')),
+        h('details', {}, h('summary', {}, 'Type the IRN by hand'), field('IRN', irn), field('Ack no', ack), field('Ack date', ackDt), field('Signed QR code', qr),
+          h('button', { class: 'small', onclick: async () => { try { await api(`/invoices/${i.id}/irn`, { method: 'PUT', body: { irn: irn.value.trim(), ackNo: ack.value.trim() || null, ackDate: ackDt.value.trim() || null, signedQr: qr.value.trim() || null } }); done('IRN saved'); } catch (e) { fail(e); } } }, 'Save IRN')));
+    }
+  }
+  const close = modal(`E-invoice · ${i.invoice_no}`, body, btns, true);
+}
+
+async function einvoicePage() {
+  const sub = 'GST e-invoice through the free government portal: download the JSON, upload it there, bring the IRN back.';
+  let st, units, prods;
+  try { [st, units, prods] = await Promise.all([api('/settings'), api('/einvoice/units'), api('/einvoice/products')]); } catch (e) { return [head('E-invoice', sub), h('p', { class: 'err' }, e.message)]; }
+  const admin = can('settings.manage');
+  const put = async (body) => { try { await api('/settings', { method: 'PUT', body }); crm.toast('Saved'); render(); } catch (e) { fail(e); } };
+  const band = h('select', { disabled: !admin, onchange: (e) => put({ einvoice: { aatoBand: e.target.value } }) },
+    [['below_5cr', 'Up to Rs 5 crore (4-digit HSN)'], ['5cr_to_10cr', 'Rs 5 to 10 crore (6-digit HSN)'], ['10cr_plus', 'Rs 10 crore or more (6-digit HSN, 30-day limit)']].map(([v, l]) => h('option', { value: v }, l)));
+  band.value = st.einvoice.aatoBand;
+  const box = (...kids) => h('div', { class: 'card', style: 'padding:14px;margin-bottom:14px' }, ...kids);
+  const settings = box(
+    h('label', { class: 'row' }, h('input', { type: 'checkbox', disabled: !admin, checked: st.einvoice.enabled, onchange: (e) => put({ einvoice: { enabled: e.target.checked } }) }), 'E-invoice is on (B2B invoices with a wrong HSN are not issued)'),
+    h('label', { class: 'row' }, h('input', { type: 'checkbox', disabled: !admin, checked: st.roundOff, onchange: (e) => put({ roundOff: e.target.checked }) }), 'Round invoice totals to the rupee'),
+    field('Turnover (AATO) band', band, 'E-invoice is required from Rs 5 crore aggregate turnover in any year since 2017-18.'));
+  const from = h('input', { type: 'date' }), to = h('input', { type: 'date' });
+  const report = h('div', {});
+  const check = async () => {
+    if (!from.value || !to.value) return crm.toast('Pick both dates', true);
+    try {
+      const r = await api('/einvoice/export', { method: 'POST', body: { from: from.value, to: to.value } });
+      report.replaceChildren(h('p', {}, `${r.count} ready.`), r.problems.length ? h('div', { class: 'notice warn' }, h('b', {}, 'Not included (fix first):'), h('ul', {}, r.problems.map((p) => h('li', {}, `${p.invoiceNo}: ${p.errors.join('; ')}`)))) : null);
+    } catch (e) { fail(e); }
+  };
+  const exportBox = box(h('h3', {}, '1. Download for the portal'), h('p', { class: 'muted' }, 'B2B invoices of these dates that have no IRN yet.'), h('div', { class: 'row' }, from, to, h('button', { onclick: check }, 'Check'),
+    h('button', { class: 'primary', onclick: () => (from.value && to.value ? crm.open(`/einvoice/export.json?from=${from.value}&to=${to.value}`) : crm.toast('Pick both dates', true)) }, 'Download JSON')), report);
+  const file = h('input', { type: 'file', accept: '.json,application/json' });
+  const doImport = async () => {
+    const f = file.files[0]; if (!f) return crm.toast('Choose the file', true);
+    let data; try { data = JSON.parse(await f.text()); } catch { return crm.toast('This is not a JSON file', true); }
+    try { const r = await api('/einvoice/import', { method: 'POST', body: { data } }); modal('Import result', h('ul', {}, r.report.map((x) => h('li', {}, `${x.docNo || '?'}: ${x.status}${x.message ? ' — ' + x.message : ''}`)))); } catch (e) { fail(e); }
+  };
+  const importBox = box(h('h3', {}, '2. Bring the IRN back'), h('p', { class: 'muted' }, 'Upload the JSON the portal gives after generating the IRNs. Each IRN, ack and signed QR is saved on its invoice.'), file,
+    can('invoice.write') ? h('button', { class: 'primary', onclick: doImport }, 'Import') : null);
+  const uqcSel = (value, onchange) => { const s = h('select', { disabled: !admin, onchange }, h('option', { value: '' }, '—'), Object.entries(units.uqc).map(([k, v]) => h('option', { value: k }, `${k} · ${v}`))); s.value = value || ''; return s; };
+  const setUnit = (u) => (e) => { const map = { ...units.map, [u]: e.target.value }; if (!e.target.value) delete map[u]; api('/einvoice/units', { method: 'PUT', body: { map } }).then(() => { crm.toast('Saved'); render(); }, fail); };
+  const unitBox = box(h('h3', {}, 'Units → GST unit codes (UQC)'), units.units.length
+    ? h('table', {}, h('tbody', {}, units.units.map((u) => h('tr', {}, h('td', {}, u.unit), h('td', {}, uqcSel(u.uqc, setUnit(u.unit)))))))
+    : h('p', { class: 'muted' }, 'Units appear here once you have orders.'));
+  const prodRow = (p) => {
+    const save = (body) => api(`/einvoice/products/${p.id}`, { method: 'PUT', body }).then(() => crm.toast('Saved'), fail);
+    const kind = h('select', { disabled: !admin, onchange: (e) => save({ isService: e.target.value === '' ? null : e.target.value === 'service' }) },
+      h('option', { value: '' }, `Auto (${p.service_guess ? 'service' : 'goods'})`), h('option', { value: 'goods' }, 'Goods'), h('option', { value: 'service' }, 'Service'));
+    kind.value = p.is_service === null ? '' : p.is_service ? 'service' : 'goods';
+    const cess = h('input', { value: p.cess_rate ? String(Number(p.cess_rate)) : '', style: 'width:70px', disabled: !admin, onchange: (e) => save({ cessRate: e.target.value.trim() || null }) });
+    return h('tr', {}, h('td', {}, p.name), h('td', {}, p.hsn_sac || '—', p.hsn_problem ? h('div', { class: 'badge warn' }, p.hsn_problem) : null), h('td', {}, kind),
+      h('td', {}, uqcSel(p.uqc, (e) => save({ uqc: e.target.value || null })), p.uqc ? null : h('div', { class: 'muted' }, `auto: ${p.uqc_guess || 'none'}`)), h('td', {}, cess));
+  };
+  const prodBox = box(h('h3', {}, 'Products'), h('table', {},
+    h('thead', {}, h('tr', {}, h('th', {}, 'Product'), h('th', {}, 'HSN/SAC'), h('th', {}, 'Goods / service'), h('th', {}, 'UQC'), h('th', {}, 'Cess %'))), h('tbody', {}, prods.data.map(prodRow))),
+    h('p', { class: 'muted' }, 'HSN codes are changed in Products.'));
+  const cust = h('select', {}, h('option', { value: '' }, 'Choose a customer…'));
+  api('/lookup/customers?limit=100').then((r) => cust.append(...r.data.map((c) => h('option', { value: c.id }, c.business_name))), () => {});
+  const custForm = h('div', {});
+  cust.onchange = async () => {
+    if (!cust.value) return;
+    let a; try { a = await api(`/customers/${cust.value}/addresses`); } catch (e) { return fail(e); }
+    const bill = addressForm(a.billing), ship = addressForm(a.shipping);
+    const save = async () => { const s = ship.get(); try { await api(`/customers/${cust.value}/addresses`, { method: 'PUT', body: { billing: bill.get(), shipping: Object.values(s).some(Boolean) ? s : null } }); crm.toast('Addresses saved'); } catch (e) { fail(e); } };
+    custForm.replaceChildren(h('div', { class: 'row', style: 'align-items:flex-start' }, h('div', { style: 'flex:1;min-width:220px' }, h('h4', {}, 'Billing'), bill.el),
+      h('div', { style: 'flex:1;min-width:220px' }, h('h4', {}, 'Shipping (if different)'), ship.el)), h('button', { class: 'primary', onclick: save }, 'Save addresses'));
+  };
+  const custBox = box(h('h3', {}, 'Customer addresses for invoices'), h('p', { class: 'muted' }, 'Used on new invoices (the portal needs address, city, PIN code and state).'), cust, custForm);
+  return [head('E-invoice', sub), settings, exportBox, importBox, unitBox, prodBox, custBox];
 }
 
 // ------------------------------------------------------------------ Stock
@@ -290,7 +422,7 @@ let rendering = 0;
 async function render() {
   const mine = ++rendering;
   const [, section, id] = path.split('/');
-  const page = section === 'invoices' ? invoicesPage : section === 'stock' ? stockPage : ordersPage;
+  const page = section === 'invoices' ? invoicesPage : section === 'stock' ? stockPage : section === 'einvoice' ? einvoicePage : ordersPage;
   const parts = await page();
   if (mine !== rendering) return;   // the person moved on meanwhile
   document.querySelectorAll('.overlay').forEach((o) => o.remove());

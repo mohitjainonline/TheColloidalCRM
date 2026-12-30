@@ -28,7 +28,7 @@ export async function recordPayment(t: RecordsTx, p: RecordPaymentInput): Promis
   if (p.amount <= 0n) throw badRequest('Amount must be greater than zero');
 
   // 1) lock the target invoice(s) first (lock order: invoices, then payment rows)
-  type Inv = { id: string; invoice_no: string; order_id: string | null; total: string; amount_paid: string; status: string };
+  type Inv = { id: string; invoice_no: string; order_id: string | null; total: string; amount_paid: string; credited?: string | null; status: string };
   let targets: Inv[];
   if (p.invoiceId) {
     const inv = (await db.find('invoices', { id: p.invoiceId, customer_id: p.customerId, type: 'invoice' }, { forUpdate: true }))[0] as Inv | undefined;
@@ -52,7 +52,8 @@ export async function recordPayment(t: RecordsTx, p: RecordPaymentInput): Promis
   const allocations: RecordPaymentResult['allocations'] = [];
   for (const inv of targets) {
     if (remaining <= 0n) break;
-    const total = parseScaled(inv.total, 2), paid = parseScaled(inv.amount_paid, 2);
+    // a credit note (N16) lowers what is due on its invoice
+    const total = parseScaled(inv.total, 2) - parseScaled(inv.credited ?? '0', 2), paid = parseScaled(inv.amount_paid, 2);
     const due = total - paid;
     if (due <= 0n) continue;
     const take = remaining < due ? remaining : due;
