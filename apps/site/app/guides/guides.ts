@@ -8,7 +8,7 @@ import { marked } from 'marked';
  */
 export const GUIDES = [
   { slug: 'getting-started', icon: '🚀', short: 'The first steps: business details, apps, customers and products, UPI, WhatsApp, team, AI' },
-  { slug: 'your-database', icon: '🗄️', short: 'Where your data is kept: our database, your own PostgreSQL or MySQL, moving data' },
+  { slug: 'your-database', icon: '🗄️', short: 'Where your data is kept: our database, your own PostgreSQL, MySQL, SQL Server or MongoDB, moving everything' },
   { slug: 'google-sheets', icon: '📊', short: 'Keep an app\'s data in a Google Sheet in your own Drive' },
   { slug: 'whatsapp', icon: '💬', short: 'Connect your WhatsApp Business number; customers order by chat' },
   { slug: 'online-payments', icon: '💳', short: 'Free UPI to your own UPI ID (QR, pay page, UTR check) or Razorpay payment links' },

@@ -37,7 +37,7 @@ export default function Privacy() {
 
       <h2>4. Where data is stored</h2>
       <ul>
-        <li>The Service runs on servers of {S.hosting}. Each business has its own separate database there, unless it chooses to keep an app&apos;s data in its own PostgreSQL or MySQL database or in a Google Sheet in its own Google Drive.</li>
+        <li>The Service runs on servers of {S.hosting}. Each business has its own separate database there, unless it chooses to keep an app&apos;s data in its own PostgreSQL, MySQL, SQL Server or MongoDB database or in a Google Sheet in its own Google Drive.</li>
         <li>Product photos are kept in the business&apos;s own Google Drive. Email stays on the business&apos;s own mail server; One keeps only a list for searching it.</li>
         <li>Encrypted backups are kept on our servers and an encrypted copy in our own Google Drive. Data may therefore be processed outside India, with the safeguards in this policy, unless the Government of India restricts transfer to a country.</li>
       </ul>

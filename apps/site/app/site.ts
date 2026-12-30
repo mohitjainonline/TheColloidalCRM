@@ -55,12 +55,12 @@ export interface SiteApp {
 export const APPS: SiteApp[] = [
   { slug: 'customers', icon: '👥', name: 'Customers', tagline: 'Everyone you sell to, in one place.', price: 199, trialDays: 14,
     text: 'Every business you sell to: groups, contacts, addresses, credit limits, payment terms and notes.',
-    features: ['Kept where you choose: your own database on One, your own PostgreSQL or MySQL, or a Google Sheet; move it any time', 'Customer list with groups (for example Retail, Wholesale)', 'Contacts and addresses for each customer', 'Credit limit and payment terms per customer', 'Notes and consent records', 'Import from a CSV file'],
+    features: ['Kept where you choose: your own database on One, your own PostgreSQL, MySQL, SQL Server or MongoDB, or a Google Sheet; move it any time', 'Customer list with groups (for example Retail, Wholesale)', 'Contacts and addresses for each customer', 'Credit limit and payment terms per customer', 'Notes and consent records', 'Import from a CSV file'],
     seoTitle: 'Customer management for distributors and wholesalers',
     seoDescription: 'Keep every business you sell to in one place: groups, contacts, addresses, credit limits and payment terms. Part of One, the CRM for Indian B2B businesses.' },
   { slug: 'products', icon: '🏷️', name: 'Products', tagline: 'Your catalogue and your prices.', price: 199, trialDays: 14,
     text: 'Your catalogue with GST rates, price lists and special prices for each customer or group. Product photos stay in your own Google Drive.',
-    features: ['Kept where you choose: your own database on One, your own PostgreSQL or MySQL, or a Google Sheet; move it any time', 'Products with GST rate and price', 'Price lists for customer groups', 'A special price for one customer', 'Every order picks the right price automatically', 'Product photos kept in your own Google Drive (One keeps no copy)'],
+    features: ['Kept where you choose: your own database on One, your own PostgreSQL, MySQL, SQL Server or MongoDB, or a Google Sheet; move it any time', 'Products with GST rate and price', 'Price lists for customer groups', 'A special price for one customer', 'Every order picks the right price automatically', 'Product photos kept in your own Google Drive (One keeps no copy)'],
     seoTitle: 'Product catalogue and customer-wise price lists',
     seoDescription: 'Products with GST rates, price lists per customer group and special prices per customer, so every order is priced right. Photos stay in your own Google Drive.' },
   { slug: 'inventory', icon: '📦', name: 'Inventory', tagline: 'Orders, stock, GST invoices and payments.', price: 299, trialDays: 14, needs: ['Customers', 'Products'],
@@ -124,7 +124,7 @@ export const APPS: SiteApp[] = [
 /** Where the data is kept: not an app, a choice for every app (docs/guides/your-database.md, google-sheets.md). */
 export const DATA_CHOICES = [
   { icon: '🔒', name: 'Kept for you', text: 'By default each app keeps its data in a private database on our server, separate from every other business.' },
-  { icon: '🗄️', name: 'Your own database', text: 'Or an app keeps its data in your own PostgreSQL or MySQL 8 database. You choose per app.' },
+  { icon: '🗄️', name: 'Your own database', text: 'Or an app keeps its data in your own PostgreSQL, MySQL 8, SQL Server or MongoDB database: one choice for the whole business, or per app.' },
   { icon: '📊', name: 'Google Sheet', text: 'Small shops can keep an app\'s data in a Google Sheet in their own Google Drive.' },
   { icon: '🔁', name: 'Move any time', text: 'Move an app\'s data to another database later; every row is checked before the switch.' }
 ];
