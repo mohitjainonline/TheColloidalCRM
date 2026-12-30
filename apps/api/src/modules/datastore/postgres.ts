@@ -9,7 +9,7 @@ export type TestResult =
   | { ok: false; category: Category; message: string };
 
 /** Test-only switches (never set in production): let named hosts skip the public-address rule and/or use plaintext. */
-export interface TestHooks { lookup?: Lookup; exemptHosts?: string[]; plaintextHosts?: string[]; rateLimit?: number; descTtlMs?: number; movePollMs?: number }
+export interface TestHooks { lookup?: Lookup; exemptHosts?: string[]; plaintextHosts?: string[]; rateLimit?: number; descTtlMs?: number; movePollMs?: number; masterSettleMs?: number; outboxWaitMs?: number }
 
 const MESSAGES: Record<Category, string> = {
   invalid_host: 'That host is not allowed or does not resolve to a public address.',

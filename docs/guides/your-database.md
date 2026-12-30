@@ -54,6 +54,14 @@ While it copies (usually seconds, a few minutes for a big shop), that app pauses
 
 **Settings → Your database** chooses one place for **all** your apps at once: One's hosted database (the default), your own PostgreSQL, MySQL 8, SQL Server, MongoDB, or a Google Sheet. If your apps already keep data with One, choose MySQL 8, SQL Server or MongoDB and press **Move everything**: every app copies its data into the new database and checks every table; only when all of them match does your workspace switch, in one step. If anything fails, nothing switches. The copy with One is kept.
 
+You can also move everything **from** one of your databases to another (for example from PostgreSQL to MySQL), and **into PostgreSQL** with the same button. If your workspace is older and your customers and products are still kept the old way, **Move everything** first moves them into the Customers and Products apps (and checks them), then everything else, in the same click. If anything fails, everything stays as it was.
+
+### Move back to One
+
+**Settings → Your database → Move back to One** copies everything from your own database (PostgreSQL, MySQL, SQL Server, MongoDB or Google Sheet) into a new database kept by One, checks every table, and only then switches your workspace, in one step. If anything fails, nothing switches and your workspace keeps using your database. Your own database is left as it is: we never delete anything in it.
+
+**Disconnect** without moving back makes your apps start empty in One's database (your data stays in your own database). The Disconnect button therefore first asks whether you want to move back to One.
+
 An app that cannot work on the place you chose keeps its data in One's hosted database; **Settings → Where my data is kept** shows each app's place. Your login, subscription and keys always stay with One.
 
 ## Go back

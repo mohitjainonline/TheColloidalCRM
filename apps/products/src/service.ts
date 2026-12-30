@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HttpError, RecordConflict, uuidv7, type RecordsTx, type Records, type Row } from '@crm/app-sdk';
+import { HttpError, RecordConflict, uuidv7, type RecordsTx, type Records, type Row, type Where } from '@crm/app-sdk';
 import { formatScaled, parseScaled } from './money.js';
 import { resolvePrice, type PriceQuote, type PriceRejection, type PriceRule, type ProductPricingInfo } from './engine.js';
 
@@ -71,9 +71,19 @@ const byName = (a: Row, b: Row) => { const x = String(a.name), y = String(b.name
 export interface ProductQuery { q?: string; active?: boolean; ids?: string[]; skus?: string[]; limit: number; offset: number }
 /** Same filters as core: name contains, or SKU starts with, the text (any case, literally); active; ids; SKUs (any case). */
 export async function listProducts(rec: Records, q: ProductQuery): Promise<ProductRow[]> {
-  let rows = await rec.find('products', { deleted_at: null, ...(q.active !== undefined ? { is_active: q.active } : {}),
-    ...(q.ids ? { id: { in: q.ids } } : {}), ...(q.skus ? { sku_key: { in: q.skus.map((s) => s.toLowerCase()) } } : {}) });
-  if (q.q != null) { const t = q.q.toLowerCase(); rows = rows.filter((r) => String(r.name).toLowerCase().includes(t) || String(r.sku_key).startsWith(t)); }
+  const skus: Where = q.skus ? { sku_key: { in: q.skus.map((s) => s.toLowerCase()) } } : {};
+  const base: Where = { deleted_at: null, ...(q.active !== undefined ? { is_active: q.active } : {}), ...(q.ids ? { id: { in: q.ids } } : {}) };
+  let rows: Row[];
+  if (q.q != null && q.q !== '') {
+    // search pushed down to the store (D-Any follow-up, as Customers): name contains the text, or the SKU starts with it
+    // (any case: `sku_key` is the SKU in lower case). Two finds, merged.
+    const t = q.q.toLowerCase();
+    const byName = await rec.find('products', { ...base, ...skus, name: { contains: q.q } });
+    const wanted = q.skus ? new Set(q.skus.map((s) => s.toLowerCase())) : null;
+    const bySku = (await rec.find('products', { ...base, sku_key: { startsWith: t } })).filter((r) => !wanted || wanted.has(String(r.sku_key)));
+    const seen = new Set<string>();
+    rows = [...byName, ...bySku].filter((r) => !seen.has(r.id as string) && !!seen.add(r.id as string));
+  } else rows = await rec.find('products', { ...base, ...skus });
   rows.sort(byName);
   return shape(rec, rows.slice(q.offset, q.offset + q.limit));
 }

@@ -63,6 +63,10 @@ for (const eng of engines) {
     assert.deepEqual(await names({ q: 'dal' }), ['DAL-1']);
     assert.deepEqual(await names({ q: 'ric' }), ['RICE-5']);                              // SKU starts with (any case)
     assert.deepEqual(await names({ q: '%' }), []);                                        // literal, no wildcards
+    assert.deepEqual(await names({ q: 'MUSTARD' }), ['OIL-1']);                           // name contains (any case), pushed down to the store
+    assert.deepEqual(await names({ q: 'il-' }), []);                                      // SKU: starts with only
+    assert.deepEqual(await names({ q: 'oil', active: true }), []);                          // filters combine with the search
+    assert.deepEqual(await names({ q: 'dal', skus: ['rice-5'] }), []);
     assert.deepEqual(await names({ active: true }), ['RICE-5', 'DAL-1']);
     assert.deepEqual(await names({ skus: ['dal-1', 'OIL-1'] }), ['OIL-1', 'DAL-1']);
     assert.deepEqual(await names({ ids: [dal.id] }), ['DAL-1']);

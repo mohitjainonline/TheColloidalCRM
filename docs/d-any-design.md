@@ -1,6 +1,6 @@
 # D-Any: one workspace = one database (design)
 
-Status: phases 1-5 built 2026-12-29 (branch, not live): workspace MySQL, workspace Google Sheet, "Move everything", disconnect guard, `contains` search pushdown, SQL Server and MongoDB engines (phase 5). Owner's ask (2026-12-29): a subscriber picks ONE place for the whole
+Status: phases 1-5 built 2026-12-29 (live 2026-12-30); follow-up built 2026-12-30 (branch, not live): one-click move for old workspaces (core master data first), move back to One's hosted database, moves into / out of a workspace PostgreSQL, Products search pushdown (§10): workspace MySQL, workspace Google Sheet, "Move everything", disconnect guard, `contains` search pushdown, SQL Server and MongoDB engines (phase 5). Owner's ask (2026-12-29): a subscriber picks ONE place for the whole
 workspace (hosted by One by default, or their own PostgreSQL, MySQL 8, Google Sheet; MSSQL and MongoDB later), and all
 business data (Customers, Products, price lists, pricing inputs, notes, tags, every app) lives there. Platform data
 (login, sessions, team/roles, billing, coupons, audit, vault keys, tenants, app registry, data_stores) stays in our
@@ -118,13 +118,12 @@ workspace store → hosted. New in phase 1: the workspace store may be MySQL; it
      there; for Sheets: apps cannot copy into a sheet). Source: hosted, workspace MySQL or workspace Sheet
      (`409 move_source_not_supported` from a workspace PostgreSQL).
    - Direct connect (`POST /v1/data-store` MySQL) still answers `409 hosted_has_data`, now pointing to Move everything.
-   - Core master data: `master_data_in_core` stays (run N2 step 4 `move-master-data.js` first). Chaining both in one
-     click is left open (gap): it needs the N2 pause/settle steps and core-row retention inside the same job.
+   - Core master data: (follow-up, §10) the job runs the N2 step-4 move first for an old workspace; undone on failure.
    Test: `datastore/workspace-move.integration.test.ts` (hosted → MySQL; a failing app switches nothing; then success
    with per-table counts; hosted copy kept; disconnect guard).
    **Disconnect guard:** `DELETE /v1/data-store` answers `409 disconnect_needs_confirmation` unless
    `?confirm=start_empty`; the UI explains that apps go back to One's database without this data. "Move back to hosted"
-   is not built (hosted may still hold the old copy, and the per-app copy refuses a non-empty target).
+   is built in the follow-up (§10: into a fresh hosted database). The disconnect dialog offers it first.
 4. **Done (2026-12-29): Search pushdown.** Records condition `{ contains: text }` (any case, `%`/`_` literal): PostgreSQL
    `ILIKE`, MySQL `LOWER(col) LIKE` (tables are `utf8mb4_bin`), Sheets in memory; in `recordsContract` for all engines.
    Customers app search uses it (name contains, or code starts with: two finds merged). Indexes (pg_trgm GIN, MySQL
@@ -177,7 +176,7 @@ Tests: `records/mssql.records.test.ts`, `records/mongo.records.test.ts` (full co
 Test servers: `crm-test-mssql` (SQL Server 2022 on x86; Azure SQL Edge, the same engine 15.x, on ARM hosts where no SQL
 Server image exists) and `crm-test-mongo` (mongo:7, one-member replica set), started by `scripts/test-integration.sh`.
 
-Open after phase 5: move back to hosted; moving FROM a workspace PostgreSQL; FULLTEXT / text indexes for big catalogues;
+Open after phase 5 (follow-up §10 closed: move back to hosted, moves from/into a workspace PostgreSQL): FULLTEXT / text indexes for big catalogues;
 Azure SQL "redirect" connection policy (tedious follows the gateway's redirect to a host we did not pin; outside Azure the
 default policy is proxy, so it does not apply — note for Azure-hosted customers); `apps/site` text when live.
 
@@ -185,8 +184,92 @@ default policy is proxy, so it does not apply — note for Azure-hosted customer
 
 | Risk | Handling |
 |---|---|
-| Subscriber disconnects the workspace store | Refused unless confirmed (`?confirm=start_empty`); apps then fall back to hosted; data stays in their database; UI warns. Move back: not yet |
+| Subscriber disconnects the workspace store | Refused unless confirmed (`?confirm=start_empty`); the dialog first offers "Move back to One" (§10); data stays in their database |
 | Their MySQL is down | 503 `datastore_unavailable` per request, other workspaces unaffected (small capped pools) |
 | Search in app memory on big data | Fine up to a few thousand rows; phase 4 pushes it down |
 | An app that cannot run on the chosen engine | Falls back to hosted (shown in Settings > Where my data is kept) |
 | Migration 034 before 033 | The runner applies files by name and tracks each; 033 (N9) applies later without conflict |
+
+## 10. Follow-up (built 2026-12-30, branch, not live)
+
+Migration **038** (`038_move_back_hosted.sql`): `workspace_moves.to_hosted`, `workspace_moves.master` (jsonb),
+`data_store_moves.to_hosted`. No data change; safe to apply before the code.
+
+### 10.1 Old workspaces: core master data inside "Move everything"
+
+`POST /v1/data-store/move` no longer answers `master_data_in_core`. When customers / products are still in core:
+- at the request, `MasterDataMove.move(tid, { dryRun: true })` runs synchronously: the Customers and Products apps must be
+  on (not read-only), nothing may be half moved, no product photo only on our server (`local_photos`). Any of these is
+  the same 409 as the N2 command line, before anything starts;
+- the job's FIRST step is the real N2 step-4 move (pause, settle, copy, verify every table, both flags in one statement;
+  core's rows are never changed). Status in `workspace_moves.master` (`waiting/copying/done/failed/undone`, rows);
+- then the apps' moves as before (Customers and Products always travel: their data now sits in their current store);
+- any later failure: `MasterDataMove.undo` flips both flags back to core BEFORE the apps let requests through (no
+  fingerprint call: the apps hold the workspace's requests, nothing changed there), recorded as a `rollback` row.
+  A job left running by a restarted server is undone the same way on the next status read.
+  So a failed job leaves everything as it was (except that the apps' hosted tables now hold the imported copy, unused;
+  a retry empties them first, as N2 step 4 always does). Direct connect (`POST /v1/data-store`, non-PG) still refuses
+  `master_data_in_core`, now pointing to Move everything. Sheets still refuse it (data cannot move into a sheet).
+
+### 10.2 Move back to One's hosted database
+
+`POST /v1/data-store/move-to-hosted` (202, no body; `422 move_same_store` when already hosted; `409 hosted_not_available`
+when hosting is off). From any workspace place: PostgreSQL, MySQL, SQL Server, MongoDB, Google Sheet (the per-app copy
+reads from Sheets through the records layer; it only refuses a sheet as TARGET).
+- The job creates a **fresh hosted database** `ws_<id>_<first 8 hex of job id>` with its own owner login
+  (`HostedStores.createFresh`); the current hosted database (it may hold the stale copy from before the first move) is
+  never touched, so the per-app copy's "target must be empty" rule holds and nothing is overwritten.
+- Each app's part has `to_hosted = true`; `resolveMoveTarget` gives it our internal address (no public-address rule, no
+  TLS: `hostedMoveConfig`), owner login (DDL + rows) while the move runs.
+- Which apps: as Move everything; plus apps that had fallen back to hosted (their engine list lacks the workspace engine)
+  copy from the old hosted database into the fresh one.
+- Switch (ONE transaction): the workspace row and the moved apps' own rows are disconnected (secrets dropped, data left
+  in their database), the old hosted row is disconnected (its database and login kept, nothing deleted), the fresh one is
+  inserted as the workspace's hosted row (id = job id; credentials sealed for it). Then `statement_timeout 15s` on the
+  new login; the runtime login (`_rt`) is created on first use as for every hosted store.
+- Failure: nothing switches; the fresh database is dropped (`dropFresh`, never the live one); the workspace stays on
+  its own database. The job's public row never shows our host/port/database (`to_hosted: true`, nulls).
+- UI: Settings → Your database → **Move back to One** (when a workspace store is connected); the Disconnect dialog first
+  asks "Move your data back to One first?" (OK = move back; Cancel = the old start-empty confirmation).
+- Backups: `deploy/backup.sh` dumps every `ws_*` database, so old and fresh ones are both backed up. Old hosted databases
+  are not cleaned up automatically (gap: an admin clean-up after 30 days, as N2 keeps core rows).
+
+### 10.3 Moves into / out of a workspace PostgreSQL — decided: allowed
+
+Why it was refused: core's own SQL (`DataRouter`) follows a PostgreSQL workspace row, so its legacy customers/products
+would have appeared empty or been left behind. With master data in the apps, what core's SQL keeps in a workspace PG is
+only: legacy customers/products tables (unused once `customersIn = productsIn = 'app'`; for an old workspace the job's
+first step moves them, §10.1) and core's `outbox_events` (transient).
+- **Into PostgreSQL**: allowed. Before the job starts, core's data schema is provisioned there (`provisionStore`,
+  refuses a database of another workspace); the new workspace row gets `schema_version = latest`, so `DataRouter` routes
+  core's SQL there at once (empty legacy tables; core's platform-DB outbox is still drained for every tenant).
+- **Out of PostgreSQL** (to MySQL / SQL Server / MongoDB / another PostgreSQL / hosted): allowed. Before the switch
+  the job waits (30 s) until the source PG's outbox has no unsent events (`outbox_pending` otherwise: nothing switched,
+  start again); afterwards `DataRouter` is evicted and core uses the platform DB again.
+- Direct connect of a PostgreSQL (`POST /v1/data-store`) is unchanged (no copy; for new / legacy workspaces).
+
+### 10.4 Products search pushdown; text indexes
+
+Products `list` with `q`: two records finds merged, as Customers: `name: { contains }` and `sku_key: { startsWith }`
+(SKU key is lower case), other filters pushed down too; `skus` still filters. engines test asserts it on every engine.
+**Indexes: not added (documented).** The records schema has only plain/unique indexes, generated per engine from the
+schema; there is no per-engine raw migration for records apps, so a pg_trgm GIN or MySQL `FULLTEXT ... WITH PARSER ngram`
+would need a new schema kind (`textIndex`) implemented in 5 adapters (PG: `CREATE EXTENSION pg_trgm` needs owner rights
+— fine on hosted, maybe not on a customer's PG; MySQL: ngram FULLTEXT does not serve `LIKE '%x%'`, it needs `MATCH ...
+AGAINST` in the adapter; MSSQL full-text needs a catalog and is not in Azure SQL Basic; Mongo: a text index does not
+serve regex either). `contains` therefore scans the (small, one-workspace) table; fine up to tens of thousands of rows.
+Plan when a big catalogue appears: `textIndex` in the schema → PG `gin_trgm_ops` when the extension exists, else skip;
+others keep the scan.
+
+### 10.5 Gap: External channel messages (N9b)
+
+`ext_channels`, `ext_threads`, `ext_messages` (migration 037) are in core's platform DB, not in the workspace's place.
+"Move everything" does not move them and a workspace on its own database still has these messages with One (90 days).
+To fix later: a small app (or the WhatsApp app's store) owning them through the records layer; not moved now.
+
+### 10.6 Tests
+
+`datastore/workspace-move-followup.integration.test.ts`: old workspace (core master data) → MySQL, first failing (an app
+down: master step undone, flags back to core, core keeps serving and taking writes), then one click done (same ids in
+MySQL); then move back to One failing (fresh database dropped, still on MySQL) and succeeding (fresh hosted database
+with every row, old hosted database kept, MySQL copy kept, new writes land in the new hosted database).

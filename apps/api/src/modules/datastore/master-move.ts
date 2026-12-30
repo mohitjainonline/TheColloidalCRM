@@ -187,6 +187,22 @@ export class MasterDataMove {
   }
 
   /**
+   * D-Any "Move everything" failed after its first step (this move): straight back to core, without asking the apps
+   * (they hold the workspace's requests while the job runs, so nothing changed there; core's rows were never changed).
+   * The move's row is marked so the retention clock no longer applies.
+   */
+  async undo(tid: string, moveId: string, o: { settleMs?: number; afterSwitchPauseMs?: number } = {}) {
+    const s = await this.settings(tid);
+    if (s.p !== 'app' || s.c !== 'app') return;
+    await this.pause(tid, 10 * 60_000);
+    await new Promise((r) => setTimeout(r, o.settleMs ?? 2000));
+    await this.d.adminPool.query(
+      `UPDATE tenants SET settings = settings || jsonb_build_object('productsIn','core','customersIn','core','masterDataMoving',$2::text) WHERE id=$1`,
+      [tid, new Date(Date.now() + (o.afterSwitchPauseMs ?? 15_000)).toISOString()]);
+    await this.record(randomUUID(), tid, 'rollback', 'done', { undoOf: moveId, reason: 'workspace move failed' });
+  }
+
+  /**
    * Back to core: both flags 'core'. Refused (without `force`) when the apps' data changed after the move, because those
    * changes are not in core and would be left behind (they stay in the apps, unused).
    */

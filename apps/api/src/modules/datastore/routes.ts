@@ -18,6 +18,7 @@ import type { HostedStores } from './hosted.js';
 import type { GoogleSheets } from './google.js';
 import { callAppStore, type AppOpDeps } from '../apps-clients/app-op.js';
 import { WorkspaceMoves } from './workspace-move.js';
+import { MasterDataMove } from './master-move.js';
 import type { DrivePhotos } from '../catalog/drive.js';
 import type { ProductsPlace } from '../apps-clients/products.js';
 import type { CustomersPlace } from '../apps-clients/customers.js';
@@ -41,7 +42,7 @@ const body = z.object({
   tlsMode: z.enum(['verify', 'require']).default('verify')
 }).strict();
 
-export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps; drive?: DrivePhotos; products?: ProductsPlace; customers?: CustomersPlace; adminBackup?: { connect(state: string, code: string): Promise<void> } }): Promise<void> {
+export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; adminPool?: Pool; vault: SecretVault; router: DataRouter; hooks?: TestHooks; devApps?: readonly string[]; hosted?: HostedStores; google?: GoogleSheets; apps?: AppOpDeps; drive?: DrivePhotos; products?: ProductsPlace; customers?: CustomersPlace; adminBackup?: { connect(state: string, code: string): Promise<void> } }): Promise<void> {
   const guard = requirePerm('integration.manage');
   // a tester that reaches out to arbitrary hosts must not be a free port scanner: few tests per tenant
   const recent = new Map<string, number[]>();
@@ -79,7 +80,11 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     sheetsMaxRowsPerTab: SHEETS_MAX_ROWS,
     // phase 3: "Move everything" is possible on this server; One's database already holds data for this workspace
     moveAvailable: !!d.apps,
-    hostedHasData: !!(await d.hosted?.row(req.user.tid).catch(() => undefined))
+    hostedHasData: !!(await d.hosted?.row(req.user.tid).catch(() => undefined)),
+    // follow-up: "Move back to One" (from the workspace's own database into a fresh hosted one) is possible on this server
+    moveBackAvailable: !!(d.apps && d.hosted?.enabled),
+    // an old workspace: customers / products still in core; "Move everything" moves them into the apps first
+    masterDataInCore: !(await d.customers?.inApp(req.user.tid)) || !(await d.products?.inApp(req.user.tid))
   }));
 
   // a connection test only (nothing is saved): PostgreSQL, MySQL 8, SQL Server or MongoDB
@@ -96,7 +101,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
     // database yet (that is what "Move everything" is for: it would otherwise be left behind unseen).
     if (b.engine !== 'postgres') {
       if (!(await d.customers?.inApp(req.user.tid)) || !(await d.products?.inApp(req.user.tid)))
-        throw new AppError(409, 'master_data_in_core', `Your customers and products must move to the Customers and Products apps before your workspace can use ${ENGINE_LABEL[b.engine]}.`);
+        throw new AppError(409, 'master_data_in_core', `Your customers and products must move to the Customers and Products apps before your workspace can use ${ENGINE_LABEL[b.engine]}. Use "Move everything": it moves them into the apps first, then everything else.`);
       if (await d.hosted?.row(req.user.tid)) throw new AppError(409, 'hosted_has_data', 'Your apps already keep data in One\'s database. Use "Move everything" to copy it into your database and switch in one step.');
     }
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
@@ -178,7 +183,7 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
         `SELECT id, engine, secret_enc, key_version FROM data_stores WHERE app_slug IS NULL AND kind = 'byodb' AND status <> 'disconnected'`)).rows[0];
       if (!cur) throw notFound('No database is connected');
       if (confirm !== 'start_empty') throw new AppError(409, 'disconnect_needs_confirmation',
-        'If you disconnect, your apps stop using this database and go back to One\'s database, which does NOT have the data kept here (they will look empty, or show the old copy from before your move). Your data stays in your database. To go ahead, confirm that your apps will start empty.');
+        'If you disconnect, your apps stop using this database and go back to One\'s database, which does NOT have the data kept here (they will look empty, or show the old copy from before your move). Your data stays in your database. To keep using it in One, choose "Move back to One" first. To go ahead anyway, confirm that your apps will start empty.');
       await c.query(`UPDATE data_stores SET secret_enc=NULL, status='disconnected', disconnected_at=now() WHERE id=$1`, [cur.id]);
       await audit(c, req.user.tid, req.user.sub, 'datastore.disconnect', 'data_store', cur.id, { engine: cur.engine, confirmed: 'start_empty' });
       return cur;
@@ -189,22 +194,45 @@ export async function dataStoreRoutes(app: FastifyInstance, d: { pool: Pool; vau
   });
 
   // ------------------------------------------------------------ D-Any phase 3: "Move everything"
-  const moves = d.apps ? new WorkspaceMoves({ pool: d.pool, vault: d.vault, apps: d.apps, router: d.router, hosted: d.hosted, google: d.google, pollMs: d.hooks?.movePollMs }) : undefined;
+  // follow-up (2026-12-30): an old workspace (customers / products still in core) moves them into the apps as the job's
+  // first step (N2 step 4, verified, undone on failure)
+  const master = d.apps && d.adminPool ? new MasterDataMove({ ...d.apps, adminPool: d.adminPool, data: d.router, gate: d.apps.gate }) : undefined;
+  const moves = d.apps ? new WorkspaceMoves({ pool: d.pool, vault: d.vault, apps: d.apps, router: d.router, hosted: d.hosted, google: d.google, pollMs: d.hooks?.movePollMs,
+    master, masterOpts: d.hooks?.masterSettleMs !== undefined ? { settleMs: d.hooks.masterSettleMs, afterSwitchPauseMs: d.hooks.masterSettleMs } : undefined, outboxWaitMs: d.hooks?.outboxWaitMs }) : undefined;
+  /** Customers / products still in core: checked now (apps there, not read-only, no photos only on our server), moved by the job. */
+  const masterFirst = async (tid: string): Promise<boolean> => {
+    // read fresh (the places' "where is it" caches may be up to 10 s old right after a move)
+    const fresh = d.adminPool ? (await d.adminPool.query<{ p: string | null; c: string | null }>(`SELECT settings->>'productsIn' AS p, settings->>'customersIn' AS c FROM tenants WHERE id=$1`, [tid])).rows[0] : undefined;
+    if (fresh ? fresh.p === 'app' && fresh.c === 'app' : (await d.customers?.inApp(tid)) && (await d.products?.inApp(tid))) return false;
+    if (!master) throw new AppError(409, 'master_data_in_core', 'Your customers and products must move to the Customers and Products apps first.');
+    await master.move(tid, { dryRun: true });   // app_missing / app_read_only / partly_moved / local_photos: refused before anything starts
+    return true;
+  };
   app.post('/v1/data-store/move', { preHandler: guard }, async (req, reply) => {
     if (!moves) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
     const b = parse(req.body);
-    if (b.engine === 'postgres') throw new AppError(422, 'move_target_not_supported', 'Moving everything works into MySQL 8, SQL Server or MongoDB. A PostgreSQL database can be connected directly.');
-    if (!(await d.customers?.inApp(req.user.tid)) || !(await d.products?.inApp(req.user.tid)))
-      throw new AppError(409, 'master_data_in_core', 'Your customers and products must move to the Customers and Products apps before everything can move to your own database.');
     const cur = await moves.current(req.user.tid);
-    if (cur && cur.engine === 'postgres') throw new AppError(409, 'move_source_not_supported', 'Your workspace uses your own PostgreSQL database. Moving from it to another place is not available yet.');
     if (cur && cur.engine === b.engine && cur.host.toLowerCase() === b.host.toLowerCase() && cur.port === b.port && cur.database_name === b.database)
       throw new AppError(422, 'move_same_store', 'Your workspace already keeps its data in that database.');
     if (limited(req.user.tid)) throw new AppError(429, 'too_many_tests', 'Too many connection tests; try again in a few minutes');
     const t: TestResult = await testStore(b.engine, b, d.hooks);
     if (!t.ok) throw new AppError(422, `datastore_${t.category}`, t.message);
     if (!t.canCreateTables) throw new AppError(422, 'datastore_needs_privileges', 'This database user needs permission to create tables, so your apps can set themselves up.');
-    return reply.status(202).send(await moves.start(req.user.tid, req.user.sub, { ...b, engine: b.engine }, t.serverVersion));
+    const first = await masterFirst(req.user.tid);
+    // into a PostgreSQL: core's own tables are installed there first (core's SQL is routed there once the job switches;
+    // they start empty: customers and products live in the apps). A database of another workspace is refused here.
+    if (b.engine === 'postgres') await provisionStore(await configFor(b), await profileOf(req.user.tid));
+    return reply.status(202).send(await moves.start(req.user.tid, req.user.sub, { ...b, engine: b.engine }, t.serverVersion, { masterFirst: first }));
+  });
+  // follow-up: back to One's hosted database, from the workspace's own database (PostgreSQL, MySQL, SQL Server, MongoDB,
+  // Google Sheet). Same rules: every app copies and verifies into a fresh hosted database, then one transaction switches;
+  // the subscriber's database is kept as it was.
+  app.post('/v1/data-store/move-to-hosted', { preHandler: guard }, async (req, reply) => {
+    if (!moves) throw new AppError(503, 'gateway_not_configured', 'Apps are not available on this server yet.');
+    if (!d.hosted?.enabled) throw new AppError(409, 'hosted_not_available', 'One\'s hosted database is not available on this server.');
+    if (!(await moves.current(req.user.tid))) throw new AppError(422, 'move_same_store', 'Your workspace already keeps its data in One\'s database.');
+    const first = await masterFirst(req.user.tid);
+    return reply.status(202).send(await moves.start(req.user.tid, req.user.sub, { kind: 'hosted' }, undefined, { masterFirst: first }));
   });
   app.get('/v1/data-store/move', { preHandler: guard }, async (req) => ({ move: moves ? await moves.status(req.user.tid) : null }));
 

@@ -269,7 +269,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   // N11: feedback and suggestions from subscribers to the One team (tickets, board, votes; the team answers in One Admin)
   await publicApiRoutes(app, { adminPool, keys: new ApiKeys({ adminPool, vault }), channels, innerSecret });
   await feedbackRoutes(app, { svc: new FeedbackService({ adminPool, platformDir, mailer, publicUrl: config.PUBLIC_APP_URL }), admin, adminPool });
-  await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },
+  await dataStoreRoutes(app, { pool, adminPool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },
     adminBackup: { connect: (state, code) => adminDrive.connect(state, code, async (uid) => !!(await admin.adminEmail(uid))) } });
   // AI: core keeps the connections; the assistant itself is the AI app's (P18)
   await aiConnectionRoutes(app, { pool });

@@ -58,7 +58,6 @@ test('MOVE EVERYTHING: hosted -> own MySQL; a failing app switches nothing; then
   const direct = await call('POST', '/v1/data-store', t.accessToken, target(await scratch()));
   assert.deepEqual([direct.statusCode, direct.json().error.code], [409, 'hosted_has_data']);
   assert.equal((await call('GET', '/v1/data-store', t.accessToken)).json().hostedHasData, true);
-  assert.equal((await call('POST', '/v1/data-store/move', t.accessToken, { ...target(await scratch()), engine: 'postgres' })).json().error.code, 'move_target_not_supported');
   assert.equal((await call('POST', '/v1/data-store/move', t.accessToken, { ...target(await scratch()), password: 'wrong' })).json().error.code, 'datastore_auth_failed');
   assert.equal((await call('GET', '/v1/data-store/move', t.accessToken)).json().move, null);
 

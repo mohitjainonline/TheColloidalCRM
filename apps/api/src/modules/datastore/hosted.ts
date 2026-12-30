@@ -26,6 +26,17 @@ const nameFor = (tenantId: string) => {
   if (!/^ws_[0-9a-f]{32}$/.test(n)) throw new Error('bad tenant id');
   return n;
 };
+const freshName = (tenantId: string, jobId: string) => {
+  const n = `${nameFor(tenantId)}_${jobId.replace(/-/g, '').slice(0, 8).toLowerCase()}`;
+  if (!/^ws_[0-9a-f]{32}_[0-9a-f]{8}$/.test(n)) throw new Error('bad job id');
+  return n;
+};
+
+/** The connection to a hosted database on our internal network (no public-address rule, no TLS): a move's target. */
+export function hostedMoveConfig(t: { host: string; port: number; database: string; user: string; password: string }): ClientConfig {
+  return { host: t.host, port: t.port, database: t.database, user: t.user, password: t.password, ssl: false,
+    connectionTimeoutMillis: 5000, statement_timeout: 120000, query_timeout: 120000, application_name: 'unified-crm-move' };
+}
 
 export class HostedStores {
   constructor(private d: { adminPool: Pool; vault: SecretVault; config: HostedConfig }) {}
@@ -148,6 +159,42 @@ export class HostedStores {
       await lock.query('SELECT pg_advisory_unlock(hashtext($1))', [`hosted:${tenantId}`]).catch(() => {});
       lock.release();
     }
+  }
+
+  /**
+   * D-Any "Move back to One": a NEW, empty hosted database for one workspace (`ws_<id>_<job>`, its own owner login), the
+   * target of a move job. It is not the workspace's store until the job switches (one transaction inserts its row); a
+   * failed job drops it again (`dropFresh`). The current hosted database, if any, is never touched.
+   */
+  async createFresh(tenantId: string, jobId: string): Promise<{ database: string; host: string; port: number; user: string; password: string }> {
+    if (!this.enabled) throw new AppError(409, 'hosted_not_available', 'One\'s hosted database is not available on this server.');
+    const name = freshName(tenantId, jobId);
+    const password = randomBytes(24).toString('base64url');
+    await this.owner(async (c) => {
+      await HostedStores.ddl(c, 'CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', name, password);
+      await HostedStores.ddl(c, 'ALTER ROLE %I CONNECTION LIMIT 10', name);
+      await HostedStores.ddl(c, 'ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', name, '60s');
+      await HostedStores.ddl(c, 'CREATE DATABASE %I OWNER %I', name, name);
+      await HostedStores.ddl(c, 'REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', name);
+      await HostedStores.ddl(c, 'GRANT CONNECT, TEMPORARY ON DATABASE %I TO %I', name, name);
+    });
+    const t = this.target();
+    return { database: name, host: t.host, port: t.port, user: name, password };
+  }
+
+  /** Drops a fresh hosted database made by `createFresh` for a job that failed (only names of that shape, never the live one). */
+  async dropFresh(tenantId: string, jobId: string): Promise<void> {
+    const name = freshName(tenantId, jobId);
+    if ((await this.row(tenantId))?.database_name === name) return;
+    await this.owner(async (c) => {
+      await HostedStores.ddl(c, 'DROP DATABASE IF EXISTS %I WITH (FORCE)', name);
+      for (const r of [`${name}_rt`, name]) await HostedStores.ddl(c, 'DROP ROLE IF EXISTS %I', r);
+    });
+  }
+
+  /** After a job switched to its fresh database: the same statement timeout as every hosted login (not set while copying). */
+  async settleFresh(tenantId: string, jobId: string): Promise<void> {
+    await this.owner((c) => HostedStores.ddl(c, 'ALTER ROLE %I SET statement_timeout = %L', freshName(tenantId, jobId), '15s'));
   }
 
   /** Driver config for the app containers at runtime (internal network: our host name, no public-address check, no TLS).

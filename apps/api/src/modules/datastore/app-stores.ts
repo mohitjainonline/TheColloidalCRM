@@ -1,7 +1,7 @@
 import type { ClientConfig } from 'pg';
 import type { Pool } from '@crm/db';
 import { AppError, SecretVault } from '@crm/shared';
-import type { HostedStores } from './hosted.js';
+import { hostedMoveConfig, type HostedStores } from './hosted.js';
 import type { GoogleSheets, SheetsAccess } from './google.js';
 import { connectionConfig, type Category, type StoreInput, type TestHooks } from './postgres.js';
 import { mysqlConnection, type MysqlConnection } from './mysql.js';
@@ -85,12 +85,14 @@ export async function resolveForApp(d: { adminPool: Pool; vault: SecretVault; ho
  * address rules and connection settings as a store in use.
  */
 export async function resolveMoveTarget(d: { adminPool: Pool; vault: SecretVault; hooks?: TestHooks }, tenantId: string, appSlug: string, moveId: string): Promise<AppStoreConfig> {
-  const m = (await d.adminPool.query<{ id: string; engine: 'postgres' | CustomerEngine; host: string; port: number; database_name: string; tls_mode: 'verify' | 'require'; secret_enc: Buffer; key_version: number }>(
-    `SELECT id, engine, host, port, database_name, tls_mode, secret_enc, key_version FROM data_store_moves
+  const m = (await d.adminPool.query<{ id: string; engine: 'postgres' | CustomerEngine; host: string; port: number; database_name: string; tls_mode: 'verify' | 'require'; secret_enc: Buffer; key_version: number; to_hosted: boolean }>(
+    `SELECT id, engine, host, port, database_name, tls_mode, secret_enc, key_version, to_hosted FROM data_store_moves
       WHERE id=$1 AND tenant_id=$2 AND app_slug=$3 AND status='running' AND secret_enc IS NOT NULL`, [moveId, tenantId, appSlug])).rows[0];
   if (!m) throw new AppError(404, 'move_not_found', 'No running move for this app.');
   const cred = JSON.parse(d.vault.decrypt(m.secret_enc, m.key_version, `${tenantId}:${m.id}`)) as { user: string; password: string };
   const input = { host: m.host, port: m.port, database: m.database_name, tlsMode: m.tls_mode, ...cred };
+  // D-Any: back to One's hosted database (a fresh one made by the job, on our internal network: no public-address rule, no TLS)
+  if (m.to_hosted) return { id: m.id, engine: 'postgres', connection: hostedMoveConfig(input), scope: 'app' };
   if (isCustomerEngine(m.engine)) {
     const cfg = await customerConnection(m.engine, input, d.hooks);
     if (typeof cfg === 'string') throw unavailable();

@@ -292,7 +292,7 @@ export function DatabasePanel({ onChange }: { onChange: () => void }) {
   const [f, setF] = useState({ engine: 'mysql', host: '', port: '3306', database: '', user: '', password: '', tlsMode: 'verify' });
   const [res, setRes] = useState<any>(null);
   const [move, setMove] = useState<any>(null);
-  const moveTarget = ['mysql', 'mssql', 'mongodb'].includes(f.engine);
+  const moveTarget = ['mysql', 'mssql', 'mongodb', 'postgres'].includes(f.engine);
   const load = useCallback(() => {
     api('/v1/data-store').then(setInfo).catch(() => {});
     api('/v1/data-store/move').then((r) => setMove(r.move)).catch(() => {});
@@ -317,19 +317,24 @@ export function DatabasePanel({ onChange }: { onChange: () => void }) {
   const runTest = async (e: FormEvent) => { e.preventDefault(); setErr(''); setNote(''); setRes(null); try { setRes(await api('/v1/data-store/test', { body: payload() })); } catch (x) { setErr(errText(x)); } };
   const store = info?.store;
   const hasData = !!info?.hostedHasData;
-  const canMove = moveTarget && hasData && info?.moveAvailable;
-  const disconnect = () => confirm('Disconnect your database?\n\nYour apps will stop using it and go back to One\'s database, which does NOT have the data kept in your database. Your apps will look empty (or show the old copy from before your move).\n\nYour data stays in your database; we do not delete it.\n\nPress OK only if you are sure your apps may start empty.')
+  // an old workspace (customers / products still in core) moves them into the apps as the first step of the same job
+  const canMove = moveTarget && info?.moveAvailable && (hasData || (!!info?.masterDataInCore && f.engine !== 'postgres'));
+  const moveBack = () => confirm('Move everything back to One\'s database?\n\nEvery app copies its data from your database into a new database kept by One and checks every table. Your apps pause for this workspace while it runs. Only when every app is checked does your workspace switch. If anything fails, nothing switches. Your database is kept as it is; we do not delete anything.')
+    && act(async () => { setMove(await api('/v1/data-store/move-to-hosted', { body: {} })); }, 'Moving back to One… you can watch it here.');
+  // offer "Move back to One" first: disconnecting alone leaves the data behind
+  const disconnect = () => (info?.moveBackAvailable && confirm('Move your data back to One first?\n\nOK: copy everything from your database into One\'s database, check it, then switch (recommended).\nCancel: disconnect without copying.')) ? moveBack() : confirm('Disconnect your database?\n\nYour apps will stop using it and go back to One\'s database, which does NOT have the data kept in your database. Your apps will look empty (or show the old copy from before your move).\n\nYour data stays in your database; we do not delete it.\n\nPress OK only if you are sure your apps may start empty.')
     && act(() => api('/v1/data-store?confirm=start_empty', { method: 'DELETE' }), 'Disconnected. Your apps now use One\'s database.');
+  const target = (m: any) => m.to_hosted ? 'One\'s database' : `${m.host} / ${m.database_name}`;
   const place = store ? (store.engine === 'sheets' ? 'your Google Sheet' : `${ENGINE_NAME[store.engine] ?? store.engine} · ${store.host}${store.engine === 'mongodb' ? '' : `:${store.port}`} / ${store.database_name}`) : 'One\'s database (hosted by us)';
   return (<div>
     <div className="panel" style={{ border: '1px solid var(--muted)' }}>Choose <b>one place</b> for all your business data (customers, products, orders, every app). By default One keeps it for you. You can use your own <b>MySQL 8</b>, <b>PostgreSQL</b>, <b>SQL Server</b>, <b>MongoDB</b> or <b>Google Sheet</b> instead. Your login, subscription and keys always stay with One.</div>
     <div className="panel"><b>Your data is kept in:</b> {place} {store && <span className="badge">{store.status}</span>}</div>
-    {move && (move.status === 'running' ? <div className="panel"><b>Moving everything to {move.host} / {move.database_name}…</b>
+    {move && (move.status === 'running' ? <div className="panel"><b>Moving everything to {target(move)}…</b>
         <p className="muted">Your apps pause while their data is copied and checked. This page updates by itself.</p>
-        <MoveParts apps={move.apps} /></div>
-      : move.status === 'done' ? <div className="panel ok">Moved everything to {move.host} / {move.database_name}: {(move.apps ?? []).reduce((n: number, a: any) => n + (a.rows ?? 0), 0)} records, every table checked. The old copy in One's database is kept.</div>
-      : <div className="panel"><div className="err">Moving to {move.host} / {move.database_name} failed. {move.error}</div><MoveParts apps={move.apps} />
-          <p className="muted">Nothing was switched. To try again, use a new empty database (or empty this one).</p></div>)}
+        <MoveParts apps={move.apps} master={move.master} /></div>
+      : move.status === 'done' ? <div className="panel ok">Moved everything to {target(move)}: {(move.apps ?? []).reduce((n: number, a: any) => n + (a.rows ?? 0), 0)} records, every table checked. {move.to_hosted ? 'Your own database is kept as it was.' : 'The old copy is kept.'}</div>
+      : <div className="panel"><div className="err">Moving to {target(move)} failed. {move.error}</div><MoveParts apps={move.apps} master={move.master} />
+          <p className="muted">Nothing was switched. {move.to_hosted ? 'You can start it again.' : 'To try again, use a new empty database (or empty this one).'}</p></div>)}
     {store ? <div className="panel">
       {store.last_error && <p className="err">Last check failed: {STORE_ERR[store.last_error] ?? store.last_error}</p>}
       {store.engine === 'sheets' && <p className="muted">Google Sheet is for small shops: up to {(info.sheetsMaxRowsPerTab ?? 20000).toLocaleString()} rows per table. Above that new records are refused; move to a database before then.</p>}
@@ -338,6 +343,7 @@ export function DatabasePanel({ onChange }: { onChange: () => void }) {
       <p className="row">{store.engine === 'postgres' && store.schema_version < info.latestSchemaVersion && <button className="primary" onClick={() => act(() => api('/v1/data-store/upgrade', { method: 'POST', body: {} }), 'Database upgraded')}>Upgrade database</button>}
         {store.engine === 'postgres' && <button className="ghost" onClick={() => act(() => api('/v1/data-store/sync-profile', { method: 'POST', body: {} }), 'Business profile copied to your database')}>Sync business profile</button>}
         <button className="ghost" onClick={() => act(async () => { const r = await api('/v1/data-store/check', { method: 'POST', body: {} }); if (!r.ok) throw new Error(STORE_ERR[r.category] ?? r.message ?? 'Check failed'); }, 'Connection is healthy')}>Check now</button>
+        {info?.moveBackAvailable && <button className="ghost" disabled={move?.status === 'running'} onClick={moveBack}>Move back to One</button>}
         <button className="ghost" onClick={disconnect}>Disconnect</button></p></div>
     : move?.status !== 'running' && <form className="panel" onSubmit={runTest} autoComplete="off"><b>Use your own place</b>
       <div className="row"><div><label>1. Choose a place</label><select value={f.engine} onChange={(e) => { setRes(null); setF({ ...f, engine: e.target.value, port: portOf(e.target.value) }); }}>
@@ -358,7 +364,7 @@ export function DatabasePanel({ onChange }: { onChange: () => void }) {
         <p className="row"><button className="ghost">2. Test connection</button>
           {canMove ? <button type="button" className="primary" disabled={!res?.ok} onClick={() => confirm('Move everything into this database?\n\nEvery app copies its data there and checks every table. Your apps pause for this workspace while it runs (usually a minute or two). Only when every app is checked does your workspace switch. If anything fails, nothing switches. The copy in One\'s database is kept.') && act(async () => { setMove(await api('/v1/data-store/move', { body: payload() })); setF({ ...f, password: '' }); setRes(null); }, 'Moving everything… you can watch it here.')}>3. Move everything</button>
             : <button type="button" className="primary" disabled={!res?.ok || (hasData && moveTarget)} onClick={() => confirm('From now on your business data is stored in this database. Continue?') && act(async () => { await api('/v1/data-store', { body: payload() }); setF({ ...f, password: '' }); setRes(null); }, 'Connected. The password is stored encrypted and never shown again.')}>3. Connect</button>}</p>
-        {hasData && f.engine === 'postgres' && <p className="muted">Your apps already have data in One's database. Connecting PostgreSQL directly does not copy it; "Move everything" works into MySQL 8, SQL Server or MongoDB.</p>}
+        {canMove && info?.masterDataInCore && <p className="muted">Your customers and products are still kept the old way. "Move everything" first moves them into the Customers and Products apps (checked), then everything else. If anything fails, everything stays as it was.</p>}
         {res && (res.ok ? <div className="ok">Works: {res.serverVersion}, {res.latencyMs} ms{res.canCreateTables ? '' : '. This user cannot create tables (needed for setup).'}</div> : <div className="err">{STORE_ERR[res.category] ?? res.message}</div>)}
       </>}</form>}
     <HostedInfo />
@@ -366,10 +372,10 @@ export function DatabasePanel({ onChange }: { onChange: () => void }) {
 }
 
 /** Each app's part of "Move everything": waiting, copying, checked (rows), or failed (why). */
-function MoveParts({ apps }: { apps?: { slug: string; name: string; status: string; rows?: number; error?: string }[] }) {
-  if (!apps?.length) return null;
-  const label: Record<string, string> = { waiting: 'waiting', copying: 'copying…', done: 'checked', failed: 'failed' };
-  return <ul>{apps.map((a) => <li key={a.slug}>{a.name}: {label[a.status] ?? a.status}{a.status === 'done' ? ` (${a.rows ?? 0} records)` : ''}{a.error ? ` – ${a.error}` : ''}</li>)}</ul>;
+function MoveParts({ apps, master }: { apps?: { slug: string; name: string; status: string; rows?: number; error?: string }[]; master?: { status: string; rows?: number; error?: string } | null }) {
+  if (!apps?.length && !master) return null;
+  const label: Record<string, string> = { waiting: 'waiting', copying: 'copying…', done: 'checked', failed: 'failed', undone: 'switched back (nothing changed)' };
+  return <ul>{master && <li>Customers and products (old place to their apps): {label[master.status] ?? master.status}{master.status === 'done' ? ` (${master.rows ?? 0} records)` : ''}{master.error ? ` – ${master.error}` : ''}</li>}{(apps ?? []).map((a) => <li key={a.slug}>{a.name}: {label[a.status] ?? a.status}{a.status === 'done' ? ` (${a.rows ?? 0} records)` : ''}{a.error ? ` – ${a.error}` : ''}</li>)}</ul>;
 }
 
 /** Our hosted database for this workspace (apps in their own containers use it when there is no database of your own). */

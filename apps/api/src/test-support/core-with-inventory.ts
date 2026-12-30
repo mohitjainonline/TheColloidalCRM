@@ -152,9 +152,13 @@ export async function coreWithInventory(extra: Partial<Omit<Deps, 'config' | 'po
     const owner = createPool(config.DATABASE_OWNER_URL!, 1);
     const tenants = (await admin.query<{ tenant_id: string }>(`SELECT DISTINCT tenant_id FROM data_stores WHERE kind='hosted' AND created_at >= $1`, [started])).rows;
     for (const { tenant_id: t } of tenants) {
-      const n = `ws_${t.replace(/-/g, '')}`;
-      await owner.query(`DROP DATABASE IF EXISTS ${n} WITH (FORCE)`).catch(() => {});
-      await owner.query(`DROP ROLE IF EXISTS ${n}_rt`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${n}`).catch(() => {});
+      // ws_<id>, and fresh ones made by "Move back to One" (ws_<id>_<job>)
+      const base = `ws_${t.replace(/-/g, '')}`;
+      const names = (await owner.query<{ n: string }>(`SELECT datname AS n FROM pg_database WHERE datname = $1 OR datname LIKE $1 || '\\_%'`, [base])).rows.map((r) => r.n);
+      for (const n of new Set([base, ...names])) {
+        await owner.query(`DROP DATABASE IF EXISTS ${n} WITH (FORCE)`).catch(() => {});
+        await owner.query(`DROP ROLE IF EXISTS ${n}_rt`).catch(() => {}); await owner.query(`DROP ROLE IF EXISTS ${n}`).catch(() => {});
+      }
     }
     await owner.end(); await admin.end();
   } };
