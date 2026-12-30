@@ -117,5 +117,19 @@ for (const eng of engines) {
     assert.deepEqual(counts, { orders: 3, invoices: 1 });
     const mv = (await as('GET', `/stock/${RICE}/movements`)).json().data as { movement_type: string; qty: string }[];
     assert.ok(mv.some((m) => m.movement_type === 'sale' && m.qty === '-2.000'));
+
+    // N18 Field sales: an order taken at a shop visit (the salesman named, once per visit even when the phone retries)
+    // and cash collected at the visit into the ledger (once per visit), recorded by the salesman
+    const SALES = randomUUID();
+    const fs = (name: string, body: object) => app.inject({ method: 'POST', url: `/_api/${name}`, payload: body,
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'inventory', sub: 'app:fieldsales', tid: T, uid: SALES, mode: 'full', scopes: [name === 'create_order' ? 'inventory:create_order' : 'inventory:record_payment'] }) } });
+    const fo = { customerId: CUST, lines: [{ productId: RICE, qty: 1 }], source: 'fieldsales', externalRef: 'visit:abc' };
+    const f1 = (await fs('create_order', fo)).json(), f2 = (await fs('create_order', fo)).json();
+    assert.deepEqual([f1.order.source, f1.order.created_by, f2.replayed, f2.order.id], ['fieldsales', SALES, true, f1.order.id]);
+    const cash = { customerId: CUST, amount: '50.00', method: 'cash', provider: 'fieldsales', providerRef: 'visit:abc' };
+    assert.equal((await fs('record_payment', cash)).json().duplicate, false);
+    assert.equal((await fs('record_payment', cash)).json().duplicate, true);
+    assert.equal((await fs('record_payment', { ...cash, method: 'cheque', providerRef: 'visit:def' })).statusCode, 200);
+    assert.equal((await fs('record_payment', { ...cash, method: 'card', providerRef: 'visit:x' })).statusCode, 400);
   });
 }

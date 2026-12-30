@@ -205,6 +205,61 @@ export const GUIDES: Guide[] = [
   ]
  },
  {
+  "slug": "fieldsales",
+  "title": "Field sales",
+  "url": "https://www.thecolloidal.com/guides/fieldsales",
+  "sections": [
+   {
+    "id": "intro",
+    "heading": "Field sales",
+    "html": "<p>For distributors whose salesmen visit shops. Plan each salesman&#39;s <strong>beats</strong> (routes), and on the phone the salesman starts the day, <strong>checks in</strong> at each shop, takes the <strong>order</strong> with that shop&#39;s own prices, <strong>collects payment</strong> (cash, UPI or cheque) and checks out. Managers see today&#39;s check-ins live, the shops not visited yet, attendance, targets and a leaderboard.</p>\n",
+    "text": "For distributors whose salesmen visit shops. Plan each salesman s beats (routes), and on the phone the salesman starts the day, checks in at each shop, takes the order with that shop s own prices, collects payment (cash, UPI or cheque) and checks out. Managers see today s check-ins live, the shops not visited yet, attendance, targets and a leaderboard."
+   },
+   {
+    "id": "what-you-need",
+    "heading": "What you need",
+    "html": "<ul>\n<li>The <strong>Field sales</strong> app (App Store). It needs <strong>Customers</strong> and <strong>Inventory</strong> (orders and payments are kept in Inventory, so invoices, stock and the customer&#39;s ledger stay in one place).</li>\n<li>Your shops as <strong>customers</strong>, and your <strong>products</strong> with prices (price lists and customer prices work as everywhere in One).</li>\n<li>Salesmen as <strong>team members</strong> (Settings → Team). The role <strong>Salesperson</strong> can do field work; <strong>Sales manager</strong> can also plan beats, set targets and see the field team.</li>\n<li>A phone with a browser (Chrome on Android works best). Location must be allowed for One&#39;s site. No app to install, no paid maps.</li>\n</ul>\n",
+    "text": "The Field sales app (App Store). It needs Customers and Inventory (orders and payments are kept in Inventory, so invoices, stock and the customer s ledger stay in one place). Your shops as customers , and your products with prices (price lists and customer prices work as everywhere in One). Salesmen as team members (Settings → Team). The role Salesperson can do field work; Sales manager can also plan beats, set targets and see the field team. A phone with a browser (Chrome on Android works best). Location must be allowed for One s site. No app to install, no paid maps."
+   },
+   {
+    "id": "1-beats-routes",
+    "heading": "1. Beats (routes)",
+    "html": "<p>Open <strong>Field sales → Beats → New beat</strong>:</p>\n<ul>\n<li><strong>Name</strong>, for example &quot;Monday – Sadar Bazar&quot;.</li>\n<li><strong>Day</strong>: the day of the week it is visited (or &quot;Any day&quot;).</li>\n<li><strong>Salesman</strong>: who visits it.</li>\n<li><strong>Shops in visiting order</strong>: search and add shops; use ↑ / ↓ to change the order.</li>\n</ul>\n<p>A salesman can have a beat for each day. A manager plans beats only for the people they see (their team).</p>\n",
+    "text": "Open Field sales → Beats → New beat : Name , for example Monday – Sadar Bazar . Day : the day of the week it is visited (or Any day ). Salesman : who visits it. Shops in visiting order : search and add shops; use ↑ / ↓ to change the order. A salesman can have a beat for each day. A manager plans beats only for the people they see (their team)."
+   },
+   {
+    "id": "2-the-salesman-s-day-on-the-phone",
+    "heading": "2. The salesman's day (on the phone)",
+    "html": "<ol>\n<li><strong>▶ Start day</strong>. The phone asks to share location the first time; allow it. The start time and place are kept (attendance).</li>\n<li>Today&#39;s beat shows the shops in order. At a shop press <strong>Check in</strong>. The place and its accuracy (for example &quot;±15 m&quot;) are saved.<ul>\n<li>The <strong>first</strong> good check-in at a shop saves the shop&#39;s place. Later check-ins farther than the limit (200 m to start) are flagged <strong>⚠ far from shop</strong>, and managers get a notification.</li>\n<li>A shop not on today&#39;s beat: <strong>🏪 Check in at another shop</strong>. A brand-new shop: <strong>➕ New shop</strong> (it becomes your customer, given to that salesman, with its place from the phone).</li>\n</ul>\n</li>\n<li>In the shop:<ul>\n<li>The shop&#39;s <strong>outstanding</strong> and last orders are shown.</li>\n<li><strong>🧾 Take order</strong>: search products, set quantities; the total uses <strong>this customer&#39;s prices</strong> with GST. <strong>Place order</strong> makes the order in Inventory (one order per visit; the usual credit limit and approval rules apply).</li>\n<li><strong>💰 Collect payment</strong>: amount and cash / UPI / cheque (with the UTR or cheque number). It goes into the customer&#39;s ledger in Inventory and is set against their oldest unpaid invoices.</li>\n</ul>\n</li>\n<li><strong>✓ Check out</strong> with the outcome: Order, No order (pick a reason), Payment, or a Note.</li>\n<li><strong>⏹ End day</strong> at the end.</li>\n</ol>\n<p>There is no offline mode yet: the phone needs internet at each step. (The One Android app will keep visits offline.)</p>\n",
+    "text": "▶ Start day . The phone asks to share location the first time; allow it. The start time and place are kept (attendance). Today s beat shows the shops in order. At a shop press Check in . The place and its accuracy (for example ±15 m ) are saved. The first good check-in at a shop saves the shop s place. Later check-ins farther than the limit (200 m to start) are flagged ⚠ far from shop , and managers get a notification. A shop not on today s beat: 🏪 Check in at another shop . A brand-new shop: ➕ New shop (it becomes your customer, given to that salesman, with its place from the phone). In the shop: The shop s outstanding and last orders are shown. 🧾 Take order : search products, set quantities; the total uses this customer s prices with GST. Place order makes the order in Inventory (one order per visit; the usual credit limit and approval rules apply). 💰 Collect payment : amount and cash / UPI / cheque (with the UTR or cheque number). It goes into the customer s ledger in Inventory and is set against their oldest unpaid invoices. ✓ Check out with the outcome: Order, No order (pick a reason), Payment, or a Note. ⏹ End day at the end. There is no offline mode yet: the phone needs internet at each step. (The One Android app will keep visits offline.)"
+   },
+   {
+    "id": "3-targets",
+    "heading": "3. Targets",
+    "html": "<p><strong>Field team → Targets</strong>: for each salesman for the month, the <strong>order value</strong>, <strong>visits</strong> and <strong>new shops</strong>. The salesman sees today&#39;s numbers and the month&#39;s progress on <strong>My day</strong>.</p>\n",
+    "text": "Field team → Targets : for each salesman for the month, the order value , visits and new shops . The salesman sees today s numbers and the month s progress on My day ."
+   },
+   {
+    "id": "4-field-team-managers",
+    "heading": "4. Field team (managers)",
+    "html": "<ul>\n<li><strong>Today</strong>: who has started, every check-in (latest first) with the time, outcome, order and payment, and a <strong>📍 map</strong> link (OpenStreetMap, free); check-ins far from the shop; the shops on today&#39;s beats <strong>not visited yet</strong>; attendance.</li>\n<li><strong>Leaderboard</strong>: salesmen by order value this month, with visits, new shops, money collected and % of target.</li>\n<li><strong>Attendance</strong>: any days (up to 3 months at a time), and <strong>⬇ CSV</strong> of attendance and of all visits (with outcome, order, payment, distance and map link) for Excel or Google Sheets.</li>\n<li><strong>Settings</strong> (admin): the distance limit, how accurate a location must be to save a shop&#39;s place, whether location is required, and your no-order reasons.</li>\n</ul>\n<p>A manager can also set or clear a shop&#39;s saved place (for example after the shop moved).</p>\n",
+    "text": "Today : who has started, every check-in (latest first) with the time, outcome, order and payment, and a 📍 map link (OpenStreetMap, free); check-ins far from the shop; the shops on today s beats not visited yet ; attendance. Leaderboard : salesmen by order value this month, with visits, new shops, money collected and % of target. Attendance : any days (up to 3 months at a time), and ⬇ CSV of attendance and of all visits (with outcome, order, payment, distance and map link) for Excel or Google Sheets. Settings (admin): the distance limit, how accurate a location must be to save a shop s place, whether location is required, and your no-order reasons. A manager can also set or clear a shop s saved place (for example after the shop moved)."
+   },
+   {
+    "id": "5-who-sees-whose-visits",
+    "heading": "5. Who sees whose visits",
+    "html": "<p><strong>Settings → Roles → &quot;Kya dikhe&quot; → Field sales</strong>: a salesman sees only their own day; a team lead their team&#39;s; the owner everything. The same rule decides whose beats, targets, attendance and CSV rows a person sees.</p>\n",
+    "text": "Settings → Roles → Kya dikhe → Field sales : a salesman sees only their own day; a team lead their team s; the owner everything. The same rule decides whose beats, targets, attendance and CSV rows a person sees."
+   },
+   {
+    "id": "not-yet",
+    "heading": "Not yet",
+    "html": "<ul>\n<li>A photo at check-in (kept in your own Google Drive, like product photos) is planned.</li>\n<li>Offline visits come with the One Android app.</li>\n</ul>\n",
+    "text": "A photo at check-in (kept in your own Google Drive, like product photos) is planned. Offline visits come with the One Android app."
+   }
+  ]
+ },
+ {
   "slug": "getting-started",
   "title": "Getting started with One",
   "url": "https://www.thecolloidal.com/guides/getting-started",

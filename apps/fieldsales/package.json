@@ -1,0 +1,15 @@
+{
+  "name": "@crm/app-fieldsales",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Field sales app (N18): beats, attendance, shop check-in with location, orders and payments at the visit, targets and the manager view for distributors' salesmen; data in the business's chosen store.",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@crm/app-sdk": "*",
+    "zod": "^3.23.8"
+  }
+}

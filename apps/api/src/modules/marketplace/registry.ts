@@ -163,6 +163,22 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     name: 'Workflows', icon: '⚡', tagline: 'When something happens, do the next step by itself.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 199, trialDays: 14,
     description: 'Simple automation without code: when a WhatsApp message comes, a lead arrives or changes stage, an order or invoice is made, an invoice comes due, a ticket opens or closes, a payment comes, or at a set time, check your conditions and do the steps: WhatsApp text or template, email, an AI reply, make or move a lead, open a ticket, ring the bell, call a webhook, or wait. Ready recipes in one click; a dry run shows what would happen first.',
     adds: ['Triggers from WhatsApp, Leads, Inventory, Payments, Helpdesk, or a time', 'Conditions: words, customer group, lead stage / source / field, amount, time', 'Steps: WhatsApp, email, AI reply, lead, ticket, bell, webhook, wait', 'Ready recipes: rating after delivery, payment reminder, lead welcome, price list reply', 'Dry run, run log, loop guard, hourly limits, once per customer'] },
+  // its own container (apps/fieldsales, N18): distributors' salesmen — beats, attendance, shop check-in with location, orders
+  // (Inventory create_order, the customer's own prices) and payments (Inventory record_payment) at the visit, targets, manager view
+  { slug: 'fieldsales', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
+    permissions: ['core:customers_read', 'core:customers_write', 'core:products_read', 'core:pricing_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'inventory:create_order', 'inventory:record_payment', 'inventory:read'],
+    provides: [{ name: 'summary', scope: 'fieldsales:read' }],
+    emits: ['visit.checked_in', 'visit.completed'], consumes: [],
+    userPermissions: [
+      { key: 'fieldsales.use', label: 'Field work: start / end the day, check in at shops, take orders and payments', roles: ['admin', 'sales_manager', 'salesperson'] },
+      { key: 'fieldsales.plan', label: 'Plan beats and set targets (for the people they see)', roles: ['admin', 'sales_manager'] },
+      { key: 'fieldsales.report', label: 'Manager view: live check-ins, missed visits, attendance, leaderboard, CSV', roles: ['admin', 'sales_manager'] },
+      { key: 'fieldsales.manage', label: 'Field sales settings (distance limit, no-order reasons)', roles: ['admin'] }],
+    visibility: [{ key: 'fieldsales', label: 'Field sales: visits, beats, attendance and targets (their own, their team\'s, everyone below them, or all)' }],
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'My day', path: '/', icon: '🛵' }, { label: 'Beats', path: '/beats', icon: '🗺️' }, { label: 'Field team', path: '/team', icon: '📍' }] },
+    name: 'Field sales', icon: '🛵', tagline: 'Beats, shop visits, orders and collections by your salesmen.', setup: 'none', dependsOn: ['customers', 'inventory'], priceMonthlyInr: 299, trialDays: 14,
+    description: 'For distributors whose salesmen visit shops. Plan each salesman\'s beats (the shops for each day, in order). On the phone the salesman starts the day, checks in at each shop with the phone\'s location (a check-in far from the shop is flagged), takes the order with that shop\'s own prices, collects cash, UPI or cheque, and checks out with the outcome. Managers see today\'s check-ins with map links, shops not visited yet, attendance, monthly targets and a leaderboard, and download CSV. No paid maps, no app to install.',
+    adds: ['Beats: shops per day of the week for each salesman, in order', 'Start / end day with location (attendance)', 'Shop check-in / check-out with distance from the shop', 'Order at the visit with the customer\'s prices; cash / UPI / cheque collection', 'Targets, today\'s achievement, leaderboard', 'Manager view: live check-ins (OpenStreetMap links), missed visits, attendance, CSV'] },
   // its own container (apps/marketing, N5 + N6 marketing agent): segments of customers / leads, WhatsApp and email
   // campaigns (consent kept by the WhatsApp app, unsubscribe here), approval, pace, results; AI with the person's key
   { slug: 'marketing', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
@@ -220,6 +236,10 @@ const GUIDES: Record<string, string[]> = {
     'Gmail / Google Workspace: turn on 2-Step Verification and make an App password (myaccount.google.com/apppasswords). Other providers: the mailbox password or an app password.',
     'In One: Email → Connect your mailbox: choose the provider, enter the address and the (app) password. One tests reading (IMAP) and sending (SMTP), then reads the last 90 days.',
     'Who sees what: Settings → Roles → "Kya dikhe" → Email. The owner sees the whole mailbox; others see the mail of their customers.'],
+  fieldsales: ['Field sales → Beats: make a beat for each route, pick the day, the salesman and the shops in visiting order.',
+    'Field team → Targets: each salesman\'s order value, visits and new shops for the month.',
+    'On the phone the salesman presses Start day (allow location), then Check in at each shop, takes the order or payment, and Checks out.',
+    'Who sees whose visits: Settings → Roles → "Kya dikhe" → Field sales.'],
   webhooks: ['Add the web address of your Zapier, Make or n8n hook, or your own server.', 'Choose the events to send. Every message is signed so the receiver can check it came from us.'],
   hello: ['Nothing to set up. Open Hello from the menu and say hi.']
 };

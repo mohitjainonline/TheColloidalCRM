@@ -20,6 +20,8 @@
  *                                         for Lead Sources are allowed (see safeExternal)
  *   crm.go('whatsapp', '/send/<id>')    -> opens another app's screen that the workspace has (same tab, the person's own
  *                                         rights apply there); the path follows the same rules as navigate
+ *   await crm.locate()                  -> { status, data: { lat, lng, accuracy } }: the phone's location, asked by the shell
+ *                                         (the sandbox has none); only for apps in FRAME_GEO_APPS (N18 Field sales)
  */
 export const FRAME_PROTOCOL = 1;
 
@@ -44,7 +46,8 @@ const BOOTSTRAP = `(() => {
     toast: (text, bad) => post({ type: 'toast', text: String(text).slice(0, 300), bad: !!bad }),
     copy: (text) => post({ type: 'copy', text: String(text).slice(0, 4000) }),
     external: (url) => post({ type: 'external', url: String(url).slice(0, 4000) }),
-    go: (app, path) => post({ type: 'go', app: String(app).slice(0, 40), path: String(path).slice(0, 500) })
+    go: (app, path) => post({ type: 'go', app: String(app).slice(0, 40), path: String(path).slice(0, 500) }),
+    locate: () => new Promise((resolve) => { const id = ++seq; waiting.set(id, resolve); post({ type: 'locate', id }); })
   });
   // phones: tables become cards; each cell gets its column name (data-label) from the table's header
   const label = () => { for (const t of document.querySelectorAll('table')) { const hs = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim()); if (!hs.length) continue;
@@ -114,10 +117,15 @@ export function safeExternal(url: unknown, origin: string): string | null {
   if (u.origin === origin && /^\/pay\/[A-Za-z0-9_-]{64}$/.test(u.pathname) && !u.search) return u.toString();
   // N4: Facebook's own login window (connect a Page for lead ads); it comes back to One's callback, which checks a signed state
   if (u.hostname === 'www.facebook.com' && /^\/v\d+\.\d+\/dialog\/oauth$/.test(u.pathname) && u.searchParams.get('redirect_uri')?.startsWith(`${origin}/api/v1/leads/facebook/callback`)) return u.toString();
+  // N18 Field sales: a point on OpenStreetMap (free, no key): only the marker and the map position
+  if (u.hostname === 'www.openstreetmap.org' && u.pathname === '/' && [...u.searchParams.keys()].every((k) => k === 'mlat' || k === 'mlon') && /^(#map=\d{1,2}\/-?\d{1,3}(\.\d{1,7})?\/-?\d{1,3}(\.\d{1,7})?)?$/.test(u.hash)) return u.toString();
   // N4: the business's own public lead form, opened to look at it
   if (u.origin === origin && /^\/api\/public\/leads\/[0-9a-f-]{36}\/form\/[0-9a-f-]{36}$/.test(u.pathname) && !u.search) return u.toString();
   return null;
 }
+
+/** Apps whose screen may ask the shell for the phone's location (crm.locate); the browser asks the person once. */
+export const FRAME_GEO_APPS = new Set(['fieldsales']);
 
 export const FRAME_ACTIONS: Record<string, { from: string; needs: string; call: (args: Record<string, unknown>) => { path: string; body: unknown } | null }> = {
   // Inventory's invoice screen: a Razorpay payment link (the Online payments app, its own container since P16)

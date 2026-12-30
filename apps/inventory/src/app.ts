@@ -75,20 +75,22 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
     },
     api: {
       // WhatsApp ordering and other channels: the order is placed for the customer (no person acting).
+      // fieldsales (N18): an order a salesman took at a shop visit (the Field sales app checked the shop is theirs; uid names them;
+      // externalRef = the visit, so one order per visit even when the phone retries).
       // crm_sales: an order a person confirmed in core (an AI draft); core checked their rights, uid names them, and the
       // approval limit still applies (no order.approve here).
       create_order: async (req) => {
-        const b = z.object({ customerId: uuid, lines: z.array(lineIn).min(1).max(200), source: z.enum(['whatsapp', 'api', 'crm_sales']), externalRef: z.string().max(200), notes: z.string().max(2000).optional() }).parse(req.body);
-        const a: Actor = { tenantId: req.ctx.tenantId, userId: b.source === 'crm_sales' ? req.ctx.userId ?? null : null, perms: ['customer.all'] };
+        const b = z.object({ customerId: uuid, lines: z.array(lineIn).min(1).max(200), source: z.enum(['whatsapp', 'api', 'crm_sales', 'fieldsales']), externalRef: z.string().max(200), notes: z.string().max(2000).optional() }).parse(req.body);
+        const a: Actor = { tenantId: req.ctx.tenantId, userId: b.source === 'crm_sales' || b.source === 'fieldsales' ? req.ctx.userId ?? null : null, perms: ['customer.all'] };
         return createOrder(core, await req.store(), a, { customerId: b.customerId, lines: b.lines, source: b.source, externalRef: b.externalRef, notes: b.notes }, `${b.source}:${b.externalRef}`);
       },
       // a verified gateway payment (Online payments app): the money really arrived, so it is never refused
       record_payment: async (req) => {
         const b = z.object({ customerId: uuid, invoiceId: uuid.nullable().optional(), amount: money, currency: z.string().length(3).default('INR'), provider: z.string().max(100), providerRef: z.string().max(200), paidAt: z.string().datetime().optional(),
-          method: z.enum(['gateway', 'upi']).default('gateway') }).parse(req.body);   // upi: a UPI payment the merchant verified (UTR as providerRef)
+          method: z.enum(['gateway', 'upi', 'cash', 'cheque']).default('gateway') }).parse(req.body);   // upi: a UPI payment the merchant verified (UTR as providerRef); cash / cheque: collected at a field visit (N18, provider 'fieldsales', the visit as providerRef)
         const ws = await core.workspace.get(req.ctx.tenantId);
         return (await req.store()).records((t) => recordPayment(t, { customerId: b.customerId, invoiceId: b.invoiceId ?? null, amount: parseScaled(String(b.amount), 2), method: b.method, currency: b.currency,
-          provider: b.provider, providerRef: b.providerRef, paidAt: b.paidAt ? new Date(b.paidAt) : null, strict: false, timezone: ws.timezone }));
+          provider: b.provider, providerRef: b.providerRef, recordedBy: req.ctx.userId ?? null, paidAt: b.paidAt ? new Date(b.paidAt) : null, strict: false, timezone: ws.timezone }));
       },
       // an order's status, moved by another app (e.g. an AI proposal a person confirmed); the person is named in uid
       change_order_status: async (req) => {

@@ -7,7 +7,7 @@ import { consumeOrderStock, releaseOrderStock, reserveStock } from './stock.js';
 export interface CreateOrderInput {
   customerId: string;
   lines: { productId: string; qty: number | string }[];
-  source: 'crm_sales' | 'crm_admin' | 'whatsapp' | 'api';
+  source: 'crm_sales' | 'crm_admin' | 'whatsapp' | 'api' | 'fieldsales';
   externalRef?: string;          // channel message id: one order per (source, externalRef)
   shippingCharge?: number;
   notes?: string;

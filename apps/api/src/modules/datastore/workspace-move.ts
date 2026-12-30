@@ -24,7 +24,7 @@ import type { StoreInput } from './postgres.js';
  */
 export const STORE_PREFIX: Record<string, string> = {
   customers: 'cus_', products: 'prd_', inventory: 'inv_', payments: 'pay_', whatsapp: 'wa_', ai: 'ai_', email: 'em_',
-  leads: 'ld_', helpdesk: 'hd_', workflow: 'wf_', marketing: 'mk_', webhooks: 'wh_', hello: 'hel_'
+  leads: 'ld_', helpdesk: 'hd_', workflow: 'wf_', fieldsales: 'fs_', marketing: 'mk_', webhooks: 'wh_', hello: 'hel_'
 };
 
 export interface AppPart { slug: string; name: string; moveId: string; from: string; status: 'waiting' | 'copying' | 'done' | 'failed'; rows?: number; tables?: { table: string; rows: number; checksum: string }[]; error?: string }
