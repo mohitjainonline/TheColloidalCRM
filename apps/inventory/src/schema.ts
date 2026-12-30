@@ -84,5 +84,12 @@ export const schema = defineSchema('inv_', [
     }, index: [['customer_id']] },
     // what GST reporting needs per product (core's product has no such fields): goods or service, UQC, cess
     product_gst: { key: 'product_id', columns: { product_id: 'uuid', is_service: n('bool'), uqc: n('text'), cess_rate: { type: 'decimal', scale: 3, nullable: true }, updated_at: 'timestamp' } }
+  } },
+  // N17 P1 (export for Tally): what was sent to Tally, when, by whom (the settings live in settings, key 'tally')
+  { version: 3, tables: {
+    tally_exports: { key: 'id', columns: {
+      id: 'uuid', mode: 'text', from_date: n('date'), to_date: n('date'), created_after: n('timestamp'), created_upto: 'timestamp',
+      created_by: n('text'), created_at: 'timestamp', counts: 'json', warnings: n('json')
+    }, index: [['created_at']] }
   } }
 ]);

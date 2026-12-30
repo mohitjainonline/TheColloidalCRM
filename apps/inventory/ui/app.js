@@ -416,13 +416,76 @@ async function history(p) {
       h('td', { class: 'num' }, `${Number(m.qty) > 0 ? '+' : ''}${qty(m.qty)}`), h('td', {}, m.reason || '')))))), [], true);
 }
 
+// ------------------------------------------------------------------ Tally (export files for TallyPrime)
+async function tallyPage() {
+  const sub = 'Send invoices, credit notes and payments to Tally: two files to import in TallyPrime (Gateway of Tally → Import). Masters first, then vouchers.';
+  let st, hist;
+  try { [st, hist] = await Promise.all([api('/tally/settings'), api('/tally/exports')]); } catch (e) { return [head('Tally', sub), h('p', { class: 'err' }, e.message)]; }
+  const admin = can('settings.manage');
+  const box = (...kids) => h('div', { class: 'card', style: 'padding:14px;margin-bottom:14px' }, ...kids);
+  const inp = (v) => h('input', { value: v, disabled: !admin, maxlength: 100 });
+  const company = inp(st.company), partyGroup = inp(st.partyGroup);
+  const L = Object.fromEntries(Object.entries(st.ledgers).map(([k, v]) => [k, inp(v)]));
+  const V = Object.fromEntries(Object.entries(st.voucherTypes).map(([k, v]) => [k, inp(v)]));
+  const mode = h('select', { disabled: !admin }, h('option', { value: 'inventory' }, 'Item invoice (stock items with quantity and rate)'), h('option', { value: 'accounting' }, 'Accounting invoice (sales ledger only, no stock items)'));
+  mode.value = st.mode;
+  const createLedgers = h('input', { type: 'checkbox', disabled: !admin, checked: st.createLedgers });
+  const LABELS = { sales: 'Sales account', cgst: 'Output CGST', sgst: 'Output SGST', igst: 'Output IGST', cess: 'Output Cess', roundOff: 'Round off', freight: 'Shipping / freight charges',
+    cash: 'Cash payments', bank: 'Bank transfer, cheque and other payments', upi: 'UPI payments (a bank ledger)', gateway: 'Online gateway payments' };
+  const save = async () => {
+    const val = (o) => Object.fromEntries(Object.entries(o).map(([k, el]) => [k, el.value.trim()]));
+    try { await api('/tally/settings', { method: 'PUT', body: { company: company.value.trim(), partyGroup: partyGroup.value.trim(), mode: mode.value, createLedgers: createLedgers.checked, ledgers: val(L), voucherTypes: val(V) } }); crm.toast('Saved'); } catch (e) { fail(e); }
+  };
+  const settings = box(h('h3', {}, 'Your Tally names'), h('p', { class: 'muted' }, 'Use the names exactly as they are in your Tally company. Ask your CA if unsure.'),
+    field('Tally company name', company, 'As shown in Tally. Leave empty to import into the company that is open.'),
+    field('Invoice mode', mode),
+    ...Object.entries(LABELS).map(([k, l]) => field(l, L[k])),
+    field('Customers go under the group', partyGroup, 'Each customer becomes a ledger named "Customer name (code)".'),
+    field('Voucher type for invoices', V.sales), field('Voucher type for credit notes', V.creditNote), field('Voucher type for payments', V.receipt),
+    h('label', { class: 'row' }, createLedgers, 'Also create these account and GST ledgers in the masters file (Tally keeps yours if they exist and you choose to ignore duplicates)'),
+    admin ? h('button', { class: 'primary', onclick: save }, 'Save') : null);
+
+  const modeSel = h('select', {}, h('option', { value: 'since_last' }, 'Everything new since the last export'), h('option', { value: 'range' }, 'A date range'));
+  const from = h('input', { type: 'date' }), to = h('input', { type: 'date' });
+  const report = h('div', {});
+  const body = (extra) => ({ mode: modeSel.value, ...(modeSel.value === 'range' ? { from: from.value, to: to.value } : {}), ...extra });
+  const show = (r) => report.replaceChildren(
+    h('p', {}, `${r.counts.invoices} invoices, ${r.counts.creditNotes} credit notes, ${r.counts.receipts} payments, ${r.counts.parties} customers, ${r.counts.items} items.`),
+    r.problems.length ? h('div', { class: 'notice warn' }, h('b', {}, 'Fix these first (nothing was exported):'), h('ul', {}, r.problems.map((p) => h('li', {}, `${p.number}: ${p.errors.join('; ')}`)))) : null,
+    r.warnings.length ? h('div', { class: 'notice' }, h('ul', {}, r.warnings.map((w) => h('li', {}, w)))) : null,
+    r.recorded ? h('div', { class: 'notice' }, 'Export saved. Download both files and import the masters file first: ',
+      h('button', { class: 'small', onclick: () => crm.open(`/tally/exports/${r.export.id}/masters.xml`) }, '1. Masters'), ' ',
+      h('button', { class: 'small', onclick: () => crm.open(`/tally/exports/${r.export.id}/vouchers.xml`) }, '2. Vouchers')) : null);
+  const run = async (dryRun, allowRepeat = false) => {
+    if (modeSel.value === 'range' && (!from.value || !to.value)) return crm.toast('Pick both dates', true);
+    try {
+      const r = await api('/tally/export', { method: 'POST', body: body({ dryRun, allowRepeat }) });
+      if (r.empty) return report.replaceChildren(h('p', { class: 'muted' }, 'Nothing new to send.'));
+      show(r); if (r.recorded) setTimeout(render, 0);
+    } catch (e) {
+      if (e.r?.data?.error?.code === 'already_sent') {
+        modal('Already sent to Tally', h('p', {}, e.message), [h('button', { class: 'danger', onclick: () => { document.querySelector('.overlay')?.remove(); run(false, true); } }, 'Export anyway')]);
+      } else fail(e);
+    }
+  };
+  const exportBox = box(h('h3', {}, 'Export'), h('div', { class: 'row' }, modeSel, from, to, h('button', { onclick: () => run(true) }, 'Check'), h('button', { class: 'primary', onclick: () => run(false) }, 'Export')),
+    h('p', { class: 'muted' }, 'Cancelled invoices are left out. Exporting the same documents twice adds them twice in Tally.'), report);
+  const histBox = box(h('h3', {}, 'What was sent'), hist.data.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'When'), h('th', {}, 'Which'), h('th', { class: 'num' }, 'Invoices'), h('th', { class: 'num' }, 'Credit notes'), h('th', { class: 'num' }, 'Payments'), h('th', {}, 'Files'))),
+    h('tbody', {}, hist.data.map((x) => h('tr', {}, h('td', {}, `${day(x.created_at)}${x.created_by === ctx.userId ? ' (you)' : ''}`),
+      h('td', {}, x.mode === 'range' ? `${day(x.from_date)} – ${day(x.to_date)}` : 'New since the last export'),
+      h('td', { class: 'num' }, x.counts?.invoices ?? 0), h('td', { class: 'num' }, x.counts?.creditNotes ?? 0), h('td', { class: 'num' }, x.counts?.receipts ?? 0),
+      h('td', {}, h('button', { class: 'small', onclick: () => crm.open(`/tally/exports/${x.id}/masters.xml`) }, 'Masters'), ' ', h('button', { class: 'small', onclick: () => crm.open(`/tally/exports/${x.id}/vouchers.xml`) }, 'Vouchers'))))))
+    : h('p', { class: 'muted' }, 'Nothing sent yet.'));
+  return [head('Tally', sub), exportBox, histBox, settings];
+}
+
 // ------------------------------------------------------------------ routing
 let path = ctx.path || '/';
 let rendering = 0;
 async function render() {
   const mine = ++rendering;
   const [, section, id] = path.split('/');
-  const page = section === 'invoices' ? invoicesPage : section === 'stock' ? stockPage : section === 'einvoice' ? einvoicePage : ordersPage;
+  const page = section === 'invoices' ? invoicesPage : section === 'stock' ? stockPage : section === 'einvoice' ? einvoicePage : section === 'tally' ? tallyPage : ordersPage;
   const parts = await page();
   if (mine !== rendering) return;   // the person moved on meanwhile
   document.querySelectorAll('.overlay').forEach((o) => o.remove());

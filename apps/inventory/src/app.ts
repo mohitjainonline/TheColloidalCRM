@@ -14,6 +14,9 @@ import { ledger, listPayments, recordPayment } from './payments.js';
 import { adjustStock, ensureLevel, level, levels, movements } from './stock.js';
 import { formatScaled, parseScaled } from './money.js';
 import { renderInvoicePdf } from './pdf.js';
+import { Readable } from 'node:stream';
+import { MAX_DOCS, checkData, countsOf, exportHistory, loadTallyData, mastersXml, nameParties, recordExport, saveTallySettings, sentBefore, tallySettings, voidedAfterSending,
+  vouchersXml, windowOf, type ExportRow, type Window } from './tally.js';
 
 export const UI_DIR = fileURLToPath(new URL('../ui', import.meta.url));
 
@@ -453,6 +456,74 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
         return { stockTracking: tracking, data: rows.map((p) => ({ id: p.id, sku: p.sku, name: p.name, uom: p.uom, base_price: p.base_price, tax_rate: p.tax_rate,
           track_stock: p.track_stock, is_active: p.is_active, ...(stock.get(p.id) ?? { onHand: '0.000', reserved: '0.000', available: '0.000' }) })) };
       });
+
+      // ---------------------------------------------------------------- Tally (N17 P1): settings, check + record an export, the two XML files
+      const name = z.string().trim().min(1).max(100);
+      app.get('/tally/settings', async (req) => { requirePerm(req.ctx, 'invoice.read'); return (await req.store()).records(({ rec }) => tallySettings(rec)); });
+      app.put('/tally/settings', async (req) => {
+        requirePerm(req.ctx, 'settings.manage');
+        const b = z.object({
+          company: z.string().trim().max(100).optional(), partyGroup: name.optional(), mode: z.enum(['inventory', 'accounting']).optional(), createLedgers: z.boolean().optional(),
+          ledgers: z.object({ sales: name, cgst: name, sgst: name, igst: name, cess: name, roundOff: name, freight: name, cash: name, bank: name, upi: name, gateway: name }).partial().strict().optional(),
+          voucherTypes: z.object({ sales: name, creditNote: name, receipt: name }).partial().strict().optional() }).strict().parse(req.body);
+        return (await req.store()).records(({ rec }) => saveTallySettings(rec, b));
+      });
+      app.get('/tally/exports', async (req) => { requirePerm(req.ctx, 'invoice.read'); return { data: await (await req.store()).records(({ rec }) => exportHistory(rec)) }; });
+      /** the whole books go to Tally, so only someone who sees every customer exports */
+      const tallyActor = (req: FastifyRequest) => {
+        requirePerm(req.ctx, 'invoice.read'); requirePerm(req.ctx, 'payment.read');
+        const a = actorOf(req.ctx);
+        if (!seesAllCustomers(a)) throw new HttpError(403, 'forbidden', 'Only someone who sees every customer can export to Tally');
+        return a;
+      };
+      const load = async (req: FastifyRequest, w: Window) => {
+        const ws = await core.workspace.get(req.ctx.tenantId);
+        const s = await req.store();
+        const r = await s.records(async ({ rec }) => ({ ...(await loadTallyData(rec, w, ws.timezone)), settings: await tallySettings(rec), past: await exportHistory(rec, 200) }));
+        if (r.missingParties.length) {
+          const named = new Map<string, { name: string; code: string | null; gstin: string | null }>();
+          for (const c of r.missingParties) { const x = await core.customers.get(req.ctx.tenantId, c).catch(() => null); if (x) named.set(c, { name: x.business_name, code: x.code, gstin: x.gstin }); }
+          nameParties(r.data, named);
+        }
+        return { ...r, s };
+      };
+      const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Dates must be YYYY-MM-DD');
+      // check (dryRun) or record an export: since the last export (default), or a date range. A range that repeats documents sent
+      // earlier is refused unless confirmed, because Tally would add them a second time.
+      app.post('/tally/export', async (req) => {
+        const a = tallyActor(req);
+        const b = z.object({ mode: z.enum(['since_last', 'range']).default('since_last'), from: day.optional(), to: day.optional(), dryRun: z.boolean().default(false), allowRepeat: z.boolean().default(false) }).strict()
+          .refine((v) => v.mode === 'since_last' || (v.from && v.to && v.from <= v.to), 'Pick a from and a to date (from first)').parse(req.body ?? {});
+        const s0 = await req.store();
+        const last = (await s0.records(({ rec }) => exportHistory(rec, 1)))[0];
+        const w: Window = b.mode === 'range' ? { from: b.from, to: b.to, createdUpto: new Date() } : { createdAfter: last ? new Date(last.created_upto) : null, createdUpto: new Date() };
+        const { data, settings, past, s } = await load(req, w);
+        const problems = checkData(data, settings);
+        const docs = [...data.sales, ...data.receipts];
+        const repeated = docs.filter((d) => sentBefore(d, past)).map((d) => d.number);
+        const warnings = await s.records(({ rec }) => voidedAfterSending(rec, past));
+        if (!settings.company) warnings.push('Tally company name is empty: Tally imports into the company that is open');
+        if (repeated.length) warnings.push(`${repeated.length} document(s) were sent to Tally before (${repeated.slice(0, 10).join(', ')}${repeated.length > 10 ? ' …' : ''}). Importing them again adds them twice in Tally`);
+        const counts = countsOf(data);
+        const out = { counts, problems, warnings, repeated: repeated.length, empty: docs.length === 0 };
+        if (b.dryRun || problems.length || !docs.length) return { ...out, recorded: false };
+        if (repeated.length && !b.allowRepeat) throw new HttpError(409, 'already_sent', `${repeated.length} document(s) in this range were sent to Tally before. Tally would add them a second time. Delete them in Tally first, or confirm to export anyway.`);
+        const row = await s.records(({ rec }) => recordExport(rec, { mode: b.mode, from: w.from, to: w.to, createdAfter: w.createdAfter, createdUpto: w.createdUpto, userId: a.userId, counts, warnings }));
+        return { ...out, recorded: true, export: row };
+      });
+      const xmlFile = async (req: FastifyRequest, reply: import('fastify').FastifyReply, which: 'masters' | 'vouchers') => {
+        tallyActor(req);
+        const { id } = z.object({ id: uuid }).parse(req.params);
+        const e = (await (await req.store()).records(({ rec }) => rec.get('tally_exports', id))) as unknown as ExportRow | undefined;
+        if (!e) throw notFound('Export');
+        const { data, settings } = await load(req, windowOf(e));
+        if (data.sales.length + data.receipts.length > MAX_DOCS) throw new HttpError(422, 'too_many', 'Too many documents');
+        const stamp = new Date(e.created_at).toISOString().slice(0, 10);
+        return reply.type('application/xml; charset=utf-8').header('content-disposition', `attachment; filename="tally-${which}-${stamp}-${id.slice(-6)}.xml"`)
+          .send(Readable.from(which === 'masters' ? mastersXml(data, settings) : vouchersXml(data, settings)));
+      };
+      app.get('/tally/exports/:id/masters.xml', (req, reply) => xmlFile(req, reply, 'masters'));
+      app.get('/tally/exports/:id/vouchers.xml', (req, reply) => xmlFile(req, reply, 'vouchers'));
 
       // ---------------------------------------------------------------- settings
       const readSettings = (db: Parameters<typeof stockTrackingOn>[0]) => Promise.all([stockTrackingOn(db), einvoiceSettings(db)])

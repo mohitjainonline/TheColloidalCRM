@@ -1,6 +1,6 @@
 # N17 research: Tally Prime integration — decision doc
 
-Status: research done 2026-12-30. Nothing built yet. "(uncertain)" means not confirmed from an official page.
+Status: research done 2026-12-30. P1 (file export) built 2026-12-30: see [guides/tally.md](guides/tally.md) and tasks.md N17. "(uncertain)" means not confirmed from an official page.
 
 ## 1. Official ways to get data in and out of TallyPrime
 | Option | What it is | Fit for One |
