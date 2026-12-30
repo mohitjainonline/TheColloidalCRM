@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Pool } from '@crm/db';
@@ -7,6 +7,7 @@ import { requirePerm } from '../identity/guards.js';
 import { clientIp } from '../admin/routes.js';
 import { notify } from '../notifications/routes.js';
 import { ALL_SCOPES, ApiKeys, SIGNATURE_WINDOW_SEC, signature, type KeyRow } from './keys.js';
+import { CHANNEL_KINDS, OUT_STATUSES, type ExternalChannels } from './external-channel.js';
 
 /**
  * N9 One Public API: /public/v1/* on core (https://one.thecolloidal.com/api/public/v1/* through the web's /api proxy).
@@ -20,12 +21,16 @@ interface Endpoint {
   path: string;                                  // public, after /public/v1
   scope: string;                                 // module:read|write
   perm?: string;                                 // core permission the key's capped permissions must have
-  target: (p: Record<string, string>) => string; // core path
+  target?: (p: Record<string, string>) => string; // core path (the same route the screens use)
+  /** handled here (N9b External channel), as the key's business and person */
+  handle?: (k: KeyRow, p: Record<string, string>, q: Record<string, string | undefined>, body: unknown) => Promise<{ status: number; body: unknown }>;
   query?: string[];                              // allowed filters passed on
   list?: boolean;                                // paged list (limit + cursor)
 }
 const E = (method: Endpoint['method'], path: string, scope: string, perm: string | undefined, target: Endpoint['target'], o: Partial<Endpoint> = {}): Endpoint =>
   ({ method, path, scope, perm, target, ...o });
+/** N9b: the External channel endpoints (handled by the channel service, given when the routes are registered) */
+const H = (method: Endpoint['method'], path: string, scope: string, perm: string | undefined, o: Partial<Endpoint> = {}): Endpoint => ({ method, path, scope, perm, ...o });
 const enc = encodeURIComponent;
 export const ENDPOINTS: Endpoint[] = [
   E('GET', '/customers', 'customers:read', 'customer.read', () => '/v1/customers', { list: true, query: ['q', 'groupId'] }),
@@ -46,8 +51,35 @@ export const ENDPOINTS: Endpoint[] = [
   E('GET', '/leads/:id', 'leads:read', undefined, (p) => `/v1/apps/leads/leads/${enc(p.id!)}`),
   E('POST', '/leads', 'leads:write', undefined, () => '/v1/apps/leads/leads'),
   E('POST', '/tickets', 'helpdesk:write', undefined, () => '/v1/apps/helpdesk/tickets'),
-  E('GET', '/tickets/:id', 'helpdesk:read', undefined, (p) => `/v1/apps/helpdesk/tickets/${enc(p.id!)}`)
+  E('GET', '/tickets/:id', 'helpdesk:read', undefined, (p) => `/v1/apps/helpdesk/tickets/${enc(p.id!)}`),
+  H('POST', '/channel/messages', 'channel:write', 'comms.read'),
+  H('POST', '/channel/status', 'channel:write', 'comms.send'),
+  H('GET', '/channel/threads', 'channel:read', 'comms.read', { list: true }),
+  H('GET', '/channel/threads/:id/messages', 'channel:read', 'comms.read'),
+  H('POST', '/channel/threads/:id/reply', 'channel:write', 'comms.send')
 ];
+
+const channelIn = z.object({
+  channelId: z.string().uuid().optional(),
+  from: z.object({ id: z.string().trim().min(1).max(120), phone: z.string().trim().max(30).nullable().optional(), name: z.string().trim().max(120).nullable().optional() }),
+  text: z.string().trim().min(1).max(4000),
+  messageId: z.string().trim().min(1).max(200).nullable().optional()
+});
+const channelStatus = z.object({ messageId: z.string().uuid(), status: z.enum(OUT_STATUSES), externalId: z.string().max(200).nullable().optional(), error: z.string().max(300).nullable().optional() });
+const replyIn = z.object({ text: z.string().trim().min(1).max(4000) });
+type LeadMaker = (tid: string, lead: { name: string; phone: string | null; message: string }) => Promise<string | null>;
+function channelHandlers(ch: ExternalChannels, leadAs: (k: KeyRow) => LeadMaker): Record<string, NonNullable<Endpoint['handle']>> {
+  const json = (b: unknown) => { if (typeof b !== 'string' || !b) return {}; try { return JSON.parse(b) as unknown; } catch { throw new AppError(400, 'bad_json', 'The body must be JSON'); } };
+  const isId = (v: string | undefined) => !!v && /^[0-9a-f-]{36}$/i.test(v);
+  return {
+    'POST /channel/messages': async (k, _p, _q, b) => ch.receive(k.tenant_id, channelIn.parse(json(b)), { createLead: leadAs(k) }),
+    'POST /channel/status': async (k, _p, _q, b) => ({ status: 200, body: await ch.status(k.tenant_id, channelStatus.parse(json(b))) }),
+    'GET /channel/threads': async (k, _p, q) => ({ status: 200, body: { data: await ch.threads(k.tenant_id, k.act_as_user_id, { channelId: isId(q.channelId) ? q.channelId : undefined, limit: Number(q.limit) || 50 }) } }),
+    'GET /channel/threads/:id/messages': async (k, p, q) => ({ status: 200, body: { data: await ch.messages(k.tenant_id, k.act_as_user_id, p.id!, { limit: Number(q.limit) || 50,
+      before: q.before && !Number.isNaN(Date.parse(q.before)) ? q.before : undefined }) } }),
+    'POST /channel/threads/:id/reply': async (k, p, _q, b) => ({ status: 201, body: await ch.reply(k.tenant_id, p.id!, replyIn.parse(json(b)).text, { userId: k.act_as_user_id, via: 'api', checkUser: true }) })
+  };
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const DEFAULT_TENANT_DAY_QUOTA = 20_000;
@@ -116,7 +148,7 @@ export class CallLog {
   }
 }
 
-export interface PublicApiDeps { adminPool: Pool; keys: ApiKeys; log?: CallLog; innerSecret: string; tenantDayQuota?: number }
+export interface PublicApiDeps { adminPool: Pool; keys: ApiKeys; channels?: ExternalChannels; log?: CallLog; innerSecret: string; tenantDayQuota?: number }
 
 const keyBody = z.object({
   name: z.string().trim().min(1).max(80),
@@ -143,6 +175,33 @@ export async function publicApiRoutes(app: FastifyInstance, d: PublicApiDeps): P
   app.post('/v1/api-keys/:id/rotate', manage, async (req) => d.keys.rotate(req.user.tid, req.user.sub, z.object({ id: z.string().uuid() }).parse(req.params).id));
   app.get('/v1/api-keys/usage', manage, async (req) => d.keys.usage(req.user.tid));
 
+  // ---------------------------------------------------------------- N9b External channel: set-up and the chats
+  const ch = d.channels;
+  if (ch) {
+    const chBody = z.object({ name: z.string().trim().min(1).max(60), kind: z.enum(CHANNEL_KINDS).optional(), webhookUrl: z.string().trim().max(500).nullable().optional(),
+      newContactLead: z.boolean().optional() }).strict();
+    const idP = z.object({ id: z.string().uuid() });
+    app.get('/v1/channels', manage, async (req) => ({ data: await ch.list(req.user.tid) }));
+    app.post('/v1/channels', manage, async (req, reply) => reply.code(201).send(await ch.create(req.user.tid, req.user.sub, chBody.parse(req.body))));
+    app.patch('/v1/channels/:id', manage, async (req) => ch.update(req.user.tid, req.user.sub, idP.parse(req.params).id,
+      chBody.partial().extend({ enabled: z.boolean().optional(), newSecret: z.boolean().optional() }).strict().parse(req.body)));
+    app.get('/v1/channel-threads', { preHandler: requirePerm('comms.read') }, async (req) => ({ data: await ch.threads(req.user.tid, req.user.sub) }));
+    app.get('/v1/channel-threads/:id/messages', { preHandler: requirePerm('comms.read') }, async (req) => ({ data: await ch.messages(req.user.tid, req.user.sub, idP.parse(req.params).id) }));
+    app.post('/v1/channel-threads/:id/reply', { preHandler: requirePerm('comms.send') }, async (req, reply) =>
+      reply.code(201).send(await ch.reply(req.user.tid, idP.parse(req.params).id, replyIn.parse(req.body).text, { userId: req.user.sub, via: 'person', checkUser: true })));
+  }
+  // an unknown contact's first message as a lead (Leads app), made as the key's person, like a lead made by hand
+  const leadAs = (k: KeyRow): LeadMaker => async (tid, lead) => {
+    const perms = await d.keys.access(k);
+    if (!perms) return null;
+    const jwt = app.jwt.sign({ sub: k.act_as_user_id, tid, perms, api: k.id } as never, { expiresIn: 60 });
+    const r = await app.inject({ method: 'POST', url: '/v1/apps/leads/leads', headers: { authorization: `Bearer ${jwt}`, 'x-one-inner': d.innerSecret, 'content-type': 'application/json' },
+      payload: JSON.stringify({ name: lead.name.slice(0, 160), phone: lead.phone, message: lead.message, tags: ['External channel'] }) });
+    if (r.statusCode >= 300) return null;
+    try { return (r.json() as { lead?: { id?: string } }).lead?.id ?? null; } catch { return null; }
+  };
+  const handlers = ch ? channelHandlers(ch, leadAs) : {};
+
   // ---------------------------------------------------------------- the public API
   const fail = (reply: FastifyReply, status: number, code: string, message: string, extra: Record<string, string> = {}) => {
     for (const [h, v] of Object.entries(extra)) reply.header(h, v);
@@ -151,7 +210,7 @@ export async function publicApiRoutes(app: FastifyInstance, d: PublicApiDeps): P
   const flag = async (k: KeyRow, why: string) => {
     if (!strange.hit(`t:${k.tenant_id}`, 50, 10 * 60_000).ok && strange.hit(`n:${k.tenant_id}`, 1, 60 * 60_000).ok)
       await notify(d.adminPool, k.tenant_id, 'core', { kind: 'api.unusual', title: 'Unusual API activity', perm: 'integration.manage', groupKey: 'api-unusual',
-        body: `Many API calls were refused in the last minutes (${why}). Check Settings → API.`, link: '/app/settings?tab=api' }).catch(() => {});
+        body: `Many API calls were refused in the last minutes (${why}). Check Settings → API.`, link: '/app/settings#api' }).catch(() => {});
   };
 
   await app.register(async (scope) => {
@@ -159,6 +218,8 @@ export async function publicApiRoutes(app: FastifyInstance, d: PublicApiDeps): P
   scope.removeAllContentTypeParsers();
   scope.addContentTypeParser('*', { parseAs: 'string', bodyLimit: 1_048_576 }, (_req, body, done) => done(null, body));
   for (const ep of ENDPOINTS) {
+    const handle = ep.handle ?? handlers[`${ep.method} ${ep.path}`];
+    if (!ep.target && !handle) continue;
     const url = `/public/v1${ep.path}`;
     scope.route({
       method: ep.method, url,
@@ -212,14 +273,54 @@ export async function publicApiRoutes(app: FastifyInstance, d: PublicApiDeps): P
           out.set('limit', String(limit)); out.set('offset', String(offset));
         }
 
+        // Idempotency-Key on any POST: the first answer (2xx) is kept a day and given again; another body = 422
+        const idem = req.headers['idempotency-key'];
+        let idemKey: string | null = null;
+        if (ep.method === 'POST' && typeof idem === 'string') {
+          if (!/^[\x21-\x7e]{8,200}$/.test(idem)) return refuse(400, 'bad_idempotency_key', 'Idempotency-Key: 8-200 visible characters');
+          const bodyHash = createHash('sha256').update(raw).digest('hex');
+          const got = await d.adminPool.query(`INSERT INTO api_idempotency (key_id, idem_key, route, body_hash) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [k.id, idem, url, bodyHash]);
+          if (!got.rowCount) {
+            const was = (await d.adminPool.query<{ route: string; body_hash: string; status: number; response: unknown }>(
+              'SELECT route, body_hash, status, response FROM api_idempotency WHERE key_id=$1 AND idem_key=$2', [k.id, idem])).rows[0];
+            if (was && (was.route !== url || was.body_hash !== bodyHash)) return refuse(422, 'idempotency_conflict', 'This Idempotency-Key was used with another request');
+            if (was && was.status === 0) return refuse(409, 'idempotency_in_progress', 'The first request with this Idempotency-Key is still running');
+            if (was) { done(200); reply.header('idempotent-replay', 'true'); return reply.code(200).send(was.response ?? {}); }
+          }
+          idemKey = idem;
+        }
+        const keep = async (status: number, body: unknown) => {
+          if (!idemKey) return;
+          if (status >= 200 && status < 300) await d.adminPool.query('UPDATE api_idempotency SET status=$3, response=$4 WHERE key_id=$1 AND idem_key=$2', [k.id, idemKey, status, JSON.stringify(body ?? {})]);
+          else await d.adminPool.query('DELETE FROM api_idempotency WHERE key_id=$1 AND idem_key=$2', [k.id, idemKey]);
+        };
+
+        if (handle) {
+          let out: { status: number; body: unknown };
+          try { out = await handle(k, params, q, raw); }
+          catch (e) {
+            const zod = e instanceof z.ZodError;
+            const err = e as { statusCode?: number; code?: string; message?: string };
+            const code = e instanceof AppError ? e.status : err.statusCode;
+            const st = zod ? 400 : code && code >= 400 && code < 600 ? code : 500;
+            const msg = zod ? (e as z.ZodError).issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ') : st === 500 ? 'Something went wrong' : err.message ?? 'Request failed';
+            await keep(st, null); done(st);
+            if (st === 500) req.log.error({ err: e }, 'public api handler failed');
+            return fail(reply, st, zod ? 'validation_error' : st === 500 ? 'error' : err.code ?? 'error', msg);
+          }
+          await keep(out.status, out.body); done(out.status);
+          if (ep.list) return reply.code(200).send({ data: (out.body as { data?: unknown[] }).data ?? [], next_cursor: null });
+          return reply.code(out.status).send(out.body);
+        }
+
         const jwt = app.jwt.sign({ sub: k.act_as_user_id, tid: k.tenant_id, perms, api: k.id } as never, { expiresIn: 60 });
         const headers: Record<string, string> = { authorization: `Bearer ${jwt}`, 'x-one-inner': d.innerSecret, 'x-forwarded-for': ip };
-        const idem = req.headers['idempotency-key'];
         if (typeof idem === 'string') headers['idempotency-key'] = `api:${k.id}:${idem}`.slice(0, 200);
         if (ep.method !== 'GET') headers['content-type'] = 'application/json';
         const qs = out.toString();
-        const res = await app.inject({ method: ep.method, url: `${ep.target(params)}${qs ? `?${qs}` : ''}`, headers, payload: ep.method === 'GET' ? undefined : raw || '{}' });
+        const res = await app.inject({ method: ep.method, url: `${ep.target!(params)}${qs ? `?${qs}` : ''}`, headers, payload: ep.method === 'GET' ? undefined : raw || '{}' });
         done(res.statusCode);
+        await keep(res.statusCode, (() => { try { return res.json() as unknown; } catch { return null; } })());
         const replayed = res.headers['idempotent-replay'];
         if (typeof replayed === 'string') reply.header('idempotent-replay', replayed);
         let body: unknown; try { body = res.json(); } catch { body = undefined; }

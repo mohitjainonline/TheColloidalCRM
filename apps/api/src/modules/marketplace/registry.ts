@@ -141,7 +141,7 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     permissions: ['core:customers_read', 'core:workspace_read', 'core:team_read', 'core:notify', 'inventory:read', 'whatsapp:ticket', 'email:ticket', 'ai:helpdesk_assist'],
     provides: [{ name: 'setup', scope: 'helpdesk:setup' }, { name: 'form_page', scope: 'helpdesk:inbound' }, { name: 'form_submit', scope: 'helpdesk:inbound', write: true }, { name: 'tick', scope: 'helpdesk:tick', write: true },
       { name: 'from_whatsapp', scope: 'helpdesk:create', write: true }, { name: 'from_email', scope: 'helpdesk:create', write: true }, { name: 'wf_ticket', scope: 'helpdesk:create', write: true }, { name: 'mail_rules', scope: 'helpdesk:mail' }, { name: 'mail_in', scope: 'helpdesk:mail', write: true }, { name: 'count', scope: 'helpdesk:read' }],
-    emits: ['ticket.created', 'ticket.updated', 'ticket.solved'], consumes: ['whatsapp.message_in', 'order.status_changed'],
+    emits: ['ticket.created', 'ticket.updated', 'ticket.solved'], consumes: ['whatsapp.message_in', 'channel.message_in', 'order.status_changed'],
     userPermissions: [
       { key: 'helpdesk.read', label: 'See tickets (whose: "Kya dikhe" → Helpdesk)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'accounts', 'read_only'] },
       { key: 'helpdesk.write', label: 'Open, answer and solve tickets', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'accounts'] },
@@ -155,9 +155,9 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
   // its own container (apps/workflow, N21): trigger -> conditions -> steps over the other apps' own events and operations
   { slug: 'workflow', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
     permissions: ['core:customers_read', 'core:workspace_read', 'core:notify', 'core:vault', 'inventory:read', 'payments:pay_link',
-      'whatsapp:send', 'whatsapp:marketing', 'whatsapp:lead', 'email:ticket', 'email:lead', 'ai:workflow_assist', 'leads:create', 'helpdesk:create'],
+      'whatsapp:send', 'whatsapp:marketing', 'whatsapp:lead', 'email:ticket', 'email:lead', 'ai:workflow_assist', 'leads:create', 'helpdesk:create', 'core:channel_send'],
     provides: [{ name: 'tick', scope: 'workflow:tick', write: true }, { name: 'count', scope: 'workflow:read' }],
-    emits: [], consumes: ['whatsapp.message_in', 'lead.created', 'lead.updated', 'lead.won', 'order.created', 'order.status_changed', 'invoice.created', 'payment.received', 'ticket.created', 'ticket.solved'],
+    emits: [], consumes: ['whatsapp.message_in', 'channel.message_in', 'lead.created', 'lead.updated', 'lead.won', 'order.created', 'order.status_changed', 'invoice.created', 'payment.received', 'ticket.created', 'ticket.solved'],
     userPermissions: [{ key: 'workflow.manage', label: 'Make, change and switch workflows on / off; see their runs', roles: ['admin'] }],
     ui: { bundle: '/ui/app.js', nav: [{ label: 'Workflows', path: '/', icon: '⚡' }, { label: 'Recipes', path: '/recipes', icon: '📋' }, { label: 'Runs', path: '/runs', icon: '📜' }] },
     name: 'Workflows', icon: '⚡', tagline: 'When something happens, do the next step by itself.', setup: 'none', dependsOn: ['customers'], priceMonthlyInr: 199, trialDays: 14,

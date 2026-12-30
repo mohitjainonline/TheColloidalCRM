@@ -148,7 +148,7 @@ export function buildHelpdeskApp(o: HelpdeskAppOptions) {
     // 2. the customer already has an open ticket: the message goes on its timeline (a "waiting" ticket is theirs to answer → open)
     const open = await openTicketOf(t.rec, { customerId, phone }, at);
     if (open) {
-      await t.rec.insert('activities', { id: uuidv7(), ticket_id: open.id as string, kind: 'customer', body: text.slice(0, 4000), detail: { channel: 'whatsapp', messageId: p.messageId ?? null } as Row[string], by_user: null, at });
+      await t.rec.insert('activities', { id: uuidv7(), ticket_id: open.id as string, kind: 'customer', body: text.slice(0, 4000), detail: { channel: p.channel === 'external' ? 'external' : 'whatsapp', messageId: p.messageId ?? null } as Row[string], by_user: null, at });
       await t.rec.update('tickets', { id: open.id as string }, { last_activity_at: at, updated_at: at, ...(open.status === 'waiting' ? { status: 'open' } : {}) });
       return;
     }
@@ -156,8 +156,9 @@ export function buildHelpdeskApp(o: HelpdeskAppOptions) {
     const word = set.whatsappKeywords.find((k) => text.toLowerCase().includes(k));
     if (!word) return;
     const team = info(await teamOf(t.tenantId));
-    const made = await createTicket(t, { source: 'whatsapp', sourceRef: typeof p.messageId === 'string' ? `wa:${p.messageId}` : null, data: { title: text.replace(/\s+/g, ' ').slice(0, 80), description: text.slice(0, 4000), customerId, customerName: name, phone } }, APP, team, at, { app: 'whatsapp' });
-    if (!made.existing) await tellNew(t.tenantId, made.ticket, made.assignedTo, `WhatsApp: "${word}"`);
+    const ext = p.channel === 'external';
+    const made = await createTicket(t, { source: ext ? 'channel' : 'whatsapp', sourceRef: typeof p.messageId === 'string' ? `${ext ? 'ch' : 'wa'}:${p.messageId}` : null, data: { title: text.replace(/\s+/g, ' ').slice(0, 80), description: text.slice(0, 4000), customerId, customerName: name, phone } }, APP, team, at, { app: ext ? 'channel' : 'whatsapp' });
+    if (!made.existing) await tellNew(t.tenantId, made.ticket, made.assignedTo, `${ext ? String(p.channelName ?? 'Chat') : 'WhatsApp'}: "${word}"`);
   };
 
   // ------------------------------------------------------------ the worker's tick
@@ -232,6 +233,8 @@ export function buildHelpdeskApp(o: HelpdeskAppOptions) {
     events: {},
     recordEvents: {
       'whatsapp.message_in': async (t, e) => onMessage(t, obj(e.payload)),
+      // N9b: a message from the business's own messaging tool (External channel), same shape
+      'channel.message_in': async (t, e) => onMessage(t, obj(e.payload)),
       // an order delivered: a rating question queued (when switched on); the tick sends it
       'order.status_changed': async (t, e) => {
         const p = obj(e.payload);

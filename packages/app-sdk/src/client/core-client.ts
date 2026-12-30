@@ -181,6 +181,15 @@ export class CoreClient {
       this.request<{ token: string; url: string }>('/internal/core/pay-links', tenantId, 'POST', { transactionId })
   };
 
+  /**
+   * N9b External channel (scope core:channel_send): reply on a thread of the business's own messaging tool; core queues it
+   * and sends the tool a signed "send this message" webhook. `userId`: the person it is done for (shown in the thread).
+   */
+  readonly channel = {
+    send: (tenantId: string, m: { threadId: string; text: string }, userId?: string) =>
+      this.request<{ id: string; status: string }>('/internal/core/channel/send', tenantId, 'POST', m, userId)
+  };
+
   /** Calls another app's internal API, e.g. call('inventory', '/reserve', { tenantId, method: 'POST', body }). */
   call<T = unknown>(targetApp: string, path: string, c: CallOptions): Promise<T> {
     if (!/^[a-z][a-z0-9-]{1,30}$/.test(targetApp)) throw new Error(`bad app slug "${targetApp}"`);

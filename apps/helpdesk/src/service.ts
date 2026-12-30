@@ -252,7 +252,7 @@ export const ticketInput = z.object({
 export type TicketInput = z.infer<typeof ticketInput>;
 
 export interface Incoming {
-  source: 'manual' | 'whatsapp' | 'email' | 'form' | 'feedback'; sourceRef?: string | null;
+  source: 'manual' | 'whatsapp' | 'email' | 'form' | 'feedback' | 'channel'; sourceRef?: string | null;
   data: { title: string; description?: string | null; customerId?: string | null; customerName?: string | null; phone?: string | null; email?: string | null; orderId?: string | null; orderNo?: string | null;
     invoiceId?: string | null; invoiceNo?: string | null; category?: string | null; priority?: string | null; tags?: string[]; custom?: Record<string, unknown> };
   defaults?: { userId?: string | null; teamId?: string | null };

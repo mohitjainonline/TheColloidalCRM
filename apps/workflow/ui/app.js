@@ -24,14 +24,14 @@ const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) 
 const when = (v) => (v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 
 const TRIGGERS = {
-  'message.in': 'A message comes (WhatsApp)', 'lead.created': 'A new lead', 'lead.stage_changed': 'A lead changes stage', 'order.created': 'An order is made',
+  'message.in': 'A message comes (WhatsApp or your External channel)', 'lead.created': 'A new lead', 'lead.stage_changed': 'A lead changes stage', 'order.created': 'An order is made',
   'order.status_changed': 'An order changes status', 'invoice.created': 'An invoice is made', 'invoice.due': 'An invoice comes due / is overdue',
   'ticket.created': 'A ticket opens', 'ticket.closed': 'A ticket is solved', 'payment.received': 'A payment comes', schedule: 'At a set time'
 };
 const FIELDS = { 'message.text': 'Message text', 'customer.group': 'Customer group', 'customer.name': 'Customer name', 'customer.city': 'Customer city', 'lead.stage': 'Lead stage',
   'lead.source': 'Lead source', 'order.to': 'Order status', 'ticket.category': 'Ticket category', amount: 'Amount (₹)', 'time.hour': 'Hour (0–23)', 'time.weekday': 'Weekday (0 = Sun)' };
 const OPS = { contains: 'contains (a|b = any)', starts_with: 'starts with', equals: 'is', not_equals: 'is not', gt: 'more than', lt: 'less than', in: 'one of (a, b)' };
-const STEPS = { whatsapp_text: 'WhatsApp text', whatsapp_template: 'WhatsApp template', email: 'Email', ai_reply: 'AI reply', lead_create: 'Make a lead', lead_update: 'Change the lead',
+const STEPS = { whatsapp_text: 'WhatsApp text', channel_reply: 'Reply on the same chat', whatsapp_template: 'WhatsApp template', email: 'Email', ai_reply: 'AI reply', lead_create: 'Make a lead', lead_update: 'Change the lead',
   ticket_create: 'Open a ticket', bell: 'Bell (notification)', webhook: 'Webhook (signed)', delay: 'Wait' };
 const STATUS = { ok: ['Done', '#16a34a'], skipped: ['Skipped', '#6b7280'], failed: ['Failed', '#dc2626'], waiting: ['Waiting', '#d97706'], queued: ['Queued', '#2563eb'], running: ['Running', '#2563eb'], dry: ['Dry run', '#7c3aed'] };
 const badge = (s) => { const [l, c] = STATUS[s] || [s, '#6b7280']; return h('span', { class: 'badge', style: `background:${c}` }, l); };
@@ -99,7 +99,7 @@ async function renderRuns() {
 // ------------------------------------------------------------ builder
 const sel = (opts, value, onchange) => h('select', { onchange }, Object.entries(opts).map(([k, l]) => h('option', { value: k, selected: k === value ? true : null }, l)));
 const blank = { name: '', trigger: { type: 'message.in', channel: 'any' }, conditions: [], steps: [{ type: 'whatsapp_text', text: '' }], cooldownHours: 0, maxPerHour: 100, enabled: false };
-const STEP_DEFAULTS = { whatsapp_text: { text: '' }, whatsapp_template: { templateId: null, values: [] }, email: { subject: '', text: '' }, ai_reply: { mode: 'draft', instruction: null },
+const STEP_DEFAULTS = { whatsapp_text: { text: '' }, channel_reply: { text: '' }, whatsapp_template: { templateId: null, values: [] }, email: { subject: '', text: '' }, ai_reply: { mode: 'draft', instruction: null },
   lead_create: { name: '{{customer.name}}', stage: null, assignTo: null }, lead_update: { stage: null, assignTo: null }, ticket_create: { title: '' }, bell: { title: '', body: null, to: 'managers' },
   webhook: { url: '' }, delay: { minutes: 60 } };
 
@@ -115,6 +115,7 @@ async function renderBuilder(id) {
   const drawTrigger = () => {
     const t = m.trigger;
     triggerBox.replaceChildren(sel(TRIGGERS, t.type, (e) => { m.trigger = { type: e.target.value, ...(e.target.value === 'schedule' ? { every: 'day', at: '09:00', weekday: null } : {}), ...(e.target.value === 'invoice.due' ? { offsetDays: -3, at: '10:00' } : {}) }; drawTrigger(); }),
+      t.type === 'message.in' ? field('From', sel({ any: 'Any channel', whatsapp: 'WhatsApp', external: 'External channel (your own tool)' }, t.channel || 'any', (e) => { t.channel = e.target.value; })) : null,
       t.type === 'order.status_changed' ? field('Only when the new status is (empty = any)', txt(t, 'to', 'delivered')) : null,
       t.type === 'lead.stage_changed' ? field('Only for stage (empty = any)', txt(t, 'stage', 'won')) : null,
       t.type === 'invoice.due' ? h('div', { class: 'row' }, field('Days from due date (−3 = 3 days before, 2 = 2 days late)', num(t, 'offsetDays', -30, 60)), field('At (HH:MM)', txt(t, 'at', '10:00'))) : null,
@@ -132,6 +133,7 @@ async function renderBuilder(id) {
   const stepFields = (s) => {
     switch (s.type) {
       case 'whatsapp_text': return field('Text ({{customer.name}}, {{order.number}}, {{pay_link}} …) — only inside WhatsApp\'s 24-hour window', txt(s, 'text', 'Namaste {{customer.name}}!', true));
+      case 'channel_reply': return field('Text — sent back on the chat the message came from (External channel or WhatsApp)', txt(s, 'text', 'Thanks {{customer.name}}, we will reply soon.', true));
       case 'whatsapp_template': return [field('Approved template', h('select', { onchange: (e) => { s.templateId = e.target.value || null; } }, h('option', { value: '' }, '— choose —'),
         templates.map((t) => h('option', { value: t.id, selected: t.id === s.templateId ? true : null }, t.name || t.id)))),
         field('Values for {{1}}, {{2}} … (one per line)', h('textarea', { value: (s.values || []).join('\n'), oninput: (e) => { s.values = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean); } }))];

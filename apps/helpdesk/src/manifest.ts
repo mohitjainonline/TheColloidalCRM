@@ -45,7 +45,7 @@ export const manifest = defineManifest({
     { key: 'helpdesk.manage', label: 'Categories, SLA, assignment rules, feedback and the web form', roles: ['admin'] }
   ],
   provides: OPS,
-  events: { emits: ['ticket.created', 'ticket.updated', 'ticket.solved'], consumes: ['whatsapp.message_in', 'order.status_changed'] },
+  events: { emits: ['ticket.created', 'ticket.updated', 'ticket.solved'], consumes: ['whatsapp.message_in', 'channel.message_in', 'order.status_changed'] },
   ui: { bundle: '/ui/app.js', nav: [{ label: 'Helpdesk', path: '/', icon: '🎫' }, { label: 'Helpdesk dashboard', path: '/dashboard', icon: '📊' }] },
   guide: { setupSteps: [
     'Helpdesk → Settings: your categories (delivery, quality, billing, return…) with their SLA (first reply and solved within how many hours) and the team that handles each.',

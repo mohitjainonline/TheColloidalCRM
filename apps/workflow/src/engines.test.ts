@@ -45,6 +45,7 @@ for (const eng of engines) {
     let leadStage = 'new';
     const calls: { app: string; op: string; as: string; body: any }[] = [];
     const bells: any[] = []; const hooks: { headers: Record<string, string>; body: string }[] = [];
+    const chanSent: { threadId: string; text: string; userId?: string }[] = [];
     const ops: Ops = async (app, op, _tid, as, body: any) => {
       calls.push({ app, op, as, body });
       if (app === 'whatsapp' && op === 'send_text' && String(body.text).includes('GONE')) throw new HttpError(403, 'user_inactive', 'This person is switched off');
@@ -62,6 +63,7 @@ for (const eng of engines) {
       workspace: { get: async () => ({ timezone: 'Asia/Kolkata', displayName: 'Shop', legalName: 'Shop' }) },
       customers: { get: async (_t: string, id: string) => ({ id, code: 'C1', business_name: 'Ravi Traders', group_id: 'g', group_name: 'Wholesale', whatsapp_number: '+919900000002', email: 'ravi@example.com', assigned_user_id: 'u-sales' }) },
       notifications: { notify: async (_t: string, n: unknown) => { bells.push(n); return { id: 'n' }; } },
+      channel: { send: async (_t: string, m: { threadId: string; text: string }, userId?: string) => { chanSent.push({ ...m, userId }); return { id: 'm', status: 'sent' }; } },
       vault: { seal: async (_t: string, name: string, v: string) => `s:${name}:${v}`, open: async (_t: string, name: string, s: string) => { assert.ok(s.startsWith(`s:${name}:`)); return s.slice(`s:${name}:`.length); } }
     } as unknown as CoreClient;
     const app = await buildWorkflowApp({ corePublicKey: keys.publicKey, stores, core: fakeCore, ops, autoRun: false, now: () => clock, lookup: async () => ['93.184.216.34'],
@@ -112,6 +114,15 @@ for (const eng of engines) {
     await tick();
     assert.ok((await runsOf(price.id))[0]!.log.some((l) => l.type === 'cooldown'));
     await user('PATCH', `/workflows/${price.id}`, { enabled: false });
+
+    // N9b External channel: message.in from the business's own tool (channel 'external') -> reply on the same chat
+    const ext = await make({ name: 'Ext reply', trigger: { type: 'message.in', channel: 'external' }, steps: [{ type: 'channel_reply', text: 'Got it: {{message.text}}' }] });
+    await emit('whatsapp.message_in', { customerId: C, text: 'not from the tool', phone: '+919900000002' });           // WhatsApp: not this trigger
+    await emit('channel.message_in', { channel: 'external', threadId: 'th-1', customerId: null, phone: '+919900000003', text: 'hello tool' });
+    await tick();
+    assert.deepEqual(chanSent.map((m) => [m.threadId, m.text, m.userId]), [['th-1', 'Got it: hello tool', 'user-1']]);
+    assert.equal((await runsOf(ext.id)).filter((r) => r.status === 'ok').length, 1);
+    await user('PATCH', `/workflows/${ext.id}`, { enabled: false });
 
     // rate limit: 2 an hour
     const lim = await make({ name: 'Limited', trigger: { type: 'payment.received' }, maxPerHour: 2, conditions: [{ field: 'amount', op: 'gt', value: '100' }], steps: [{ type: 'bell', title: 'Paid {{amount}}' }] });

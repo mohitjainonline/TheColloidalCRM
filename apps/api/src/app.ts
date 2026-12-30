@@ -62,6 +62,9 @@ import { FeedbackService } from './modules/feedback/service.js';
 import { feedbackRoutes } from './modules/feedback/routes.js';
 import { publicApiRoutes, newInnerSecret } from './modules/public-api/routes.js';
 import { ApiKeys } from './modules/public-api/keys.js';
+import { ExternalChannels } from './modules/public-api/external-channel.js';
+import { listCustomers } from './modules/crm/service.js';
+import type { Lookup, Send } from './modules/common/net-safety.js';
 import { callAppOp } from './modules/apps-clients/app-op.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
@@ -92,9 +95,11 @@ export interface Deps {
   platformRazorpay?: PlatformRazorpay; // the platform's Razorpay client for SaaS billing (tests inject a fake)
   exposeBilling?: (b: BillingService) => void; // tests only: run the billing lifecycle on this app's own instance
   exposeBus?: (b: EventBus) => void;           // tests only: run event delivery on this app's own instance
+  channelSend?: Send; channelLookup?: Lookup;   // N9b tests only: the External channel's webhook sender and DNS
+  exposeChannels?: (c: ExternalChannels) => void; // tests only
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, openRouterFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, openRouterFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus, channelSend, channelLookup, exposeChannels }: Deps): Promise<FastifyInstance> {
   // the platform's email (verification codes, team invites): SMTP when configured (Gmail), else the log (dev)
   const mailer: OtpSender = otpSender ?? (config.SMTP_HOST && config.SMTP_USER && config.SMTP_PASS
     ? new SmtpMailer({ host: config.SMTP_HOST, port: config.SMTP_PORT, user: config.SMTP_USER, pass: config.SMTP_PASS, from: config.MAIL_FROM })
@@ -227,7 +232,18 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   const bus = new EventBus({ adminPool, gate, signingKey, devApps, ...appTarget });
   exposeBus?.(bus);
   const payKey = payLinkKey(config.MASTER_KEY);
-  await internalRoutes(app, { keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, payLinks: { key: payKey, publicUrl: config.PUBLIC_APP_URL }, photos, products, customers, ...appTarget });
+  // N9b External channel: the business's own messaging tool, joined with a Public API key
+  const channels = new ExternalChannels({ adminPool, vault, bus, send: channelSend, lookup: channelLookup,
+    findCustomer: async (tid, phone) => {
+      type C = { id: string; business_name: string | null; assigned_user_id: string | null };
+      const rows = (await customers.inApp(tid))
+        ? (await customers.op<{ data: C[] }>(tid, 'list', { whatsapp: phone, limit: 1 }, null)).data
+        : await withTenant(router, tid, (c) => listCustomers(c, { whatsapp: phone, limit: 1, offset: 0 })) as C[];
+      const r = rows[0];
+      return r ? { id: r.id, name: r.business_name, assignedUserId: r.assigned_user_id } : null;
+    } });
+  exposeChannels?.(channels);
+  await internalRoutes(app, { channels, keys: parseAppKeys(config.APP_PUBLIC_KEYS), adminPool, vault, gate, hooks: dataStoreHooks, hosted, google, bus, signingKey, devApps, data: router, control: pool, payLinks: { key: payKey, publicUrl: config.PUBLIC_APP_URL }, photos, products, customers, ...appTarget });
   await integrationCatalogRoutes(app, { pool, gate, signingKey, ...appTarget });
   // N13 One Admin (platform owner): 2-step admin sessions, businesses (metadata only), health, encrypted backups to the
   // owner's Google Drive, the weekly tester's suggestions. The host shares <platform dir> (health.json, encrypted sets).
@@ -251,7 +267,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await adminRoutes(app, { admin, drive: adminDrive, coupons });
   await setupRoutes(app, { gate, signingKey, adminPool, ...appTarget });   // N20 Setup Assistant
   // N11: feedback and suggestions from subscribers to the One team (tickets, board, votes; the team answers in One Admin)
-  await publicApiRoutes(app, { adminPool, keys: new ApiKeys({ adminPool, vault }), innerSecret });
+  await publicApiRoutes(app, { adminPool, keys: new ApiKeys({ adminPool, vault }), channels, innerSecret });
   await feedbackRoutes(app, { svc: new FeedbackService({ adminPool, platformDir, mailer, publicUrl: config.PUBLIC_APP_URL }), admin, adminPool });
   await dataStoreRoutes(app, { pool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },
     adminBackup: { connect: (state, code) => adminDrive.connect(state, code, async (uid) => !!(await admin.adminEmail(uid))) } });

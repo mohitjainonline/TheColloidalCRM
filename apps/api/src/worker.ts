@@ -12,6 +12,7 @@ import { BillingService, billingConfig } from './modules/saas-billing/service.js
 import { CouponService } from './modules/saas-billing/coupons.js';
 import { RazorpayPlatformHttp } from './modules/saas-billing/razorpay.js';
 import { EventBus, bridgeLegacyEvent } from './modules/bus/bus.js';
+import { ExternalChannels } from './modules/public-api/external-channel.js';
 import { loadSigningKey, parseEndpoints } from './modules/gateway/gateway.js';
 import { parseDevApps } from './modules/marketplace/registry.js';
 import { GoogleSheets } from './modules/datastore/google.js';
@@ -98,6 +99,14 @@ const lifecycleTimer = setInterval(() => {
   coupons.remind().catch((e) => console.error('coupon reminders failed', (e as Error).message));   // 7 days before a coupon ends
 }, 10 * 60_000);
 
+// N9b External channel: replies the business's messaging tool has not taken yet are sent again (backoff, 6 tries)
+const channels = new ExternalChannels({ adminPool, vault });
+let channelBusy = false;
+const channelTimer = setInterval(() => {
+  if (channelBusy) return; channelBusy = true;
+  channels.deliverDue().catch((e) => console.error('external channel delivery failed', (e as Error).message)).finally(() => { channelBusy = false; });
+}, 15000);
+
 // webhook deliveries (Connect other tools, P19): the app sends what is due for each workspace that has it
 const webhookTimer = setInterval(() => { pokeApp({ adminPool, gate, signingKey: whatsappKey, ...whatsappTarget }, 'webhooks', 'deliver').catch((e) => console.error('webhook delivery failed', (e as Error).message)); }, 10000);
 
@@ -159,6 +168,7 @@ const backupTimer = setInterval(() => {
 const shutdown = async () => {
   stopping = true;
   clearInterval(flushTimer);
+  clearInterval(channelTimer);
   clearInterval(backupTimer);
   clearInterval(inboundTimer);
   clearInterval(webhookTimer);

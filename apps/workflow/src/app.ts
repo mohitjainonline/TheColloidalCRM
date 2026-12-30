@@ -114,6 +114,15 @@ export function buildWorkflowApp(o: { corePublicKey: KeyInput; stores: StoreMana
         if (c.lead?.phone) { if (!dry) await ops('whatsapp', 'lead_send', tid, as, { phone: c.lead.phone, leadId: c.lead.id, leadName: c.lead.name, text }); return say(`send WhatsApp to the lead: "${text.slice(0, 120)}"`); }
         return { status: 'skipped', note: 'No customer or lead phone to message' };
       }
+      case 'channel_reply': {
+        const text = fill(s.text, c);
+        if (c.message?.channel === 'external' && c.message.threadId) {
+          if (!dry) await core.channel.send(tid, { threadId: c.message.threadId, text }, as);
+          return say(`reply on the chat: "${text.slice(0, 120)}"`);
+        }
+        if (c.customerId) { if (!dry) await ops('whatsapp', 'send_text', tid, as, { customerId: c.customerId, text }); return say(`send WhatsApp: "${text.slice(0, 120)}"`); }
+        return { status: 'skipped', note: 'No chat to reply on' };
+      }
       case 'whatsapp_template': {
         if (!s.templateId) return { status: 'skipped', note: 'No template chosen' };
         const values = s.values.map((v) => fill(v, c));
@@ -135,6 +144,7 @@ export function buildWorkflowApp(o: { corePublicKey: KeyInput; stores: StoreMana
         let text: string;
         try { text = (await ops<{ text: string }>('ai', 'workflow_assist', tid, as, { message: msg, customer: (c.customer?.name ?? null) as string | null, instruction: s.instruction, business: (c.business as string) || null })).text; }
         catch (e) { return { status: 'skipped', note: `AI not available (${errCode(e) || errMsg(e)}): connect an AI key in the AI app` }; }
+        if (s.mode === 'send' && c.message?.channel === 'external' && c.message.threadId) { await core.channel.send(tid, { threadId: c.message.threadId, text }, as); return { status: 'ok', note: `Sent AI reply on the chat: "${text.slice(0, 120)}"` }; }
         if (s.mode === 'send' && c.customerId) { await ops('whatsapp', 'send_text', tid, as, { customerId: c.customerId, text }); return { status: 'ok', note: `Sent AI reply: "${text.slice(0, 120)}"` }; }
         await core.notifications.notify(tid, { kind: 'workflow.ai_draft', title: `Reply draft for ${String(c.customer?.name ?? 'a customer').slice(0, 60)}`, body: text.slice(0, 280), link: '/app/x/workflow/runs', perm: 'workflow.manage', groupKey: `wf-draft:${run.id}` }).catch(() => {});
         return { status: 'ok', note: `AI draft: "${text.slice(0, 120)}"` };

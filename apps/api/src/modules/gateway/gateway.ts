@@ -58,7 +58,7 @@ export async function callApp(t: AppTarget, slug: string, path: string, init: { 
 
 const READ = new Set(['GET', 'HEAD', 'OPTIONS']);
 const REQ_HEADERS = ['accept', 'accept-language', 'content-type', 'idempotency-key', 'if-none-match', 'if-match', 'if-modified-since'];
-const RES_HEADERS = ['content-type', 'content-disposition', 'content-language', 'cache-control', 'etag', 'last-modified', 'location', 'retry-after'];
+const RES_HEADERS = ['content-type', 'idempotent-replay', 'content-disposition', 'content-language', 'cache-control', 'etag', 'last-modified', 'location', 'retry-after'];
 const LONG = /\/(pdf|import|export)(\/|$)/;   // slow by nature: PDFs, imports, exports
 
 export interface GatewayDeps extends AppTarget {

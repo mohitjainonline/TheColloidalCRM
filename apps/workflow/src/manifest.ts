@@ -1,7 +1,7 @@
 import { defineManifest } from '@crm/app-sdk';
 
 /** Events that start workflows (other apps' own events; nothing is duplicated here). */
-export const CONSUMES = ['whatsapp.message_in', 'lead.created', 'lead.updated', 'lead.won', 'order.created', 'order.status_changed',
+export const CONSUMES = ['whatsapp.message_in', 'channel.message_in', 'lead.created', 'lead.updated', 'lead.won', 'order.created', 'order.status_changed',
   'invoice.created', 'payment.received', 'ticket.created', 'ticket.solved'] as const;
 
 export const OPS = [
@@ -25,7 +25,7 @@ export const manifest = defineManifest({
   // every step goes through the app that owns it (WhatsApp 24h rule / STOP / consent, email mailbox, AI key, lead and
   // ticket rules), with the rights of the person who made the workflow
   permissions: ['core:customers_read', 'core:workspace_read', 'core:notify', 'core:vault', 'inventory:read', 'payments:pay_link',
-    'whatsapp:send', 'whatsapp:marketing', 'whatsapp:lead', 'email:ticket', 'email:lead', 'ai:workflow_assist', 'leads:create', 'helpdesk:create'],
+    'whatsapp:send', 'whatsapp:marketing', 'whatsapp:lead', 'email:ticket', 'email:lead', 'ai:workflow_assist', 'leads:create', 'helpdesk:create', 'core:channel_send'],
   userPermissions: [
     { key: 'workflow.manage', label: 'Make, change and switch workflows on / off; see their runs', roles: ['admin'] }
   ],

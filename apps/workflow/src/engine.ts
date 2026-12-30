@@ -8,8 +8,8 @@ import { z } from 'zod';
 // ------------------------------------------------------------------ definition
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time as HH:MM');
 export const triggerSchema = z.discriminatedUnion('type', [
-  // channel-agnostic: WhatsApp today; an external channel (N9b) later lands on the same trigger
-  z.object({ type: z.literal('message.in'), channel: z.enum(['any', 'whatsapp']).default('any') }),
+  // channel-agnostic: WhatsApp, or the business's own messaging tool joined as an External channel (N9b)
+  z.object({ type: z.literal('message.in'), channel: z.enum(['any', 'whatsapp', 'external']).default('any') }),
   z.object({ type: z.literal('lead.created') }),
   z.object({ type: z.literal('lead.stage_changed'), stage: z.string().max(40).nullable().default(null) }),
   z.object({ type: z.literal('order.created') }),
@@ -39,6 +39,8 @@ const text = z.string().trim().min(1).max(1000);
 const uuid = z.string().uuid();
 export const stepSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('whatsapp_text'), text }),
+  // N9b: answer on the channel the message came from (External channel: a signed webhook to the business's tool)
+  z.object({ type: z.literal('channel_reply'), text }),
   z.object({ type: z.literal('whatsapp_template'), templateId: uuid.nullable(), values: z.array(z.string().max(300)).max(10).default([]) }),
   z.object({ type: z.literal('email'), subject: z.string().trim().min(1).max(200), text: z.string().trim().min(1).max(5000) }),
   z.object({ type: z.literal('ai_reply'), mode: z.enum(['draft', 'send']).default('draft'), instruction: z.string().max(500).nullable().default(null) }),
@@ -73,7 +75,7 @@ export interface Ctx {
   trigger: string;
   customerId?: string | null; leadId?: string | null; ticketId?: string | null; orderId?: string | null; invoiceId?: string | null;
   amount?: number | null;
-  message?: { text: string; channel: string };
+  message?: { text: string; channel: string; threadId?: string | null; phone?: string | null };
   order?: { number?: string; status?: string; from?: string; to?: string };
   invoice?: { number?: string; total?: string; due?: string; dueDate?: string };
   ticket?: { number?: string; category?: string; status?: string };
@@ -91,7 +93,9 @@ const n = (v: unknown) => (v == null || v === '' || Number.isNaN(Number(v)) ? nu
 export function fromEvent(type: string, p: P): { types: string[]; ctx: Ctx; subject: string | null; entity: string | null } | null {
   switch (type) {
     case 'whatsapp.message_in': case 'channel.message_in':
-      return { types: ['message.in'], ctx: { trigger: 'message.in', customerId: s(p.customerId) ?? null, message: { text: String(p.text ?? ''), channel: type === 'whatsapp.message_in' ? 'whatsapp' : String(p.channel ?? 'external') } },
+      return { types: ['message.in'], ctx: { trigger: 'message.in', customerId: s(p.customerId) ?? null, message: { text: String(p.text ?? ''), channel: type === 'whatsapp.message_in' ? 'whatsapp' : String(p.channel ?? 'external'),
+          ...(type === 'channel.message_in' ? { threadId: s(p.threadId) ?? null, phone: s(p.phone) ?? null } : {}) },
+        ...(type === 'channel.message_in' && s(p.leadId) ? { leadId: s(p.leadId) } : {}) },
         subject: s(p.customerId) ?? s(p.phone) ?? null, entity: s(p.customerId) ?? null };
     case 'lead.created':
       return { types: ['lead.created'], ctx: { trigger: 'lead.created', leadId: s(p.leadId) }, subject: s(p.leadId) ?? null, entity: s(p.leadId) ?? null };

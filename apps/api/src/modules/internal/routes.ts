@@ -23,6 +23,7 @@ import { coreVaultRoutes } from './core-vault.js';
 import { memberAccess } from '../identity/perms.js';
 import type { ProductsPlace } from '../apps-clients/products.js';
 import type { CustomersPlace } from '../apps-clients/customers.js';
+import type { ExternalChannels } from '../public-api/external-channel.js';
 
 export interface InternalDeps extends AppTarget {
   keys: Map<string, KeyObject>; adminPool: Pool; vault: SecretVault; gate: EntitlementGate; hooks?: TestHooks; hosted?: HostedStores; google?: GoogleSheets;
@@ -37,6 +38,8 @@ export interface InternalDeps extends AppTarget {
   photos?: { key: Buffer; publicUrl: string };
   /** business data (customers): each workspace's own database or the platform database; users live in the control pool */
   data: DataPool; control: Pool;
+  /** N9b: replies on the External channel (Workflow) */
+  channels?: ExternalChannels;
 }
 
 const eventsBody = z.object({
@@ -66,6 +69,14 @@ export async function internalRoutes(app: FastifyInstance, d: InternalDeps): Pro
   await coreConnectionRoutes(app, { adminPool: d.adminPool, vault: d.vault, caller: callerFor });
   // P19: sealed secrets for apps (MASTER_KEY stays in core)
   await coreVaultRoutes(app, { vault: d.vault, caller: callerFor });
+  // N9b: an app (Workflow) replies on an External channel thread (scope core:channel_send); sent to the business's tool
+  app.post('/internal/core/channel/send', async (req, reply) => {
+    const caller = await callerFor(req);
+    if (!(appBySlug(caller.slug)?.permissions ?? []).includes('core:channel_send')) throw new AppError(403, 'forbidden_scope', `${caller.slug} may not do this (needs core:channel_send)`);
+    if (!d.channels) throw new AppError(503, 'not_available', 'External channel is not available');
+    const b = z.object({ threadId: z.string().uuid(), text: z.string().trim().min(1).max(4000) }).parse(req.body);
+    return reply.code(201).send(await d.channels.reply(caller.tenantId, b.threadId, b.text, { userId: caller.userId ?? null, via: 'workflow' }));
+  });
   // notification center: apps tell people (core:notify); people read them in the bell (/v1/notifications)
   await notificationRoutes(app, { pool: d.control, adminPool: d.adminPool, caller: callerFor });
   // UPI collection: signed links to the public payment page (core:pay_links)

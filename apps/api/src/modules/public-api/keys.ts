@@ -14,12 +14,12 @@ import { audit } from '../common/helpers.js';
  *  - may expire, may be limited to some IP addresses, may require an HMAC signature (its signing secret, shown once,
  *    kept encrypted in the vault), has a rate limit per minute.
  */
-export const API_MODULES = ['customers', 'products', 'prices', 'stock', 'orders', 'invoices', 'payments', 'leads', 'helpdesk'] as const;
+export const API_MODULES = ['customers', 'products', 'prices', 'stock', 'orders', 'invoices', 'payments', 'leads', 'helpdesk', 'channel'] as const;
 export type ApiModule = typeof API_MODULES[number];
 /** what each module offers: read, and write where the API has a write call */
 export const MODULE_OPS: Record<ApiModule, ('read' | 'write')[]> = {
   customers: ['read', 'write'], products: ['read'], prices: ['read'], stock: ['read'], orders: ['read', 'write'],
-  invoices: ['read'], payments: ['read'], leads: ['read', 'write'], helpdesk: ['read', 'write']
+  invoices: ['read'], payments: ['read'], leads: ['read', 'write'], helpdesk: ['read', 'write'], channel: ['read', 'write']
 };
 export const ALL_SCOPES = API_MODULES.flatMap((m) => MODULE_OPS[m].map((o) => `${m}:${o}`));
 
