@@ -24,7 +24,10 @@ export const manifest = defineManifest({
     { name: 'list_invoices', scope: 'inventory:read' },
     { name: 'get_invoice', scope: 'inventory:read' },
     { name: 'counts', scope: 'inventory:read' },
-    { name: 'customer_stats', scope: 'inventory:read' }
+    { name: 'customer_stats', scope: 'inventory:read' },
+    // N3 Accounts: full documents (by id or date range) and totals for its checks; read only
+    { name: 'accounts_docs', scope: 'inventory:read', write: false },
+    { name: 'accounts_totals', scope: 'inventory:read', write: false }
   ],
   // N1: a permission for people, checked by this app (opening stock is a one-time, sensitive entry)
   userPermissions: [{ key: 'inventory.opening_stock', label: 'Enter opening stock', roles: ['admin', 'inventory_manager'] }],

@@ -14,6 +14,7 @@ import { ledger, listPayments, recordPayment } from './payments.js';
 import { adjustStock, ensureLevel, level, levels, movements } from './stock.js';
 import { formatScaled, parseScaled } from './money.js';
 import { renderInvoicePdf } from './pdf.js';
+import { accountsTotals, invoiceDocs, paymentDocs } from './accounts.js';
 import { Readable } from 'node:stream';
 import { MAX_DOCS, checkData, countsOf, exportHistory, loadTallyData, mastersXml, nameParties, recordExport, saveTallySettings, sentBefore, tallySettings, voidedAfterSending,
   vouchersXml, windowOf, type ExportRow, type Window } from './tally.js';
@@ -155,6 +156,31 @@ export function buildInventoryApp(o: { corePublicKey: KeyInput; stores: StoreMan
           const ids = new Set([...out.keys(), ...due.keys()]);
           return { data: [...ids].map((id) => { const c = out.get(id); return { customerId: id, orders: c?.orders ?? 0, total: formatScaled(c?.total ?? 0n, 2), lastOrderAt: c?.lastOrderAt ?? null, productIds: [...(c?.productIds ?? [])], ledgerDue: formatScaled(due.get(id) ?? 0n, 2) }; }) };
         });
+      },
+      // N3 Accounts (read only): full invoices / credit notes / payments by id (an event) or by date range (rebuild, back-fill)
+      accounts_docs: async (req) => {
+        const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+        const b = z.object({ kind: z.enum(['invoice', 'payment']), ids: z.array(uuid).max(500).optional(), from: day.optional(), to: day.optional(),
+          offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(500).default(200) }).strict().parse(req.body ?? {});
+        const s = await req.store();
+        if (b.kind === 'invoice') return s.records(({ rec }) => invoiceDocs(rec, b));
+        const names = new Map<string, { name: string; code: string | null }>();
+        const partyName = async (customerId: string) => {
+          if (!names.has(customerId)) {
+            const c = await core.customers.get(req.ctx.tenantId, customerId).catch(() => null);
+            names.set(customerId, { name: c?.business_name ?? `Customer ${customerId.slice(0, 8)}`, code: c?.code ?? null });
+          }
+          return names.get(customerId)!;
+        };
+        // names first (HTTP outside the transaction), then the documents
+        const ids = await s.records(async ({ rec }) => (await paymentDocs(rec, b, async () => ({ name: '', code: null }))).data.map((d) => d.customerId));
+        for (const id of new Set(ids)) await partyName(id);
+        return s.records(({ rec }) => paymentDocs(rec, b, partyName));
+      },
+      accounts_totals: async (req) => {
+        const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+        const b = z.object({ from: day, to: day }).strict().parse(req.body ?? {});
+        return (await req.store()).records(({ rec }) => accountsTotals(rec, b.from, b.to));
       },
       counts: async (req) => (await req.store()).records(async ({ rec }) => ({
         orders: await rec.count('orders'),

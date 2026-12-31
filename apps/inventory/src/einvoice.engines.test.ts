@@ -4,11 +4,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { generateKeyPair, staticResolver, type CoreClient } from '@crm/app-sdk';
+import { generateKeyPair, signToken, staticResolver, type CoreClient } from '@crm/app-sdk';
 import { testEngines, userToken } from '@crm/app-sdk/testing';
 import { buildInventoryApp, buildStores } from './app.js';
 
 const keys = generateKeyPair();
+const paiseOf = (v: string) => BigInt(v.replace('.', ''));
+const paiseSum = (d: { taxable: string; cgst: string; sgst: string; igst: string; cess: string; shipping: string; roundOff: string }) => [d.taxable, d.cgst, d.sgst, d.igst, d.cess, d.shipping, d.roundOff].reduce((a, x) => a + paiseOf(x), 0n);
 const cleanup: (() => Promise<void>)[] = [];
 after(async () => { for (const f of cleanup.reverse()) await f().catch(() => {}); });
 const { engines, storeOptions } = testEngines(cleanup);
@@ -107,6 +109,20 @@ for (const eng of engines) {
     assert.deepEqual([cj.errors, cj.json?.DocDtls.Typ, cj.json?.RefDtls.PrecDocDtls[0].InvNo], [[], 'CRN', 'INV-00001']);
     assert.equal((await as('GET', `/customers/${C2}/outstanding`)).json().outstanding, '638.00');
 
+    // N3 Accounts reads the full documents (read only) by id and by date range
+    const accOp = (name: string, body: object, scope = 'inventory:read') => app.inject({ method: 'POST', url: `/_api/${name}`, payload: body,
+      headers: { 'x-crm-internal': signToken(keys.privateKey, { iss: 'core', aud: 'inventory', sub: 'app:accounts', tid: 'T-einv', mode: 'full', scopes: [scope] }) } });
+    const ad1 = (await accOp('accounts_docs', { kind: 'invoice', ids: [cn.json().id] })).json();
+    const nd = ad1.data[0];
+    assert.deepEqual([ad1.total, nd.type, nd.number, nd.creditOfNo, nd.taxable, nd.igst, nd.total, nd.party.gstin, nd.pos, nd.sellerState, nd.lines.length, nd.lines[0].hsn],
+      [1, 'credit_note', 'CRN-00001', 'INV-00001', '100.00', '5.00', '105.00', '09AAACG1234A1Z1', '09', '07', 1, '1514']);
+    const today = nd.date as string;
+    const all = (await accOp('accounts_docs', { kind: 'invoice', from: today, to: today })).json();
+    assert.equal(all.total, 2);
+    const id1 = all.data.find((d: { type: string }) => d.type === 'invoice');
+    assert.equal(paiseSum(id1), paiseOf(id1.total));
+    assert.equal((await accOp('accounts_docs', { kind: 'invoice', ids: [I.id] }, 'inventory:create_order')).statusCode, 403);
+
     // cancelled on the portal within 24 hours: recorded with a reason; then the invoice may be voided (after its credit note)
     assert.equal((await as('POST', `/invoices/${I.id}/irn/cancel`, { reason: '9', remark: 'x' })).statusCode, 400);
     const can = (await as('POST', `/invoices/${I.id}/irn/cancel`, { reason: '2', remark: 'wrong rate' })).json();
@@ -116,5 +132,12 @@ for (const eng of engines) {
     assert.equal((await as('POST', `/invoices/${I.id}/void`, { reason: 'wrong rate' })).statusCode, 200);
     assert.equal((await as('GET', `/customers/${C2}/outstanding`)).json().outstanding, '0.00');
     assert.ok((await as('GET', `/invoices/${I.id}/einvoice`)).json().errors.includes('This invoice is void: it is not reported'));
+    // N3: a payment with nothing open (an advance) and Inventory's totals for the Accounts checks (void documents left out)
+    const pay = await accOp('record_payment', { customerId: C2, amount: '100.00', provider: 'fieldsales', providerRef: 'visit-1', method: 'cash' }, 'inventory:record_payment');
+    assert.equal(pay.statusCode, 200, pay.body);
+    const pd = (await accOp('accounts_docs', { kind: 'payment', ids: [pay.json().paymentId] })).json().data[0];
+    assert.deepEqual([pd.method, pd.amount, pd.party.name, pd.allocations, pd.date], ['cash', '100.00', 'Gupta Mart', [], today]);
+    const tot = (await accOp('accounts_totals', { from: today, to: today })).json();
+    assert.deepEqual([tot.sales, tot.creditNotes, tot.outputGst, tot.receipts, tot.receivableMovement], ['0.00', '0.00', '0.00', '100.00', '-100.00']);
   });
 }

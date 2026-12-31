@@ -74,7 +74,8 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     // same as apps/inventory/src/manifest.ts (operations for WhatsApp, AI, payments and core)
     provides: [{ name: 'create_order', scope: 'inventory:create_order', write: true }, { name: 'change_order_status', scope: 'inventory:update_order', write: true },
       { name: 'record_payment', scope: 'inventory:record_payment', write: true }, { name: 'outstanding', scope: 'inventory:read' }, { name: 'recent_orders', scope: 'inventory:read' },
-      { name: 'customer_summary', scope: 'inventory:read' }, { name: 'list_invoices', scope: 'inventory:read' }, { name: 'get_invoice', scope: 'inventory:read' }, { name: 'counts', scope: 'inventory:read' }, { name: 'customer_stats', scope: 'inventory:read' }],
+      { name: 'customer_summary', scope: 'inventory:read' }, { name: 'list_invoices', scope: 'inventory:read' }, { name: 'get_invoice', scope: 'inventory:read' }, { name: 'counts', scope: 'inventory:read' }, { name: 'customer_stats', scope: 'inventory:read' },
+      { name: 'accounts_docs', scope: 'inventory:read' }, { name: 'accounts_totals', scope: 'inventory:read' }],
     name: 'Inventory', icon: '📦', tagline: 'Orders, stock, GST invoices and payments.', setup: 'none', dependsOn: ['customers', 'products'], priceMonthlyInr: 299, trialDays: 14,
     description: 'Take orders with the right prices, turn them into GST invoices (PDF), record payments and see what every customer owes. Optionally track stock, so orders reserve it and you never oversell.',
     adds: ['Orders page with approvals and status', 'Invoices & payments page with GST PDFs', 'Customer ledger and outstanding', 'Stock page (optional stock check on orders)', 'Credit notes; GST e-invoice JSON for the free portal, IRN + QR on the PDF'],
@@ -179,6 +180,23 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     name: 'Field sales', icon: '🛵', tagline: 'Beats, shop visits, orders and collections by your salesmen.', setup: 'none', dependsOn: ['customers', 'inventory'], priceMonthlyInr: 299, trialDays: 14,
     description: 'For distributors whose salesmen visit shops. Plan each salesman\'s beats (the shops for each day, in order). On the phone the salesman starts the day, checks in at each shop with the phone\'s location (a check-in far from the shop is flagged), takes the order with that shop\'s own prices, collects cash, UPI or cheque, and checks out with the outcome. Managers see today\'s check-ins with map links, shops not visited yet, attendance, monthly targets and a leaderboard, and download CSV. No paid maps, no app to install.',
     adds: ['Beats: shops per day of the week for each salesman, in order', 'Start / end day with location (attendance)', 'Shop check-in / check-out with distance from the shop', 'Order at the visit with the customer\'s prices; cash / UPI / cheque collection', 'Targets, today\'s achievement, leaderboard', 'Manager view: live check-ins (OpenStreetMap links), missed visits, attendance, CSV'] },
+  // its own container (apps/accounts, N3): the books — Indian chart of accounts, auto journals from Inventory's invoices /
+  // credit notes / IRN cancels / payments (read only, Inventory's accounts_docs), bills with GST ITC, vendor payments,
+  // trial balance / P&L / balance sheet, GSTR-1 / 3B, Tally export, checks. Business-wide (no "Kya dikhe" module).
+  { slug: 'accounts', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
+    permissions: ['core:workspace_read', 'core:notify', 'inventory:read'],
+    provides: [{ name: 'summary', scope: 'accounts:read' }],
+    emits: [], consumes: ['invoice.created', 'invoice.credit_note_created', 'invoice.irn_cancelled', 'payment.received'],
+    userPermissions: [
+      { key: 'accounts.read', label: 'See the books: vouchers, ledgers, reports, GST returns', roles: ['admin', 'accounts'] },
+      { key: 'accounts.post', label: 'Post vouchers, bills and expenses; reverse them', roles: ['admin', 'accounts'] },
+      { key: 'accounts.pay', label: 'Record payments to vendors', roles: ['admin', 'accounts'] },
+      { key: 'accounts.settings', label: 'Chart, opening balances, books start, closing stock, period lock', roles: ['admin'] },
+      { key: 'accounts.export', label: 'Download GSTR-1 / 3B, Tally and Excel files (CA: this + See the books)', roles: ['admin', 'accounts'] }],
+    ui: { bundle: '/ui/app.js', nav: [{ label: 'Accounts', path: '/', icon: '📚' }, { label: 'Bills & expenses', path: '/bills', icon: '🧾' }, { label: 'Reports', path: '/reports', icon: '📊' }, { label: 'GST returns', path: '/gst', icon: '🏛️' }] },
+    name: 'Accounts', icon: '📚', tagline: 'Books, GST returns and Tally export — posted from your invoices by themselves.', setup: 'none', dependsOn: [], priceMonthlyInr: 399, trialDays: 14,
+    description: 'Your books without typing your sales twice. Every invoice, credit note and payment in Inventory is posted by itself (old ones too, from the date your books start). Enter vendor bills and expenses with GST input credit (eligible, blocked or reverse charge), pay vendors, keep cash and bank books, and pass journals. See the trial balance, profit and loss and balance sheet any day; download GSTR-1 for the free GST offline tool, the GSTR-3B summary and a Tally file for your CA. A Checks screen shows if the books agree with Inventory. Lock a month once it is filed.',
+    adds: ['Indian chart of accounts with GST ledgers, opening balances, April–March year', 'Auto journals from Inventory invoices, credit notes, IRN cancels and payments', 'Vendor bills and expenses with GST input credit; vendor payments and ageing', 'Cash book, bank books, journals, reversal-only corrections, period lock', 'Trial balance, P&L, balance sheet, GSTR-1 (JSON + Excel), GSTR-3B summary', 'Tally export, Checks screen, CA access (read + download)'] },
   // its own container (apps/marketing, N5 + N6 marketing agent): segments of customers / leads, WhatsApp and email
   // campaigns (consent kept by the WhatsApp app, unsubscribe here), approval, pace, results; AI with the person's key
   { slug: 'marketing', runtime: 'container', engines: ['postgres', 'mysql', 'sheets', 'mssql', 'mongodb'],
@@ -240,6 +258,10 @@ const GUIDES: Record<string, string[]> = {
     'Field team → Targets: each salesman\'s order value, visits and new shops for the month.',
     'On the phone the salesman presses Start day (allow location), then Check in at each shop, takes the order or payment, and Checks out.',
     'Who sees whose visits: Settings → Roles → "Kya dikhe" → Field sales.'],
+  accounts: ['Accounts → Set up: choose the books start date; invoices, credit notes and payments in Inventory from that day are posted by themselves (old ones too).',
+    'Opening balances: each ledger\'s balance on the start date; debit must equal credit (any difference shows as "Opening Difference").',
+    'Add vendors and enter their bills or expenses with GST (eligible, blocked 17(5), reverse charge). Pay vendors from cash or bank.',
+    'Every month: type the closing stock, look at Checks, download GSTR-1 / GSTR-3B (verify with your CA) and lock the month.'],
   webhooks: ['Add the web address of your Zapier, Make or n8n hook, or your own server.', 'Choose the events to send. Every message is signed so the receiver can check it came from us.'],
   hello: ['Nothing to set up. Open Hello from the menu and say hi.']
 };

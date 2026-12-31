@@ -1,6 +1,6 @@
 # N3 Accounts app — plan (owner's yes needed)
 
-Status: plan only, nothing built. Owner said yes to the idea on 2026-12-14; build starts after owner approves this plan.
+Status: owner approved all defaults 2026-12-31; **v1 built 2026-12-31** (apps/accounts, not live). Owner said yes to the idea on 2026-12-14.
 
 ## 0. Rules this plan follows
 - Separate container app `accounts` (like `helpdesk`, `fieldsales`), sold monthly like every app.

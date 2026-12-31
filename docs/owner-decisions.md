@@ -110,3 +110,27 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 - TDS: v2, not v1.
 - CA: invited per workspace (one email = one user); multi-client view later.
 - Pricing: Accounts is its own paid app.
+
+### N3 build defaults (agent, 2026-12-31 — owner ke "sab sujhav sahi" ke andar)
+| Kya | Default liya | Kyon / kab badle |
+|---|---|---|
+| Daam | ₹399 / mahina placeholder, 14 din trial, `dependsOn` khaali (expenses akela chalta; auto journal Inventory hone par) | price placeholder |
+| Inventory se padhna | Inventory me naye read ops `accounts_docs` (ids ya date range, 500 tak per page) + `accounts_totals` (Checks), scope `inventory:read`; Inventory ka koi data nahi badla | — |
+| Ek document ek baar | `source_posts` key `inv:<id>` / `pay:<id>`; void / IRN-cancelled = ek reversal (cancel ke baad void bhi ho to dobara nahi) | — |
+| Fail | event log me failed, ek din me ek grouped bell (`accounts.post` wale), Retry / Retry failed / Rebuild; setup se pehle aaye events "waiting", setup + Rebuild pe post | — |
+| Rebuild | books start (ya baad ki date) se aaj tak; jo missing hai post, jo void / IRN-cancelled hua uska reversal; auto voucher dobara nahi banaye (plan me "recreate" tha — churn se bachne ke liye sirf sync) | — |
+| Receipt ledger | cash → Cash, baaki (UPI, cheque, bank, gateway, manual) → Bank; setting se badle | — |
+| Shipping / round-off | Freight Charges (Direct Incomes, bina GST, Inventory jaisa) / Round Off (Indirect Expenses) — N17 ke naam | CA |
+| Sales ledger | ek "Sales" (GST rate-wise Sales ledger nahi) | baad me option |
+| Auto voucher ki galti | Accounts me reverse nahi hota — Inventory me credit note / IRN cancel + void karo | — |
+| Lock | manual post / reverse / closing stock / openings lock date tak mana; auto post pehle khule din pe note ke saath; unlock sirf owner/admin (role `owner`/`admin` ya `*`), reason zaroori | — |
+| B2CL seema | ₹1,00,000 (inter-state, unregistered; 1 Aug 2024 se — official se verify nahi), setting | CA |
+| GSTR-1 JSON | offline tool layout (gstin, fp MMYYYY, version "GST3.2", b2b / b2cl / b2cs / cdnr / cdnur / hsn {hsn_b2b, hsn_b2c} / doc_issue); credit note B2CS ke against b2cs me minus; **official page se verify nahi hua** | owner/CA — pehli upload se pehle |
+| GSTR-3B | blocked 17(5) ITC 4(A)(5) me dikhaya aur 4(B)(1) me reverse; RCM 3.1(d) + 4(A)(3) | CA |
+| Tally | Accounts ke apne vouchers (bill, expense, vendor payment, journal, contra, reversal); Inventory wale default bahar (setting / `includeInventory=1`) | — |
+| Closing stock | haath se har period end; na ho to opening stock maana + warning | v2 automatic |
+| CA | alag system role nahi bana (core migration nahi): owner custom role "CA" banaye (accounts.read + accounts.export); notes CA bhi likh sakta | — |
+| Bill photo | abhi nahi — apps ke liye Drive upload op core me nahi; `photo_drive_id` column taiyar | gap |
+| Kya dikhe | Accounts ka N1b module nahi — reports poore business ke; sirf Accounts permissions wale dekhte | — |
+| Excel | SpreadsheetML (.xls, bina library) + CSV (formula guard); PDF reports baad me | — |
+
