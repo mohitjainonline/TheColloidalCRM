@@ -14,3 +14,6 @@ A scheduled review (09:17 IST, this Claude session) reads it, fixes code issues 
   enabled in Google Cloud project thecolloidal (owner's action, 2026-12-12).
 - Caddy `aborting with incomplete response` (a few a day): the browser closed the connection mid-response (tab closed, phone network); not our error.
 - Caddy `tls` info lines about ACME renewal information: normal.
+
+## Deploy lesson (2026-12-31)
+- An app that adds an npm dependency must also add it to the two `npm install` lines in its own Dockerfile (app images only carry the SDK's packages from crm-app-base). Inventory's `qrcode-generator` was missed → ERR_MODULE_NOT_FOUND on start; fixed in the Dockerfile. After every app build, check each image can import its package.json dependencies.

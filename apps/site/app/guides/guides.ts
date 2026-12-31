@@ -20,6 +20,12 @@ export const GUIDES = [
   { slug: 'helpdesk', icon: '🎫', short: 'Customer tickets from WhatsApp, email and your website, with SLAs and ratings.' },
   { slug: 'workflow', icon: '⚙️', short: 'When this happens, do that: reminders, rating requests, lead follow-ups and auto replies.' },
   { slug: 'feedback', icon: '💬', short: 'Tell us about a problem or an idea from inside One, and vote on ideas.' },
+  { slug: 'fieldsales', icon: '🛵', short: 'Beats, shop check-ins, orders and collections from the salesman\'s phone.' },
+  { slug: 'accounts', icon: '📒', short: 'Automatic books, expenses, P&L, balance sheet, GSTR-1 and GSTR-3B.' },
+  { slug: 'einvoice', icon: '🧾', short: 'GST e-invoice through the free government portal: JSON export, IRN and QR import.' },
+  { slug: 'tally', icon: '📤', short: 'Export invoices, credit notes and payments to Tally Prime.' },
+  { slug: 'ai-operator', icon: '🤖', short: 'Tell One what to do in plain words; you confirm money and bulk actions.' },
+  { slug: 'mcp', icon: '🔗', short: 'Use One from Claude or ChatGPT with the One connector.' },
   { slug: 'team', icon: '👥', short: 'Add your staff: email or employee code + PIN, roles, inactive when they leave' }
 ] as const;
 
