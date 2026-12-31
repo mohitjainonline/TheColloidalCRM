@@ -102,3 +102,11 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 | 2026-12-30 | N8 | MCP: confirm wale tools "pending" + One ka link lautate hain, approval One (AI assistant → Waiting for you) me hi; MCP elicitation nahi (AI app khud jawab de sakti). Stateless Streamable HTTP (POST JSON, GET 405), protocol 2025-11-25 / 06-18 / 03-26 | §mcp guide |
 | 2026-12-30 | N8 | OAuth: public clients (PKCE S256, client secret nahi), dynamic registration har kisi ke liye (redirect https ya localhost), access 1 ghanta, refresh 30 din (har baar naya; purana dobara = poora connection band), code 10 min ek baar. Scopes one.read / one.write / one.messages; consent par jo business khula ho wahi. Jodne ke liye `ai.use` permission; owner / integration.manage sabke connection dekh + hata sakta | — |
 | 2026-12-30 | N8 | AI operator ke liye AI assistant app (subscriber ki apni key) zaroori; key nahi → "No AI key yet" saaf message, kuch nahi hota. MCP ko AI app/key nahi chahiye (Claude/ChatGPT khud model hai), par AI calls/din ki seema wahi | — |
+
+## N3 Accounts (owner 2026-12-31: "tumhare saare sujhav sahi hain")
+- Vendors: separate list, optional link to a customer.
+- Install: back-fill old Inventory invoices from the books start date chosen at setup.
+- Stock value: closing stock typed by hand per period in v1; automatic later.
+- TDS: v2, not v1.
+- CA: invited per workspace (one email = one user); multi-client view later.
+- Pricing: Accounts is its own paid app.
