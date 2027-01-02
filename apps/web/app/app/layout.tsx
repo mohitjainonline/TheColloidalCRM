@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import { isNativeApp, oneTeam, savedConsent, startNative, forgetPhone } from '../../lib/native';
 import Link from 'next/link';
 import { api, can, clearSession, getSession } from '../../lib/api';
 import { ToastProvider, WorkspaceProvider, useWorkspace } from '../ui';
@@ -59,10 +60,21 @@ function Shell({ children }: { children: ReactNode }) {
     document.addEventListener('touchstart', start, { passive: true }); document.addEventListener('touchend', end, { passive: true });
     return () => { document.removeEventListener('touchstart', start); document.removeEventListener('touchend', end); };
   }, [open]);
-  const logout = async () => { const s = getSession(); try { if (s) await api('/v1/auth/logout', { body: { refreshToken: s.refreshToken } }); } catch { /* ignore */ } clearSession(); window.location.href = '/login'; };
+  const logout = async () => { await forgetPhone().catch(() => {}); const s = getSession(); try { if (s) await api('/v1/auth/logout', { body: { refreshToken: s.refreshToken } }); } catch { /* ignore */ } clearSession(); window.location.href = '/login'; };
   // N9b: the External channel's chats, once the business has joined a messaging tool
   const [extChats, setExtChats] = useState(false);
   useEffect(() => { if (can('comms.read')) api('/v1/channel-threads').then((r) => setExtChats(r.data.length > 0)).catch(() => {}); }, []);
+  // N12: inside the One Team app: push, back button, deep links, update check; the consent screen on first run
+  const router = useRouter();
+  const [native, setNative] = useState(false);
+  const [update, setUpdate] = useState<{ version: string; url: string; mandatory: boolean; notes: string | null } | null>(null);
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    setNative(true);
+    void startNative((p) => router.push(p), setUpdate);
+    if (!savedConsent() && path !== '/app/phone') router.push('/app/phone');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const link = (i: Item) => <Link key={i.href} href={i.href} className={path === i.href ? 'on' : ''}><span className="ico">{i.icon}</span>{i.label}</Link>;
   // apps in their own containers bring their own menu entries (shown in a sandboxed frame at /app/x/<slug>/...)
   const framed: Item[] = plugins.filter((p) => p.ui && has(p.slug)).flatMap((p) => p.ui!.nav.map((n) => ({ href: `/app/x/${p.slug}${n.path === '/' ? '' : n.path}`, label: n.label, icon: n.icon, app: p.slug })));
@@ -79,6 +91,8 @@ function Shell({ children }: { children: ReactNode }) {
         <div className="group">Manage</div>
         {can('plugin.manage') && link({ href: '/app/apps', label: 'App Store', icon: '🧩' })}
         {can('billing.manage') && link({ href: '/app/billing', label: 'Billing', icon: '🧾' })}
+        {link({ href: '/app/calls', label: 'Phone calls', icon: '📱' })}
+        {native && link({ href: '/app/phone', label: 'Phone app permissions', icon: '🔐' })}
         {link({ href: '/app/settings', label: 'Settings', icon: '⚙️' })}
         {link({ href: '/app/feedback', label: 'Feedback', icon: '💬' })}
         <div className="spacer" />
@@ -93,6 +107,7 @@ function Shell({ children }: { children: ReactNode }) {
           <Bell />
         </div>
         <main className="content">
+          {update && <div className={`notice${update.mandatory ? ' bad' : ''}`}><b>One Team {update.version} is available.</b> {update.mandatory ? 'Please update to keep using the app. ' : ''}{update.notes ?? ''} <button className="small" onClick={() => oneTeam()?.openUrl({ url: update.url })}>Download</button>{!update.mandatory && <button className="ghost small" onClick={() => setUpdate(null)}>Later</button>}</div>}
           {ws?.dataUnavailable && <div className="notice bad"><b>We cannot reach your database right now.</b> Check that it is running and that our server is allowed to connect. Your data is safe; try again in a moment.</div>}
           {children}
         </main>

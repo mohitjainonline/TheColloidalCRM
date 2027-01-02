@@ -103,6 +103,24 @@ Autopilot jo default lekar aage badha, ya jo kaam owner ke bina nahi ho sakta �
 | 2026-12-30 | N8 | OAuth: public clients (PKCE S256, client secret nahi), dynamic registration har kisi ke liye (redirect https ya localhost), access 1 ghanta, refresh 30 din (har baar naya; purana dobara = poora connection band), code 10 min ek baar. Scopes one.read / one.write / one.messages; consent par jo business khula ho wahi. Jodne ke liye `ai.use` permission; owner / integration.manage sabke connection dekh + hata sakta | — |
 | 2026-12-30 | N8 | AI operator ke liye AI assistant app (subscriber ki apni key) zaroori; key nahi → "No AI key yet" saaf message, kuch nahi hota. MCP ko AI app/key nahi chahiye (Claude/ChatGPT khud model hai), par AI calls/din ki seema wahi | — |
 
+## N12 One Team Android app — build defaults (agent, 2027-01-02; owner badal sakte)
+| Kya | Default liya | Kyon / kab badle |
+|---|---|---|
+| Shell | Capacitor 9, live site `https://one.thecolloidal.com/app` WebView me (offline page), Java native code | ek code base; iOS baad me |
+| Package / naam | `com.thecolloidal.oneteam`, "One Team", icon web wala "1" | — |
+| Builds | `team` (APK: call log, recordings, update check) / `play` (ye teeno hataye) | Play ki Call Log policy |
+| Call tracking | business me default **band**; admin (`calls.settings`) chalu kare; phir bhi har person consent de | privacy |
+| Pehli sync | sirf consent ke baad ki calls (purani history kabhi nahi) | — |
+| Kaun dekhe | apni calls hamesha; dusron ki `calls.read` + "Kya dikhe" → Phone calls (naya core module); naye businesses me salesperson / manager / read-only / admin ke paas `calls.read` | purane businesses: Roles me dena |
+| Match kram | lead (jo person dekhta, sabse naya) → customer (jo dekhta) → unknown; private number = "private" | — |
+| Customer call | core customers: customer notes me "📞 Incoming call, 40s (phone)" (+ recording link); Customers app wale: sirf Calls list | Customers app me notes op baad me |
+| Anjaan number | Calls list me rakhein (setting se band); "+ Lead" Leads app ke `wf_lead` se, person ke haq se | — |
+| Recordings | sirf phone ke recorder ki files; ek folder SAF se; 25 MB tak; audio types; Drive folder "One – Call recordings – <business>" (product photos wala Drive connection); upload Wi-Fi only default; 8 koshish / 3 din | — |
+| Background auth | device key (`odk_…`, sirf hash rakha), sign-out / remove pe band; login token background me nahi | — |
+| Push | FCM HTTP v1, service account env me; bell jinhe dikhe unhi ko; na ho to sirf bell | — |
+| Update | `/v1/mobile/update` env se; browser me download khulta hai (REQUEST_INSTALL_PACKAGES nahi) | — |
+| Version | tag `mobile-vX.Y.Z` = versionName, run number = versionCode | — |
+
 ## N3 Accounts (owner 2026-12-31: "tumhare saare sujhav sahi hain")
 - Vendors: separate list, optional link to a customer.
 - Install: back-fill old Inventory invoices from the books start date chosen at setup.

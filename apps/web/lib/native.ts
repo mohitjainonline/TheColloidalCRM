@@ -9,7 +9,7 @@ import { api } from './api';
 
 type Listener = { remove: () => Promise<void> | void };
 interface OneTeamPlugin {
-  info(): Promise<{ deviceId: string; versionName: string; versionCode: number; flavor: 'team' | 'play'; model: string; callLogAllowed: boolean; callPhoneAllowed: boolean; folderPicked: boolean; folderName: string | null; wifiOnly: boolean; lastSyncAt: number | null }>;
+  info(): Promise<{ deviceId: string; versionName: string; versionCode: number; flavor: 'team' | 'play'; model: string; callLogAllowed: boolean; callPhoneAllowed: boolean; folderPicked: boolean; folderName: string | null; wifiOnly: boolean; lastSyncAt: number | null; pushReady: boolean }>;
   call(o: { phone: string }): Promise<{ dialed: 'direct' | 'dialer' }>;
   requestCallLog(): Promise<{ granted: boolean }>;
   pickRecordingsFolder(): Promise<{ picked: boolean; name: string | null }>;
@@ -53,13 +53,13 @@ export async function placeCall(phone: string): Promise<{ dialed: 'direct' | 'di
 
 let pushToken: string | null = null;
 /** Registers this phone with core (consent + push token) and hands the device key to the native sync. */
-export async function registerPhone(consent: Consent): Promise<{ callLog: boolean; recordings: boolean; wifiOnly: boolean }> {
+export async function registerPhone(consent: Consent, wifiOnly?: boolean): Promise<{ callLog: boolean; recordings: boolean; wifiOnly: boolean }> {
   const p = oneTeam(); if (!p) throw new Error('Not in the One Team app');
   localStorage.setItem(CONSENT_KEY, JSON.stringify(consent));
   const info = await p.info();
   const r = await api<{ deviceKey: string; calls: { callLog: boolean; recordings: boolean; wifiOnly: boolean }; pushAvailable: boolean }>('/v1/mobile/devices', { body: {
     deviceId: info.deviceId, platform: 'android', flavor: info.flavor, appVersion: info.versionName, model: info.model.slice(0, 80), fcmToken: consent.push ? pushToken : null, consent } });
-  await p.configure({ apiBase: `${window.location.origin}/api`, deviceKey: r.deviceKey, callLog: r.calls.callLog, recordings: r.calls.recordings, wifiOnly: info.wifiOnly ?? r.calls.wifiOnly });
+  await p.configure({ apiBase: `${window.location.origin}/api`, deviceKey: r.deviceKey, callLog: r.calls.callLog, recordings: r.calls.recordings, wifiOnly: wifiOnly ?? info.wifiOnly ?? r.calls.wifiOnly });
   return r.calls;
 }
 
@@ -92,8 +92,9 @@ export async function startNative(go: (path: string) => void, onUpdate: (u: { ve
     });
     await app.addListener('appStateChange', (s: { isActive: boolean }) => { if (s.isActive && savedConsent()?.callLog) void oneTeam()?.syncNow().catch(() => {}); });
   }
+  const info = await oneTeam()!.info().catch(() => null);
   const push = plugin<PushPlugin>('PushNotifications');
-  if (push && savedConsent()?.push !== false) {
+  if (push && info?.pushReady && savedConsent()?.push !== false) {
     await push.addListener('registration', (t: { value: string }) => {
       pushToken = t.value;
       const c = savedConsent();
@@ -104,7 +105,6 @@ export async function startNative(go: (path: string) => void, onUpdate: (u: { ve
     const ok = perm.receive === 'granted' || (perm.receive !== 'denied' && (await push.requestPermissions().catch(() => ({ receive: 'denied' }))).receive === 'granted');
     if (ok) { await push.createChannel?.({ id: 'one_default', name: 'One', importance: 4 }).catch(() => {}); await push.register().catch(() => {}); }
   }
-  const info = await oneTeam()!.info().catch(() => null);
   if (info && info.flavor === 'team') {
     const u = await fetch(`/api/v1/mobile/update?versionCode=${info.versionCode}&flavor=team`).then((r) => r.json()).catch(() => null) as { available: boolean; mandatory: boolean; latest: { version: string; url: string; notes: string | null } | null } | null;
     if (u?.available && u.latest) onUpdate({ version: u.latest.version, url: u.latest.url, mandatory: u.mandatory, notes: u.latest.notes });

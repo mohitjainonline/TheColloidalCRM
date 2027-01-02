@@ -20,11 +20,14 @@ export function helpFor(pathname: string, hash = ''): HelpTarget {
   if (pathname.startsWith('/app/settings')) {
     if (h === 'data') return { slug: 'your-database' };
     if (h === 'team' || h === 'teams' || h === 'roles') return { slug: 'team' };
+    if (h === 'phone') return { slug: 'mobile-app', section: '1-turn-call-tracking-on-admin-once' };
     return { slug: 'getting-started', section: '1-business-details' };
   }
   if (pathname.startsWith('/app/customers') || pathname.startsWith('/app/products')) return { slug: 'getting-started', section: '3-customers-and-products' };
   if (pathname.startsWith('/app/apps')) return { slug: 'getting-started', section: '2-choose-your-apps' };
   if (pathname.startsWith('/app/assistant')) return { slug: 'ai-assistant' };
+  if (pathname.startsWith('/app/calls')) return { slug: 'mobile-app', section: '4-using-it' };
+  if (pathname.startsWith('/app/phone')) return { slug: 'mobile-app', section: '3-your-permission-consent-screen' };
   if (pathname.startsWith('/app/tools')) return { slug: 'connect-other-tools' };
   if (pathname.startsWith('/app/chats')) return { slug: 'whatsapp' };
   if (pathname.startsWith('/app/billing')) return { slug: 'getting-started', section: '2-choose-your-apps' };

@@ -97,7 +97,7 @@ before(async () => {
   if (!enabled) return;
   const config = { ...loadConfig(), STORAGE_LOCAL_PATH: `/tmp/crm-mobile-test-${run}`, GOOGLE_CLIENT_ID: 'client-123.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'secret-xyz', GOOGLE_REDIRECT_URL: REDIRECT,
     FCM_SERVICE_ACCOUNT_JSON: Buffer.from(SA).toString('base64'), MOBILE_APK_VERSION: '1.2.0', MOBILE_APK_VERSION_CODE: 12, MOBILE_APK_MIN_VERSION_CODE: 5,
-    MOBILE_APK_URL: 'https://thecolloidal.com/download/one-team-1.2.0.apk', MOBILE_APK_SHA256: 'a'.repeat(64) };
+    MOBILE_APK_URL: 'https://thecolloidal.com/download/one-team-1.2.0.apk', MOBILE_APK_SHA256: 'a'.repeat(64), MOBILE_ANDROID_CERT_SHA256: Array(32).fill('ab').join(':') };
   admin = createPool(config.DATABASE_ADMIN_URL!, 2);
   app = await buildApp({ config, pool: createPool(config.DATABASE_URL, 4), adminPool: admin, otpSender: { async send() {} }, googleFetch: fakeGoogle, fcmFetch: fakeFcm, mobileLeads: fakeLeads });
 });
@@ -142,6 +142,9 @@ test('MOBILE: update check, consent + device key, call tracking switch, idempote
   u = (await call(null, 'GET', '/v1/mobile/update?versionCode=12')).json();
   assert.deepEqual([u.available, u.mandatory], [false, false]);
   assert.equal((await call(null, 'GET', '/v1/mobile/update?versionCode=3&flavor=play')).json().available, false);
+
+  const al = (await call(null, 'GET', '/.well-known/assetlinks.json')).json();
+  assert.deepEqual([al[0].target.package_name, al[0].target.sha256_cert_fingerprints], ['com.thecolloidal.oneteam', [Array(32).fill('AB').join(':')]]);
 
   const o = await signup('mob-a'); const T = o.tenantId;
   const priya = await member(T, 'salesperson', 'mob-priya'); const ravi = await member(T, 'salesperson', 'mob-ravi'); const mgr = await member(T, 'sales_manager', 'mob-mgr');

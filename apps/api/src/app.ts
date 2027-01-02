@@ -291,7 +291,7 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
     create: async (tid, uid, lead) => (await callAppOp<{ lead: { id: string; number?: string }; duplicate?: boolean }>(opDeps, 'leads', 'wf_lead', tid, { action: 'create', lead }, uid)).lead
   };
   await mobileRoutes(app, { adminPool, data: router, customers, drive, driveStart: (tid, uid) => google.start(tid, uid, 'products', 'drive_photos'), leads: leadsCalls, pushOn: !!fcm,
-    apk: { version: config.MOBILE_APK_VERSION, versionCode: config.MOBILE_APK_VERSION_CODE, minVersionCode: config.MOBILE_APK_MIN_VERSION_CODE, url: config.MOBILE_APK_URL, sha256: config.MOBILE_APK_SHA256, notes: config.MOBILE_APK_NOTES } });
+    apk: { version: config.MOBILE_APK_VERSION, versionCode: config.MOBILE_APK_VERSION_CODE, minVersionCode: config.MOBILE_APK_MIN_VERSION_CODE, url: config.MOBILE_APK_URL, sha256: config.MOBILE_APK_SHA256, notes: config.MOBILE_APK_NOTES, certSha256: config.MOBILE_ANDROID_CERT_SHA256 } });
   await feedbackRoutes(app, { svc: new FeedbackService({ adminPool, platformDir, mailer, publicUrl: config.PUBLIC_APP_URL }), admin, adminPool });
   await dataStoreRoutes(app, { pool, adminPool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },
     adminBackup: { connect: (state, code) => adminDrive.connect(state, code, async (uid) => !!(await admin.adminEmail(uid))) } });

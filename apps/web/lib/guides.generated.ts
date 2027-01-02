@@ -815,6 +815,61 @@ export const GUIDES: Guide[] = [
   ]
  },
  {
+  "slug": "mobile-app",
+  "title": "One Team phone app",
+  "url": "https://www.thecolloidal.com/guides/mobile-app",
+  "sections": [
+   {
+    "id": "intro",
+    "heading": "One Team phone app",
+    "html": "<p><strong>One Team</strong> is One&#39;s Android app for your team. It opens One (every page, the same login), calls leads and customers with one tap, shows One&#39;s notifications on the phone, and — only if your business turns it on and each person agrees — puts work calls and the phone&#39;s own call recordings on the lead or customer they belong to.</p>\n<p>It is a direct download (an APK), not from the Play Store yet. iPhone: not yet (iPhones do not let apps read the call log at all).</p>\n",
+    "text": "One Team is One s Android app for your team. It opens One (every page, the same login), calls leads and customers with one tap, shows One s notifications on the phone, and — only if your business turns it on and each person agrees — puts work calls and the phone s own call recordings on the lead or customer they belong to. It is a direct download (an APK), not from the Play Store yet. iPhone: not yet (iPhones do not let apps read the call log at all)."
+   },
+   {
+    "id": "what-you-need",
+    "heading": "What you need",
+    "html": "<ul>\n<li>Android 8 or newer.</li>\n<li>For calls on the timeline: the <strong>Leads</strong> app for leads (calls with customers work without it).</li>\n<li>For recordings: <strong>Google Drive</strong> connected (the same Drive connection as product photos). Recordings go into <strong>your own Drive</strong>; One keeps no copy.</li>\n<li>The phone&#39;s own call recorder switched on (in the phone&#39;s dialer settings), if you want recordings. Android does not let any app record calls itself; One Team only uploads the files your phone&#39;s recorder already makes.</li>\n</ul>\n",
+    "text": "Android 8 or newer. For calls on the timeline: the Leads app for leads (calls with customers work without it). For recordings: Google Drive connected (the same Drive connection as product photos). Recordings go into your own Drive ; One keeps no copy. The phone s own call recorder switched on (in the phone s dialer settings), if you want recordings. Android does not let any app record calls itself; One Team only uploads the files your phone s recorder already makes."
+   },
+   {
+    "id": "1-turn-call-tracking-on-admin-once",
+    "heading": "1. Turn call tracking on (admin, once)",
+    "html": "<p><strong>Settings → Phone app</strong> (needs the &quot;Turn call tracking on or off&quot; permission; the owner and admins have it):</p>\n<ul>\n<li><strong>Call tracking</strong>: phones with the app may send their call log (number, incoming / outgoing / missed, time, duration). Off by default.</li>\n<li><strong>Call recordings</strong>: upload the phone recorder&#39;s files to your Google Drive, folder &quot;One – Call recordings – your business&quot;. Connect Google Drive here if it is not connected.</li>\n<li><strong>Upload on Wi-Fi only</strong>: the default for new phones (each person can change it).</li>\n<li><strong>Keep calls with unknown numbers</strong>: numbers that are no lead or customer stay in <strong>Phone calls</strong>, where you can make a lead from them with one tap.</li>\n</ul>\n<p>The table below shows each person&#39;s phone, what they allowed, and the last sync.</p>\n",
+    "text": "Settings → Phone app (needs the Turn call tracking on or off permission; the owner and admins have it): Call tracking : phones with the app may send their call log (number, incoming / outgoing / missed, time, duration). Off by default. Call recordings : upload the phone recorder s files to your Google Drive, folder One – Call recordings – your business . Connect Google Drive here if it is not connected. Upload on Wi-Fi only : the default for new phones (each person can change it). Keep calls with unknown numbers : numbers that are no lead or customer stay in Phone calls , where you can make a lead from them with one tap. The table below shows each person s phone, what they allowed, and the last sync."
+   },
+   {
+    "id": "2-install-the-app-each-person",
+    "heading": "2. Install the app (each person)",
+    "html": "<ol>\n<li>Open the download link (Settings → Phone app, or the link your admin shares) on the phone.</li>\n<li>Android asks to allow installing from the browser: allow it once (&quot;Install unknown apps&quot;), install, then you can switch that off again.</li>\n<li>Open <strong>One Team</strong> and sign in with your usual One login.</li>\n</ol>\n<p>Newer versions: the app shows &quot;One Team x.y is available&quot; with a <strong>Download</strong> button.</p>\n",
+    "text": "Open the download link (Settings → Phone app, or the link your admin shares) on the phone. Android asks to allow installing from the browser: allow it once ( Install unknown apps ), install, then you can switch that off again. Open One Team and sign in with your usual One login. Newer versions: the app shows One Team x.y is available with a Download button."
+   },
+   {
+    "id": "3-your-permission-consent-screen",
+    "heading": "3. Your permission (consent screen)",
+    "html": "<p>On first start the app shows what it collects and where it goes, in English and हिंदी, with a switch per feature:</p>\n<ul>\n<li><strong>Call log</strong> — number, in / out / missed, time and duration of each call, to your company&#39;s CRM. Only calls made <strong>after</strong> you allow it are sent, never your older history.</li>\n<li><strong>Call recordings</strong> — only files of calls that are sent; tap <strong>Pick the recordings folder</strong> and choose the folder your phone&#39;s recorder uses (the app opens the picker at the usual place for your phone). No access to any other files.</li>\n<li><strong>Notifications</strong> — new lead given to you, follow-up due, tickets, AI actions waiting for you.</li>\n</ul>\n<p>Android then asks for the call log permission. You can change every switch later: menu → <strong>Phone app permissions</strong>. Signing out in the app stops the sync and removes the phone from One.</p>\n",
+    "text": "On first start the app shows what it collects and where it goes, in English and हिंदी, with a switch per feature: Call log — number, in / out / missed, time and duration of each call, to your company s CRM. Only calls made after you allow it are sent, never your older history. Call recordings — only files of calls that are sent; tap Pick the recordings folder and choose the folder your phone s recorder uses (the app opens the picker at the usual place for your phone). No access to any other files. Notifications — new lead given to you, follow-up due, tickets, AI actions waiting for you. Android then asks for the call log permission. You can change every switch later: menu → Phone app permissions . Signing out in the app stops the sync and removes the phone from One."
+   },
+   {
+    "id": "where-recorders-save-for-picking-the-folder",
+    "heading": "Where recorders save (for picking the folder)",
+    "html": "<table>\n<thead>\n<tr>\n<th>Phone</th>\n<th>Usual folder</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Samsung</td>\n<td>Recordings / Call</td>\n</tr>\n<tr>\n<td>Xiaomi, Redmi, POCO</td>\n<td>MIUI / sound_recorder / call_rec (newer: Recordings / Call recordings)</td>\n</tr>\n<tr>\n<td>Realme, OPPO, OnePlus (new)</td>\n<td>Music / Recordings / Call Recordings</td>\n</tr>\n<tr>\n<td>OnePlus (older)</td>\n<td>Record / PhoneRecord</td>\n</tr>\n<tr>\n<td>vivo, iQOO</td>\n<td>Record / Call</td>\n</tr>\n<tr>\n<td>Huawei, Honor</td>\n<td>Sounds / CallRecord</td>\n</tr>\n<tr>\n<td>Google Phone app (Pixel, Motorola, Nokia…)</td>\n<td>Not readable by other apps: only the call log syncs</td>\n</tr>\n</tbody></table>\n<p>Folder names change with phone updates; if yours is different, pick the folder where your recordings are.</p>\n",
+    "text": "Phone Usual folder Samsung Recordings / Call Xiaomi, Redmi, POCO MIUI / sound_recorder / call_rec (newer: Recordings / Call recordings) Realme, OPPO, OnePlus (new) Music / Recordings / Call Recordings OnePlus (older) Record / PhoneRecord vivo, iQOO Record / Call Huawei, Honor Sounds / CallRecord Google Phone app (Pixel, Motorola, Nokia…) Not readable by other apps: only the call log syncs Folder names change with phone updates; if yours is different, pick the folder where your recordings are."
+   },
+   {
+    "id": "4-using-it",
+    "heading": "4. Using it",
+    "html": "<ul>\n<li><strong>Call</strong>: the 📞 button on a lead or customer dials directly from the phone (Android asks once to allow phone calls; without it the dialer opens with the number).</li>\n<li>After each call (and every ~15 minutes) the app sends new calls. On a lead&#39;s page the call shows as &quot;📞 Call (outgoing, phone) · 3m 5s&quot;, with <strong>Open recording</strong> once the file is uploaded. A customer&#39;s call is added to their notes.</li>\n<li><strong>Phone calls</strong> (menu): your calls — and your team&#39;s, if your role sees them (&quot;Kya dikhe&quot; → Phone calls). Unknown numbers: <strong>+ Lead</strong>. <strong>▶ Recording</strong> plays it from your Drive.</li>\n<li>Notifications: tapping one opens that page in the app.</li>\n</ul>\n",
+    "text": "Call : the 📞 button on a lead or customer dials directly from the phone (Android asks once to allow phone calls; without it the dialer opens with the number). After each call (and every ~15 minutes) the app sends new calls. On a lead s page the call shows as 📞 Call (outgoing, phone) · 3m 5s , with Open recording once the file is uploaded. A customer s call is added to their notes. Phone calls (menu): your calls — and your team s, if your role sees them ( Kya dikhe → Phone calls). Unknown numbers: + Lead . ▶ Recording plays it from your Drive. Notifications: tapping one opens that page in the app."
+   },
+   {
+    "id": "privacy",
+    "heading": "Privacy",
+    "html": "<ul>\n<li>Nothing is read before the person agrees, and only when the business has call tracking on.</li>\n<li>Calls go only to your business&#39;s One; recordings only to your business&#39;s Google Drive.</li>\n<li>Who sees calls: each person their own; others by their role (&quot;Kya dikhe&quot; → Phone calls).</li>\n<li>Every change of the setting and every consent is in the activity log.</li>\n</ul>\n",
+    "text": "Nothing is read before the person agrees, and only when the business has call tracking on. Calls go only to your business s One; recordings only to your business s Google Drive. Who sees calls: each person their own; others by their role ( Kya dikhe → Phone calls). Every change of the setting and every consent is in the activity log."
+   }
+  ]
+ },
+ {
   "slug": "online-payments",
   "title": "Online payments",
   "url": "https://www.thecolloidal.com/guides/online-payments",

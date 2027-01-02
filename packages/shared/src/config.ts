@@ -97,7 +97,10 @@ const schema = z.object({
   MOBILE_APK_MIN_VERSION_CODE: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).optional()),   // older = must update
   MOBILE_APK_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().startsWith('https://').optional()),
   MOBILE_APK_SHA256: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^[0-9a-fA-F]{64}$/).optional()),
-  MOBILE_APK_NOTES: z.preprocess((v) => (v === '' ? undefined : v), z.string().max(500).optional())
+  MOBILE_APK_NOTES: z.preprocess((v) => (v === '' ? undefined : v), z.string().max(500).optional()),
+  // N12: SHA-256 fingerprint(s) of the APK signing certificate (AA:BB:…, comma-separated) for Android App Links
+  // (/.well-known/assetlinks.json): links to this site open in the app. Unset = an empty list (links open in the browser).
+  MOBILE_ANDROID_CERT_SHA256: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31})(,\s*[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31})*$/).optional())
 });
 
 export type Config = z.infer<typeof schema>;

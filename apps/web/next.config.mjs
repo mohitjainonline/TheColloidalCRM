@@ -13,7 +13,9 @@ export default {
       { source: '/.well-known/oauth-authorization-server/:path*', destination: `${api}/.well-known/oauth-authorization-server/:path*` },
       { source: '/.well-known/oauth-authorization-server', destination: `${api}/.well-known/oauth-authorization-server` },
       { source: '/.well-known/oauth-protected-resource/:path*', destination: `${api}/.well-known/oauth-protected-resource/:path*` },
-      { source: '/.well-known/oauth-protected-resource', destination: `${api}/.well-known/oauth-protected-resource` }
+      { source: '/.well-known/oauth-protected-resource', destination: `${api}/.well-known/oauth-protected-resource` },
+      // N12 One Team app: Android App Links (links to /app/... open in the app when it is installed)
+      { source: '/.well-known/assetlinks.json', destination: `${api}/.well-known/assetlinks.json` }
     ];
   },
   experimental: {

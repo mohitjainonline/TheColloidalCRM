@@ -1,0 +1,23 @@
+{
+  "name": "@crm/mobile",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "One Team: the Android app (Capacitor shell around the live web app + call log / recordings sync + push). Built in GitHub Actions only (.github/workflows/android.yml).",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b && tsc -p tsconfig.config.json",
+    "test": "tsc -b && node --test dist/*.test.js",
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/push-notifications": "^9.0.3",
+    "@capacitor/splash-screen": "^9.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
+}

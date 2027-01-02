@@ -38,7 +38,8 @@ export interface LeadsCalls {
   available(tenantId: string): Promise<boolean>;
 }
 
-export interface MobileApk { version?: string; versionCode?: number; minVersionCode?: number; url?: string; sha256?: string; notes?: string }
+export interface MobileApk { version?: string; versionCode?: number; minVersionCode?: number; url?: string; sha256?: string; notes?: string; certSha256?: string }
+export const ANDROID_PACKAGE = 'com.thecolloidal.oneteam';
 
 export interface MobileDeps {
   adminPool: Pool;
@@ -119,6 +120,11 @@ export async function mobileRoutes(app: FastifyInstance, d: MobileDeps): Promise
     return { available: a.versionCode > q.versionCode, mandatory: !!a.minVersionCode && q.versionCode < a.minVersionCode,
       latest: { version: a.version ?? String(a.versionCode), versionCode: a.versionCode, url: a.url, sha256: a.sha256 ?? null, notes: a.notes ?? null } };
   });
+
+  // Android App Links: https://<site>/app/... opens in the One Team app (the web app's host forwards this address here)
+  app.get('/.well-known/assetlinks.json', async (_req, reply) => reply.header('cache-control', 'public, max-age=3600').send(
+    d.apk.certSha256 ? [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: ANDROID_PACKAGE,
+      sha256_cert_fingerprints: d.apk.certSha256.split(',').map((x) => x.trim().toUpperCase()) } }] : []));
 
   // -------------------------------------------------------------- what the app / settings screen needs to know
   app.get('/v1/mobile/config', { preHandler: authenticate }, async (req) => {

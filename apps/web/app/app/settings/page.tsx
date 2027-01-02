@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, can, errText } from '../../../lib/api';
 import { Field, Modal, PageHead, useToast, useWorkspace, type PluginRow } from '../../ui';
+import { PhonePanel } from './phone';
 import { AppDatabasePanel, DatabasePanel } from '../integrations/panels';
 import { RolesPanel, TeamPanel } from './team';
 import { TeamsPanel } from './hierarchy';
@@ -82,10 +83,10 @@ function Business() {
 }
 
 const noop = () => {}; // stable reference: the panel reloads whenever this changes
-type Tab = 'business' | 'data' | 'team' | 'teams' | 'roles' | 'api' | 'ai';
+type Tab = 'business' | 'data' | 'team' | 'teams' | 'roles' | 'api' | 'ai' | 'phone';
 export default function Settings() {
   const [tab, setTab] = useState<Tab>('business');
-  useEffect(() => { const h = window.location.hash.slice(1); if (h === 'data' || (h === 'ai' && can('ai.use')) || (h === 'api' && can('integration.manage')) || ((h === 'team' || h === 'teams' || h === 'roles') && can('team.manage'))) setTab(h as Tab); }, []);
+  useEffect(() => { const h = window.location.hash.slice(1); if (h === 'data' || (h === 'ai' && can('ai.use')) || (h === 'phone' && can('calls.settings')) || (h === 'api' && can('integration.manage')) || ((h === 'team' || h === 'teams' || h === 'roles') && can('team.manage'))) setTab(h as Tab); }, []);
   return (<>
     <PageHead title="Settings" />
     <div className="row" style={{ marginBottom: 16 }}>
@@ -93,11 +94,12 @@ export default function Settings() {
       {can('integration.manage') && <button className={tab === 'data' ? 'primary small' : 'ghost small'} onClick={() => setTab('data')}>Where my data is kept</button>}
       {can('integration.manage') && <button className={tab === 'api' ? 'primary small' : 'ghost small'} onClick={() => setTab('api')}>API</button>}
       {can('ai.use') && <button className={tab === 'ai' ? 'primary small' : 'ghost small'} onClick={() => setTab('ai')}>AI</button>}
+      {can('calls.settings') && <button className={tab === 'phone' ? 'primary small' : 'ghost small'} onClick={() => setTab('phone')}>Phone app</button>}
       {/* Team & roles (N1): only here in Settings, only for people who manage the team; nothing new in the menu */}
       {can('team.manage') && <button className={tab === 'team' ? 'primary small' : 'ghost small'} onClick={() => setTab('team')}>Team</button>}
       {can('team.manage') && <button className={tab === 'teams' ? 'primary small' : 'ghost small'} onClick={() => setTab('teams')}>Teams</button>}
       {can('team.manage') && <button className={tab === 'roles' ? 'primary small' : 'ghost small'} onClick={() => setTab('roles')}>Roles</button>}
     </div>
-    {tab === 'business' ? <><Business /><Businesses /></> : tab === 'data' ? <><AppStores /><DatabasePanel onChange={noop} /></> : tab === 'api' ? <ApiPanel /> : tab === 'ai' ? <AiPanel /> : tab === 'team' ? <TeamPanel /> : tab === 'teams' ? <TeamsPanel /> : <RolesPanel />}
+    {tab === 'business' ? <><Business /><Businesses /></> : tab === 'data' ? <><AppStores /><DatabasePanel onChange={noop} /></> : tab === 'api' ? <ApiPanel /> : tab === 'ai' ? <AiPanel /> : tab === 'phone' ? <PhonePanel /> : tab === 'team' ? <TeamPanel /> : tab === 'teams' ? <TeamsPanel /> : <RolesPanel />}
   </>);
 }

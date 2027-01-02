@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Splash: the brand colour with the "1" logo in the middle (no bitmaps to keep for every screen size). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/ic_launcher_background" />
+    <item android:drawable="@drawable/ic_one_foreground" android:gravity="center" android:width="160dp" android:height="160dp" />
+</layer-list>

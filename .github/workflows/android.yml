@@ -1,0 +1,124 @@
+# N12 One Team (Android): builds the APK on GitHub's machines (never on the live server: it has too little memory and
+# no Android SDK). Debug APK always (no secrets needed); a SIGNED release APK when the signing secrets exist.
+#
+# Repository secrets (Settings → Secrets and variables → Actions). None is created by this workflow:
+#   ANDROID_KEYSTORE_BASE64      base64 of the release keystore (.jks), e.g. `base64 -w0 one-team.jks`
+#   ANDROID_KEYSTORE_PASSWORD    the keystore's password
+#   ANDROID_KEY_ALIAS            the key's alias in it (e.g. one-team)
+#   ANDROID_KEY_PASSWORD         the key's password
+#   GOOGLE_SERVICES_JSON_BASE64  optional: base64 of Firebase's google-services.json (push); without it the app has no push
+# Optional repository variable: ONE_URL (default https://one.thecolloidal.com) — the site the app opens.
+#
+# Versions: a tag `mobile-v1.2.3` gives versionName 1.2.3; versionCode is the run number (always increasing).
+name: Android (One Team)
+
+on:
+  push:
+    branches: [main]
+    paths: ['apps/mobile/**', '.github/workflows/android.yml']
+    tags: ['mobile-v*']
+  pull_request:
+    paths: ['apps/mobile/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ONE_URL: ${{ vars.ONE_URL || 'https://one.thecolloidal.com' }}
+      ONE_VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24          # the Capacitor 9 CLI needs Node 24+
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3   # SDK licences + platform tools (the runner image has the SDK)
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/mobile-v* ]]; then echo "ONE_VERSION_NAME=${GITHUB_REF#refs/tags/mobile-v}" >> "$GITHUB_ENV"; else echo "ONE_VERSION_NAME=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"; fi
+
+      - name: Install (mobile workspace only)
+        run: npm ci --workspace=@crm/mobile --include-workspace-root --no-audit --no-fund
+
+      - name: TypeScript checks (folder list, permissions per build)
+        run: npm run test -w @crm/mobile && npx tsc -p apps/mobile/tsconfig.config.json
+
+      - name: Firebase config (optional, for push)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > apps/mobile/android/app/google-services.json; echo "push: on"; else echo "push: off (no GOOGLE_SERVICES_JSON_BASE64)"; fi
+
+      - name: Capacitor sync
+        working-directory: apps/mobile
+        run: npx cap sync android
+
+      - name: Unit tests (Java)
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon testTeamDebugUnitTest
+
+      - name: Debug APK (team)
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon assembleTeamDebug
+
+      - name: Signed release APK (team) + Play bundle
+        id: release
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ONE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ONE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ONE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        working-directory: apps/mobile/android
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then echo "No signing secrets: release skipped (debug APK only)."; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          export ONE_KEYSTORE_PATH="$RUNNER_TEMP/one-team.jks"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ONE_KEYSTORE_PATH"
+          ./gradlew --no-daemon assembleTeamRelease bundlePlayRelease
+          rm -f "$ONE_KEYSTORE_PATH"
+          APK=app/build/outputs/apk/team/release/app-team-release.apk
+          cp "$APK" "one-team-${ONE_VERSION_NAME}.apk"
+          SHA=$(sha256sum "one-team-${ONE_VERSION_NAME}.apk" | cut -d' ' -f1)
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### One Team ${ONE_VERSION_NAME} (versionCode ${ONE_VERSION_CODE})"
+            echo "Upload \`one-team-${ONE_VERSION_NAME}.apk\` to the download page, then set on the server:"
+            echo '```'
+            echo "MOBILE_APK_VERSION=${ONE_VERSION_NAME}"
+            echo "MOBILE_APK_VERSION_CODE=${ONE_VERSION_CODE}"
+            echo "MOBILE_APK_URL=https://<download page>/one-team-${ONE_VERSION_NAME}.apk"
+            echo "MOBILE_APK_SHA256=${SHA}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: one-team-debug-${{ env.ONE_VERSION_NAME }}
+          path: apps/mobile/android/app/build/outputs/apk/team/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.signed == 'true'
+        with:
+          name: one-team-release-${{ env.ONE_VERSION_NAME }}
+          path: |
+            apps/mobile/android/one-team-*.apk
+            apps/mobile/android/app/build/outputs/bundle/playRelease/*.aab
+          retention-days: 90
