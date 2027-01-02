@@ -123,7 +123,8 @@ const LIST: Omit<AppInfo, 'guide'>[] = [
     permissions: ['core:vault', 'core:customers_read', 'core:customers_write', 'core:products_read', 'core:workspace_read', 'core:team_read', 'core:facebook_pages', 'core:notify', 'ai:lead_assist', 'whatsapp:lead', 'email:lead'],
     provides: [{ name: 'setup', scope: 'leads:setup' }, { name: 'hook', scope: 'leads:inbound', write: true }, { name: 'form_page', scope: 'leads:inbound' }, { name: 'form_submit', scope: 'leads:inbound', write: true },
       { name: 'facebook_lead', scope: 'leads:inbound', write: true }, { name: 'tick', scope: 'leads:tick', write: true }, { name: 'call_status', scope: 'leads:inbound', write: true }, { name: 'from_email', scope: 'leads:create', write: true }, { name: 'wf_lead', scope: 'leads:create', write: true }, { name: 'count', scope: 'leads:read' },
-      { name: 'mail_rules', scope: 'leads:mail' }, { name: 'mail_in', scope: 'leads:mail', write: true }, { name: 'mkt_leads', scope: 'leads:marketing' }, { name: 'mkt_activity', scope: 'leads:marketing', write: true }],
+      { name: 'mail_rules', scope: 'leads:mail' }, { name: 'mail_in', scope: 'leads:mail', write: true }, { name: 'mkt_leads', scope: 'leads:marketing' }, { name: 'mkt_activity', scope: 'leads:marketing', write: true },
+      { name: 'phone_call', scope: 'leads:calls', write: true }],   // N12: calls from the One Team app on a lead's timeline (as the person; their scope)
     emits: ['lead.created', 'lead.updated', 'lead.won'], consumes: ['whatsapp.unknown_contact'],
     userPermissions: [
       { key: 'leads.read', label: 'See leads (whose: "Kya dikhe" → Leads)', roles: ['admin', 'sales_manager', 'salesperson', 'support', 'read_only'] },
@@ -314,5 +315,8 @@ export async function appOn(c: PoolClient, tenantId: string, slug: string): Prom
 
 /** N1b: every visibility module the apps declare (or only those of the given installed apps), in registry order. */
 export function visibilityModules(installed?: ReadonlySet<string>): { key: string; label: string; app: string; switches: { key: string; label: string }[] }[] {
-  return APPS.filter((a) => !installed || installed.has(a.slug)).flatMap((a) => (a.visibility ?? []).map((m) => ({ key: m.key, label: m.label, app: a.slug, switches: m.switches ?? [] })));
+  return [...APPS.filter((a) => !installed || installed.has(a.slug)).flatMap((a) => (a.visibility ?? []).map((m) => ({ key: m.key, label: m.label, app: a.slug, switches: m.switches ?? [] }))),
+    ...CORE_VISIBILITY];
 }
+/** N12: core's own modules (always offered): phone calls synced by the One Team app (a person always sees their own). */
+const CORE_VISIBILITY = [{ key: 'calls', label: 'Phone calls from the One Team app (their own, their team\'s, everyone below them, or all)', app: 'core', switches: [] as { key: string; label: string }[] }];

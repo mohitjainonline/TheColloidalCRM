@@ -22,6 +22,10 @@
  *                                         rights apply there); the path follows the same rules as navigate
  *   await crm.locate()                  -> { status, data: { lat, lng, accuracy } }: the phone's location, asked by the shell
  *                                         (the sandbox has none); only for apps in FRAME_GEO_APPS (N18 Field sales)
+ *   await crm.call('+9198…', { leadId }) -> { status, data: { dialed, logged } }: N12, calls a number. In the One Team app the
+ *                                         phone dials directly (CALL_PHONE, else its dialer opens with the number); in a
+ *                                         browser the tel: link opens the dialer. logged = the call comes on the timeline
+ *                                         by itself (call tracking on for this phone). crm.ready's ctx.native = in the app.
  */
 export const FRAME_PROTOCOL = 1;
 
@@ -47,7 +51,8 @@ const BOOTSTRAP = `(() => {
     copy: (text) => post({ type: 'copy', text: String(text).slice(0, 4000) }),
     external: (url) => post({ type: 'external', url: String(url).slice(0, 4000) }),
     go: (app, path) => post({ type: 'go', app: String(app).slice(0, 40), path: String(path).slice(0, 500) }),
-    locate: () => new Promise((resolve) => { const id = ++seq; waiting.set(id, resolve); post({ type: 'locate', id }); })
+    locate: () => new Promise((resolve) => { const id = ++seq; waiting.set(id, resolve); post({ type: 'locate', id }); }),
+    call: (phone, ref = {}) => new Promise((resolve) => { const id = ++seq; waiting.set(id, resolve); post({ type: 'call', id, phone: String(phone).slice(0, 40), ref: Object.assign({}, ref) }); })
   });
   // phones: tables become cards; each cell gets its column name (data-label) from the table's header
   const label = () => { for (const t of document.querySelectorAll('table')) { const hs = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim()); if (!hs.length) continue;
@@ -119,10 +124,21 @@ export function safeExternal(url: unknown, origin: string): string | null {
   if (u.hostname === 'www.facebook.com' && /^\/v\d+\.\d+\/dialog\/oauth$/.test(u.pathname) && u.searchParams.get('redirect_uri')?.startsWith(`${origin}/api/v1/leads/facebook/callback`)) return u.toString();
   // N18 Field sales: a point on OpenStreetMap (free, no key): only the marker and the map position
   if (u.hostname === 'www.openstreetmap.org' && u.pathname === '/' && [...u.searchParams.keys()].every((k) => k === 'mlat' || k === 'mlon') && /^(#map=\d{1,2}\/-?\d{1,3}(\.\d{1,7})?\/-?\d{1,3}(\.\d{1,7})?)?$/.test(u.hash)) return u.toString();
+  // N12: a call recording in the business's own Google Drive (opened there; Google checks who may see it)
+  if (DRIVE_FILE.test(u.toString()) && !u.search && !u.hash) return u.toString();
   // N4: the business's own public lead form, opened to look at it
   if (u.origin === origin && /^\/api\/public\/leads\/[0-9a-f-]{36}\/form\/[0-9a-f-]{36}$/.test(u.pathname) && !u.search) return u.toString();
   return null;
 }
+
+/** N12: a number an app may ask the shell to call (crm.call): digits with an optional +, 6–15 digits. */
+export function safePhone(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const s = v.replace(/[\s()-]/g, '');
+  return /^\+?\d{6,15}$/.test(s) ? s : null;
+}
+/** N12: an open-only link to a call recording in the business's own Google Drive (the file page, nothing else). */
+export const DRIVE_FILE = /^https:\/\/drive\.google\.com\/file\/d\/[A-Za-z0-9_-]{10,200}\/view$/;
 
 /** Apps whose screen may ask the shell for the phone's location (crm.locate); the browser asks the person once. */
 export const FRAME_GEO_APPS = new Set(['fieldsales']);

@@ -759,6 +759,48 @@ export function buildLeadsApp(o: LeadsAppOptions) {
           return { logged: n };
         });
       },
+      // N12 One Team app (core, signed for the person): calls from their phone's call log. 'log' puts each call on the
+      // newest lead with that number the person sees (none = core keeps it in its "Calls" list); 'recording' adds the
+      // Drive link of the phone recorder's file to that call. Core sends each call once (it keeps the phone's call ids).
+      phone_call: async (req) => {
+        const c = person(req);
+        const b = z.discriminatedUnion('action', [
+          z.object({ action: z.literal('log'), calls: z.array(z.object({ ref: z.string().min(1).max(80), phone: z.string().max(20), direction: z.enum(['in', 'out', 'missed', 'rejected']),
+            at: z.coerce.date(), durationSec: z.number().int().min(0).max(86_400), leadId: uuid.optional() }).strict()).min(1).max(200) }).strict(),
+          z.object({ action: z.literal('recording'), leadId: uuid, activityId: uuid, url: z.string().url().startsWith('https://drive.google.com/').max(300) }).strict()
+        ]).parse(req.body);
+        return (await req.store()).records(async ({ rec }) => {
+          if (b.action === 'recording') {
+            const a = await rec.get('activities', b.activityId);
+            const l = a && a.lead_id === b.leadId ? await rec.get('leads', b.leadId) : undefined;
+            if (!a || !l || l.deleted_at || !seesLead(c, l)) throw new HttpError(404, 'not_found', 'Call not found');
+            await rec.update('activities', { id: b.activityId }, { detail: { ...obj(a.detail), recordingUrl: b.url } as Row[string] });
+            return { ok: true };
+          }
+          const out: { ref: string; leadId: string | null; leadName: string | null; activityId: string | null }[] = [];
+          const byPhone = new Map<string, Row | null>();
+          for (const x of b.calls) {
+            const phone = normPhone(x.phone);
+            let lead: Row | null | undefined;
+            if (x.leadId) { const l = await rec.get('leads', x.leadId); lead = l && !l.deleted_at && seesLead(c, l) ? l : null; }
+            else if (!phone) lead = null;
+            else if (byPhone.has(phone)) lead = byPhone.get(phone);
+            else {
+              const found = (await rec.find('leads', { phone })).filter((l) => !l.deleted_at && seesLead(c, l))
+                .sort((p, q) => new Date(String(q.created_at)).getTime() - new Date(String(p.created_at)).getTime());
+              lead = found[0] ?? null; byPhone.set(phone, lead);
+            }
+            if (!lead) { out.push({ ref: x.ref, leadId: null, leadName: null, activityId: null }); continue; }
+            const outcome = x.direction === 'missed' || x.direction === 'rejected' ? 'no_answer' : x.durationSec > 0 ? 'connected' : 'no_answer';
+            const id = uuidv7();
+            await rec.insert('activities', { id, lead_id: lead.id as string, kind: 'call', body: null, detail: { source: 'phone', direction: x.direction, outcome, durationSec: x.durationSec, callRef: x.ref } as Row[string], by_user: c.userId ?? null, at: x.at });
+            const last = lead.last_activity_at ? new Date(String(lead.last_activity_at)) : null;
+            if (!last || last < x.at) { await rec.update('leads', { id: lead.id as string }, { last_activity_at: x.at }); lead.last_activity_at = x.at; }
+            out.push({ ref: x.ref, leadId: lead.id as string, leadName: String(lead.name), activityId: id });
+          }
+          return { results: out };
+        });
+      },
       count: async (req) => ({ leads: await (await req.store()).records(async ({ rec }) => (await rec.find('leads', { deleted_at: null })).filter((l) => seesLead(ctxOf(req), l)).length) })
     }
   });

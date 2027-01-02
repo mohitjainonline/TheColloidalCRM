@@ -68,6 +68,9 @@ import { ExternalChannels } from './modules/public-api/external-channel.js';
 import { listCustomers } from './modules/crm/service.js';
 import type { Lookup, Send } from './modules/common/net-safety.js';
 import { callAppOp } from './modules/apps-clients/app-op.js';
+import { mobileRoutes, type LeadsCalls } from './modules/mobile/routes.js';
+import { FcmPush, parseServiceAccount, pushToPeople } from './modules/mobile/push.js';
+import { personSees, setPushHook } from './modules/notifications/routes.js';
 
 /** Claims inside the access token. tenantId is the ONLY source of tenant context. */
 export interface AuthClaims {
@@ -100,9 +103,11 @@ export interface Deps {
   channelSend?: Send; channelLookup?: Lookup;   // N9b tests only: the External channel's webhook sender and DNS
   exposeChannels?: (c: ExternalChannels) => void; // tests only
   operatorPlanner?: Planner;                      // tests only: a fake model for the N8 AI operator
+  fcmFetch?: typeof fetch;                        // N12 tests only: a fake Firebase (token + messages:send)
+  mobileLeads?: LeadsCalls;                       // N12 tests only: the Leads app's phone_call / wf_lead ops as a stand-in
 }
 
-export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, openRouterFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus, channelSend, channelLookup, exposeChannels, operatorPlanner }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHooks, appFetch, googleFetch, openRouterFetch, metaFetch, platformRazorpay, exposeBilling, exposeBus, channelSend, channelLookup, exposeChannels, operatorPlanner, fcmFetch, mobileLeads }: Deps): Promise<FastifyInstance> {
   // the platform's email (verification codes, team invites): SMTP when configured (Gmail), else the log (dev)
   const mailer: OtpSender = otpSender ?? (config.SMTP_HOST && config.SMTP_USER && config.SMTP_PASS
     ? new SmtpMailer({ host: config.SMTP_HOST, port: config.SMTP_PORT, user: config.SMTP_USER, pass: config.SMTP_PASS, from: config.MAIL_FROM })
@@ -273,6 +278,20 @@ export async function buildApp({ config, pool, adminPool, otpSender, dataStoreHo
   await publicApiRoutes(app, { adminPool, keys: new ApiKeys({ adminPool, vault }), channels, innerSecret });
   // N8: the AI operator (chat panel) and the One MCP server (OAuth 2.1), tools run as the person
   await operatorRoutes(app, { adminPool, innerSecret, publicUrl: config.PUBLIC_APP_URL, ops: opDeps, planner: operatorPlanner });
+  // N12 One Team app: phones (push tokens, consent, device keys), call log sync, recordings into the business's Drive,
+  // the APK update check; push for the bell's notifications when Firebase is configured (else the bell only)
+  const sa = parseServiceAccount(config.FCM_SERVICE_ACCOUNT_JSON);
+  if (config.FCM_SERVICE_ACCOUNT_JSON && !sa) app.log.warn('FCM_SERVICE_ACCOUNT_JSON is not a service account key: push is off');
+  const fcm = sa ? new FcmPush(sa, fcmFetch) : null;
+  setPushHook(fcm ? (tid, n) => pushToPeople(adminPool, fcm, tid, { title: n.title, body: n.body, link: n.link }, (uid) => personSees(adminPool, tid, uid, n)) : null);
+  const leadsCalls: LeadsCalls = mobileLeads ?? {
+    available: async (tid) => !!(await gate.access(tid, 'leads')),
+    log: async (tid, uid, calls) => (await callAppOp<{ results: Awaited<ReturnType<LeadsCalls['log']>> }>(opDeps, 'leads', 'phone_call', tid, { action: 'log', calls }, uid)).results,
+    recording: async (tid, uid, r) => { await callAppOp(opDeps, 'leads', 'phone_call', tid, { action: 'recording', ...r }, uid); },
+    create: async (tid, uid, lead) => (await callAppOp<{ lead: { id: string; number?: string }; duplicate?: boolean }>(opDeps, 'leads', 'wf_lead', tid, { action: 'create', lead }, uid)).lead
+  };
+  await mobileRoutes(app, { adminPool, data: router, customers, drive, driveStart: (tid, uid) => google.start(tid, uid, 'products', 'drive_photos'), leads: leadsCalls, pushOn: !!fcm,
+    apk: { version: config.MOBILE_APK_VERSION, versionCode: config.MOBILE_APK_VERSION_CODE, minVersionCode: config.MOBILE_APK_MIN_VERSION_CODE, url: config.MOBILE_APK_URL, sha256: config.MOBILE_APK_SHA256, notes: config.MOBILE_APK_NOTES } });
   await feedbackRoutes(app, { svc: new FeedbackService({ adminPool, platformDir, mailer, publicUrl: config.PUBLIC_APP_URL }), admin, adminPool });
   await dataStoreRoutes(app, { pool, adminPool, vault, router, hooks: dataStoreHooks, devApps, hosted, google, drive, products, customers, apps: { gate, signingKey, ...appTarget },
     adminBackup: { connect: (state, code) => adminDrive.connect(state, code, async (uid) => !!(await admin.adminEmail(uid))) } });

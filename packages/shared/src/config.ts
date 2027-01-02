@@ -86,7 +86,18 @@ const schema = z.object({
   GOOGLE_CLIENT_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   GOOGLE_CLIENT_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   // where Google sends people back: <public app address>/api/v1/data-stores/google/callback
-  GOOGLE_REDIRECT_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional())
+  GOOGLE_REDIRECT_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
+  // N12 One Team app: push through Firebase Cloud Messaging (HTTP v1). The Firebase service account's JSON key (or base64 of
+  // it). Unset = no push, the bell only (nothing else changes).
+  FCM_SERVICE_ACCOUNT_JSON: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  // N12: the latest signed APK (direct download, not from Play): version name, version code, https address, sha256 of the file.
+  // Unset version code = the update check answers "no update information".
+  MOBILE_APK_VERSION: z.preprocess((v) => (v === '' ? undefined : v), z.string().max(40).optional()),
+  MOBILE_APK_VERSION_CODE: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).optional()),
+  MOBILE_APK_MIN_VERSION_CODE: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).optional()),   // older = must update
+  MOBILE_APK_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().startsWith('https://').optional()),
+  MOBILE_APK_SHA256: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^[0-9a-fA-F]{64}$/).optional()),
+  MOBILE_APK_NOTES: z.preprocess((v) => (v === '' ? undefined : v), z.string().max(500).optional())
 });
 
 export type Config = z.infer<typeof schema>;

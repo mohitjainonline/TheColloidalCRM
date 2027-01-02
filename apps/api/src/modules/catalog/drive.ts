@@ -14,7 +14,7 @@ import { audit } from '../common/helpers.js';
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 
-interface DriveConn { id: string; secret_enc: Buffer; key_version: number; config: { folderId?: string; folderUrl?: string; folderName?: string }; status: string; last_error: string | null }
+interface DriveConn { id: string; secret_enc: Buffer; key_version: number; config: { folderId?: string; folderUrl?: string; folderName?: string; folders?: Record<string, { id: string; name: string }> }; status: string; last_error: string | null }
 
 export class DrivePhotos {
   private tokens = new Map<string, { accessToken: string; expiresAt: number }>();
@@ -91,11 +91,29 @@ export class DrivePhotos {
     }
   }
 
-  /** Uploads a photo into the workspace's folder; returns the Drive file id. */
-  async upload(tenantId: string, body: Buffer, mime: string, name: string): Promise<string> {
+  /**
+   * N12: another folder of One's in the same Drive connection (e.g. "One – Call recordings – <business>"), made once and
+   * remembered in the connection (drive.file: One sees only what it made). Returns the folder id.
+   */
+  async folder(tenantId: string, key: string, name: string): Promise<string> {
+    const { c, token } = await this.access(tenantId);
+    const known = c.config.folders?.[key];
+    if (known) return known.id;
+    const res = await this.d.google.http(`${DRIVE}?fields=id`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: name.slice(0, 200), mimeType: 'application/vnd.google-apps.folder' }), signal: AbortSignal.timeout(15_000) })
+      .catch(() => { throw new AppError(502, 'google_unavailable', 'Google Drive did not answer. Try again in a minute.'); });
+    const j = await res.json().catch(() => ({})) as { id?: string };
+    if (!res.ok || !j.id) throw new AppError(502, 'google_folder_failed', 'Google Drive did not make the folder. Try again.');
+    await this.d.adminPool.query(`UPDATE connections SET config = jsonb_set(config, '{folders}', coalesce(config->'folders', '{}'::jsonb) || jsonb_build_object($2::text, jsonb_build_object('id', $3::text, 'name', $4::text))) WHERE id=$1`,
+      [c.id, key, j.id, name.slice(0, 200)]);
+    return j.id;
+  }
+
+  /** Uploads a photo into the workspace's folder (or the given folder of One's); returns the Drive file id. */
+  async upload(tenantId: string, body: Buffer, mime: string, name: string, parent?: string): Promise<string> {
     const { c, token } = await this.access(tenantId);
     const boundary = `one-${randomBytes(12).toString('hex')}`;
-    const meta = JSON.stringify({ name: name.slice(0, 200), mimeType: mime, ...(c.config.folderId ? { parents: [c.config.folderId] } : {}) });
+    const meta = JSON.stringify({ name: name.slice(0, 200), mimeType: mime, ...(parent ? { parents: [parent] } : c.config.folderId ? { parents: [c.config.folderId] } : {}) });
     const payload = Buffer.concat([
       Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`),
       body, Buffer.from(`\r\n--${boundary}--`)]);

@@ -241,7 +241,9 @@ async function renderLead(id) {
   let aiSend = { whatsapp: () => {}, email: () => {} };
   // one timeline: what was done here (calls, messages and mails sent from One, notes, stages, owners) and the lead's own
   // WhatsApp messages and mails (from those apps), newest first; a message sent from here shows once
-  const items = l.activities.map((a) => ({ at: a.at, k: `${actLabel(a)} · ${day(a.at)}${a.byUser ? ` · ${personName(a.byUser)}` : ''}`, body: a.body, extra: a.kind === 'call' && a.detail?.recordingUrl ? h('button', { class: 'small', onclick: () => crm.copy(a.detail.recordingUrl) }, '🎙️ Copy recording link') : null }));
+  const items = l.activities.map((a) => ({ at: a.at, k: `${actLabel(a)} · ${day(a.at)}${a.byUser ? ` · ${personName(a.byUser)}` : ''}`, body: a.body, extra: a.kind === 'call' && a.detail?.recordingUrl ? (/^https:\/\/drive\.google\.com\/file\/d\//.test(a.detail.recordingUrl)
+    ? h('button', { class: 'small', onclick: () => crm.external(a.detail.recordingUrl) }, '🎙️ Open recording (Google Drive)')
+    : h('button', { class: 'small', onclick: () => crm.copy(a.detail.recordingUrl) }, '🎙️ Copy recording link')) : null }));
   const shown = new Set(l.activities.map((a) => a.detail?.messageId).filter(Boolean));
   for (const m of comms?.whatsapp?.messages || []) if (!shown.has(m.id)) items.push({ at: m.at, k: `💬 WhatsApp ${m.direction === 'in' ? 'from the lead' : 'sent'} · ${day(m.at)}${m.byUser ? ` · ${personName(m.byUser)}` : ''}${m.status === 'failed' ? ' · not sent' : ''}`, body: m.body });
   for (const t of comms?.email?.threads || []) for (const m of t.messages || []) if (!shown.has(m.messageId)) items.push({ at: m.date, k: `✉️ ${m.outgoing ? 'Mail sent' : 'Mail from the lead'} · ${day(m.date)}`, body: [m.subject, m.snippet].filter(Boolean).join(' — ') });
@@ -273,7 +275,8 @@ const OUTCOME_TEXT = { ...Object.fromEntries(OUTCOMES), failed: 'Call failed', d
 const mins = (s) => (s == null ? '' : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
 function callLabel(a) {
   const d = a.detail || {};
-  const how = d.provider ? ` (${d.provider === 'exotel' ? 'Exotel' : d.provider})` : d.manual ? '' : '';
+  // N12: calls synced from the person's phone (One Team app): incoming / outgoing / missed
+  const how = d.source === 'phone' ? ` (${({ in: 'incoming', out: 'outgoing', missed: 'missed', rejected: 'declined' })[d.direction] || 'phone'}, phone)` : d.provider ? ` (${d.provider === 'exotel' ? 'Exotel' : d.provider})` : d.manual ? '' : '';
   return `📞 Call${how}${d.outcome || d.status ? ` · ${OUTCOME_TEXT[d.outcome] || OUTCOME_TEXT[d.status] || d.status}` : ''}${d.durationSec ? ` · ${mins(d.durationSec)}` : ''}${d.error ? ` · ${d.error}` : ''}`;
 }
 const onPhone = () => matchMedia('(max-width:760px)').matches;
@@ -314,6 +317,8 @@ function leadActions(l, comms, id) {
     dialOwn();
   }
   async function dialOwn() {
+    // N12: inside the One Team app the phone dials directly (crm.call); the call comes on the timeline from the call log
+    if (crm.call && ctx.native) { const r = await crm.call(l.phone, { leadId: id }); if (r.status !== 200) crm.toast(r.data?.error?.message || 'Could not start the call', true); else if (canWrite && !r.data?.logged) setTimeout(() => logCall(), 800); return; }
     if (onPhone()) { crm.external(`tel:${l.phone}`); if (canWrite) setTimeout(() => logCall(), 800); return; }
     const qr = h('div', { class: 'qr' }, h('span', { class: 'muted' }, 'QR…'));
     api(`/leads/${id}/call-qr`).then((r) => { qr.innerHTML = r.svg; }).catch(() => { qr.textContent = ''; });

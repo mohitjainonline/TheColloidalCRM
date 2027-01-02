@@ -28,7 +28,39 @@ export const notifyBody = z.object({
 // perm 'self' (core only, e.g. a reply to the person's own feedback ticket, N11): that one person only, nobody else
 const visibleAt = (v: number) => `(CASE WHEN n.perm = 'self' THEN n.user_id = $1 ELSE ($2::text[] @> ARRAY['*'] OR n.perm = ANY($2)) AND (n.all_perm IS NULL OR $2::text[] @> ARRAY['*'] OR n.all_perm = ANY($2) OR n.user_id = ANY($${v}::uuid[])) END)`;
 
-export async function notify(adminPool: Pool, tenantId: string, source: string, n: z.infer<typeof notifyBody>): Promise<string> {
+export type NotifyInput = z.infer<typeof notifyBody>;
+
+/**
+ * N12: after a notification is saved, the same news goes as a push to the One Team app of each person who sees it
+ * (when Firebase is configured: app.ts sets the hook; without it nothing is sent). Never blocks or fails the notification.
+ */
+type PushHook = (tenantId: string, n: NotifyInput) => Promise<unknown>;
+let pushHook: PushHook | null = null;
+const inFlight = new Set<Promise<unknown>>();
+export function setPushHook(h: PushHook | null) { pushHook = h; }
+/** Tests: wait until the pushes started so far are done. */
+export async function pushesSettled(): Promise<void> { await Promise.allSettled([...inFlight]); }
+
+/** Does this person see notification `n` in the bell? (the same rule as `visibleAt`, for one person; used for push) */
+export async function personSees(adminPool: Pool, tenantId: string, userId: string, n: Pick<NotifyInput, 'perm' | 'allPerm' | 'userId'>): Promise<boolean> {
+  if (n.perm === 'self') return n.userId === userId;
+  const a = await memberAccess(adminPool, tenantId, userId);
+  if (!a) return false;
+  const all = a.perms.includes('*');
+  if (!all && !a.perms.includes(n.perm)) return false;
+  if (!n.allPerm || all || a.perms.includes(n.allPerm)) return true;
+  if (!n.userId) return false;
+  const people = await customerScope(adminPool, tenantId, userId);
+  return people === undefined || people.includes(n.userId);
+}
+
+export async function notify(adminPool: Pool, tenantId: string, source: string, n: NotifyInput): Promise<string> {
+  const id = await saveNotification(adminPool, tenantId, source, n);
+  if (pushHook) { const p = pushHook(tenantId, n).catch(() => {}); inFlight.add(p); void p.finally(() => inFlight.delete(p)); }
+  return id;
+}
+
+async function saveNotification(adminPool: Pool, tenantId: string, source: string, n: NotifyInput): Promise<string> {
   const c = await adminPool.connect();
   try {
     await c.query('BEGIN');

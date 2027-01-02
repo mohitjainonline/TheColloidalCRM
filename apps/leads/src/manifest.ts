@@ -26,7 +26,9 @@ export const OPS = [{ name: 'setup', scope: 'leads:setup' },
   { name: 'mail_in', scope: 'leads:mail', write: true },
   // the Marketing app (N5): leads for segments / results, "campaign sent" on the timeline
   { name: 'mkt_leads', scope: 'leads:marketing', write: false },
-  { name: 'mkt_activity', scope: 'leads:marketing', write: true }
+  { name: 'mkt_activity', scope: 'leads:marketing', write: true },
+  // N12 One Team app: calls from the person's phone on the timeline of the leads they see; a recording link added later
+  { name: 'phone_call', scope: 'leads:calls', write: true }
 ];
 
 export const manifest = defineManifest({

@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { apiRaw, perms } from '../../../../../lib/api';
-import { FRAME_ACTIONS, FRAME_GEO_APPS, safeExternal, FRAME_METHODS, FRAME_PROTOCOL, buildSrcdoc, safeAppPath } from '../../../../../lib/appFrame';
+import { FRAME_ACTIONS, FRAME_GEO_APPS, safeExternal, safePhone, FRAME_METHODS, FRAME_PROTOCOL, buildSrcdoc, safeAppPath } from '../../../../../lib/appFrame';
+import { isNativeApp, placeCall } from '../../../../../lib/native';
 import { Empty, NeedsApp, openProtected, useToast, useWorkspace } from '../../../../ui';
 
 /** /app/x/<slug>/<path...>: an app's own UI (container apps), in a sandboxed frame with the crm bridge (lib/appFrame.ts). */
@@ -49,9 +50,9 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
     const onMessage = async (e: MessageEvent) => {
       const win = frame.current?.contentWindow;
       if (!win || e.source !== win || !e.data || e.data.crm !== FRAME_PROTOCOL) return;
-      const m = e.data as { type: string; id?: number; path?: unknown; method?: string; body?: unknown; text?: string; bad?: boolean; name?: string; args?: unknown; url?: unknown; app?: unknown };
+      const m = e.data as { type: string; id?: number; path?: unknown; method?: string; body?: unknown; text?: string; bad?: boolean; name?: string; args?: unknown; url?: unknown; app?: unknown; phone?: unknown };
       const reply = (msg: Record<string, unknown>) => win.postMessage({ crm: FRAME_PROTOCOL, ...msg }, '*');
-      if (m.type === 'hello') reply({ type: 'init', ctx: { app: { slug, name: app?.name ?? slug }, path: pathRef.current, perms: perms(), workspace: ws?.name ?? '', apps: ws?.apps ?? [] } });
+      if (m.type === 'hello') reply({ type: 'init', ctx: { app: { slug, name: app?.name ?? slug }, path: pathRef.current, perms: perms(), workspace: ws?.name ?? '', apps: ws?.apps ?? [], native: isNativeApp() } });
       else if (m.type === 'api') {
         const p = safeAppPath(m.path); const method = String(m.method ?? 'GET').toUpperCase();
         if (!p || !FRAME_METHODS.has(method)) return reply({ type: 'api:result', id: m.id, status: 400, data: { error: { code: 'bad_request', message: 'Not allowed' } } });
@@ -83,6 +84,12 @@ function AppFrame({ slug, path }: { slug: string; path: string }) {
           (p) => reply({ type: 'api:result', id: m.id, status: 200, data: { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.min(100_000, p.coords.accuracy) } }),
           (e) => reply({ type: 'api:result', id: m.id, status: 403, data: { error: { code: 'location_denied', message: e.code === 1 ? 'Location is off. Allow location for this site in the browser settings.' : 'Could not get your location. Try again in the open.' } } }),
           { enableHighAccuracy: true, timeout: 20_000, maximumAge: 30_000 });
+      } else if (m.type === 'call') {
+        // N12: call a number: in the One Team app the phone dials directly, in a browser the tel: link opens the dialer
+        const phone = safePhone(m.phone);
+        if (!phone) return reply({ type: 'api:result', id: m.id, status: 400, data: { error: { code: 'bad_phone', message: 'Phone number looks wrong' } } });
+        placeCall(phone).then((r) => reply({ type: 'api:result', id: m.id, status: 200, data: r }),
+          (e) => reply({ type: 'api:result', id: m.id, status: 403, data: { error: { code: 'call_failed', message: e instanceof Error ? e.message : 'Could not start the call' } } }));
       } else if (m.type === 'toast' && typeof m.text === 'string') toast(m.text, !!m.bad);
       else if (m.type === 'copy' && typeof m.text === 'string') navigator.clipboard.writeText(m.text).then(() => toast('Copied'), () => toast('Could not copy', true));
       else if (m.type === 'external') {
